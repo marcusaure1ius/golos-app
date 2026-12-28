@@ -10,17 +10,38 @@ actor IndexGate {
 }
 
 /// Tiny vectors are explicit lifecycle fixtures, not semantic inference.
-actor LifecycleEncoder: LocalPassageEmbedding {
-    nonisolated let modelID: String
-    nonisolated let dimensions = 2
+// Keep the nonisolated protocol on an immutable value. All copies share
+// one actor for the call history, cancellation gates and injected errors.
+struct LifecycleEncoder: LocalPassageEmbedding {
+    let modelID: String
+    let dimensions = 2
+    private let state: EncoderState
+
+    init(id: String = "synthetic-queue-A", entered: IndexGate? = nil, release: IndexGate? = nil,
+         queryEntered: IndexGate? = nil, queryRelease: IndexGate? = nil) {
+        modelID = id
+        state = EncoderState(id: id, entered: entered, release: release,
+                             queryEntered: queryEntered, queryRelease: queryRelease)
+    }
+    func passageWindows(_ text: String) async throws -> [EmbeddedPassageWindow] {
+        try await state.passageWindows(text)
+    }
+    func embed(_ texts: [String], purpose: EmbeddingPurpose) async throws -> [KnowledgeVector] {
+        try await state.embed(texts, purpose: purpose)
+    }
+    func texts() async -> [String] { await state.texts() }
+    func setFailure(_ value: Bool) async { await state.setFailure(value) }
+}
+
+private actor EncoderState {
+    private let modelID: String
     private var calls: [String] = []
     private let entered: IndexGate?
     private let release: IndexGate?
     private let queryEntered: IndexGate?
     private let queryRelease: IndexGate?
     private var fail = false
-    init(id: String = "synthetic-queue-A", entered: IndexGate? = nil, release: IndexGate? = nil,
-         queryEntered: IndexGate? = nil, queryRelease: IndexGate? = nil) {
+    init(id: String, entered: IndexGate?, release: IndexGate?, queryEntered: IndexGate?, queryRelease: IndexGate?) {
         modelID = id; self.entered = entered; self.release = release
         self.queryEntered = queryEntered; self.queryRelease = queryRelease
     }
