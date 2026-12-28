@@ -13,6 +13,9 @@ import AppUpdates
         let target = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard let job = try? Installation(target: target, version: version, nonce: nonce),
               executable.path == job.helper.path else { exit(3) }
+        let root = test ? job.target.deletingLastPathComponent() : nil
+        guard let reservation = try? LaunchGuard.reserveUpdate(in: root) else { exit(8) }
+        defer { withExtendedLifetime(reservation) {} }
 
         for _ in 0..<450 {
             if kill(parent, 0) < 0 && errno == ESRCH { break }
@@ -25,7 +28,8 @@ import AppUpdates
             if test { config.environment = ["GOLOS_MEET_TEST_MODE": "1"] }
             config.activates = !test
             config.addsToRecentItems = false
-            config.createsNewApplicationInstance = true
+            // Test copies share a bundle id with the user's app. Never redirect a test into it.
+            config.createsNewApplicationInstance = test
             config.arguments = arguments + (test ? ["--smoke", "--verify-relaunch"] : [])
             return try await NSWorkspace.shared.openApplication(at: job.target, configuration: config)
         }
@@ -34,6 +38,12 @@ import AppUpdates
         do {
             try job.validate()
             checked = true
+            // A Dock launch could have won the race before the helper reserved the handoff.
+            // In that case leave the running instance and its bundle untouched.
+            guard (try? LaunchGuard.enter(relaunch: true, in: root)) != nil else {
+                try? FileManager.default.removeItem(at: job.staging)
+                return
+            }
             try job.swap()
             swapped = true
             let launched = try await start(["--confirm-update", nonce.uuidString])

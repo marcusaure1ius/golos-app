@@ -63,22 +63,37 @@ final class SignedUpdateTests: XCTestCase {
             XCTAssertNil(try GitHubUpdates.check(current: expected.version, previews: true))
             job = try Installation.download(online, to: target)
         } else {
-            job = try Installation.prepare(release, to: target) { file in
+            var stages = [UpdateProgress]()
+            job = try Installation.prepare(release, to: target, progress: { stages.append($0) }) { file in
                 let data = try XCTUnwrap(payload[file.name])
                 try file.verify(data)
                 return data
             }
+            XCTAssertEqual(stages, [.downloading(0, total: release.zip.size), .verifying, .unpacking, .validating])
         }
         XCTAssertFalse(job.confirmed)
         try job.validate()
         let prior = Process()
-        prior.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        prior.arguments = ["0.25"]
+        let keepAlive = Pipe()
+        prior.executableURL = URL(fileURLWithPath: "/bin/cat")
+        prior.standardInput = keepAlive
         try prior.run()
+        defer { try? keepAlive.fileHandleForWriting.close() }
         let worker = Process()
         worker.executableURL = job.helper
         worker.arguments = [String(prior.processIdentifier), job.version.description, job.nonce.uuidString, "--verify-relaunch"]
         try worker.run()
+        // A previously shipped helper may predate the launch reservation.
+        if ProcessInfo.processInfo.environment["GOLOS_UPDATE_FROM"] == nil {
+            let folder = target.deletingLastPathComponent()
+            let marker = folder.appendingPathComponent(Release.identifier + ".updating.lock")
+            for _ in 0..<200 where !fm.fileExists(atPath: marker.path) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertTrue(fm.fileExists(atPath: marker.path))
+            XCTAssertThrowsError(try LaunchGuard.enter(relaunch: false, in: folder))
+        }
+        try keepAlive.fileHandleForWriting.close()
         prior.waitUntilExit()
         worker.waitUntilExit()
         XCTAssertEqual(worker.terminationStatus, broken ? 7 : 0)

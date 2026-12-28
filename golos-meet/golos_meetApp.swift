@@ -3,9 +3,27 @@ import DictationKit
 import SwiftUI
 import AppKit
 import Combine
+import AppUpdates
 
 @main
 struct golos_meetApp: App {
+    private static let instance: LaunchGuard? = {
+        let args = CommandLine.arguments
+        let smoke = AppRuntime.isTestHost && args.contains("--verify-relaunch")
+        guard smoke || (try? AppRuntime.profileResolution.get()) == .normal else { return nil }
+        let root = smoke ? Bundle.main.bundleURL.deletingLastPathComponent() : nil
+        do {
+            return try LaunchGuard.enter(relaunch: args.contains("--confirm-update") ||
+                                         args.contains("--update-rolled-back"), in: root)
+        } catch {
+            if !smoke {
+                NSRunningApplication.runningApplications(withBundleIdentifier: Release.identifier)
+                    .first { $0.processIdentifier != getpid() && !$0.isTerminated }?.activate()
+            }
+            exit(0)
+        }
+    }()
+    private let launchGuard = Self.instance
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @ObservedObject private var state = AppLibraryState.shared
     @Environment(\.openWindow) private var openWindow

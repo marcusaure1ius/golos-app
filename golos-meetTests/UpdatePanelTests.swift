@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import AppUpdates
 import Testing
 @testable import golos_meet
@@ -48,5 +49,36 @@ import Testing
         #expect(heights[3] > heights[2] && heights[3] <= 530)
         // AppKit rounds the hosting size when switching between display scales or appearances.
         #expect(abs(heights[4] - heights[0]) <= 1)
+    }
+}
+
+
+@MainActor @Suite struct UpdateProgressRenderTests {
+    @Test func progressFitsActionRow() throws {
+        let phases: [UpdateProgress] = [.connecting, .downloading(0, total: 35253887),
+            .downloading(14_892_384, total: 35_253_887), .verifying, .unpacking, .validating, .restarting]
+        for dark in [false, true] {
+            let content = VStack(spacing: 14) {
+                ForEach(phases.indices, id: \.self) { index in
+                    UpdateProgressRow(progress: phases[index], cancel: {})
+                }
+            }.font(.system(size: 13)).padding(24).frame(width: 530)
+                .background(dark ? Color.black : .white).environment(\.colorScheme, dark ? .dark : .light)
+            let view = NSHostingView(rootView: content)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            #expect(view.bounds.height <= 48 + 6 * 14 + 7 * 34)
+            if let path = ProcessInfo.processInfo.environment["GOLOS_PANEL_RENDER"] {
+                let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let url = URL(fileURLWithPath: path).appendingPathComponent(dark ? "progress-dark.png" : "progress.png")
+                try #require(rep.representation(using: .png, properties: [:])).write(to: url)
+            }
+        }
     }
 }

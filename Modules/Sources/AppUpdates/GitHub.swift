@@ -5,7 +5,8 @@ import Darwin
 enum LocalCommand {
     @discardableResult
     static func run(_ path: String, _ arguments: [String], limit: Int = 128 * 1024,
-                    timeout: TimeInterval = 20, failure: String) throws -> Data {
+                    timeout: TimeInterval = 20, failure: String,
+                    received: (Int) -> Void = { _ in }) throws -> Data {
         try Task.checkCancellation()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
@@ -40,6 +41,7 @@ enum LocalCommand {
             if count > 0 {
                 guard count <= limit - data.count else { throw UpdateFailure(failure) }
                 data.append(contentsOf: buffer.prefix(count))
+                received(data.count)
             } else if count == 0 && !process.isRunning {
                 break
             } else if count < 0 && errno != EAGAIN && errno != EINTR {
@@ -54,7 +56,8 @@ enum LocalCommand {
 }
 
 public enum GitHubUpdates {
-    private static func api(_ resource: String, limit: Int, asset: Bool) throws -> Data {
+    private static func api(_ resource: String, limit: Int, asset: Bool,
+                            received: (Int) -> Void = { _ in }) throws -> Data {
         let paths = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
         guard let gh = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw UpdateFailure("Для доступа к приватным релизам установите GitHub CLI и войдите через gh auth login.")
@@ -63,14 +66,15 @@ public enum GitHubUpdates {
         let args = ["api", "--hostname", "github.com", "--method", "GET", "-H", "Accept: \(media)",
                     "repos/\(Release.repository)/releases\(resource)"]
         return try LocalCommand.run(gh, args, limit: limit, timeout: asset ? 120 : 20,
-                                    failure: "Нет доступа к релизам golos-app. Проверьте интернет и вход в GitHub CLI.")
+                                    failure: "Нет доступа к релизам golos-app. Проверьте интернет и вход в GitHub CLI.",
+                                    received: received)
     }
     public static func check(current: ReleaseVersion, previews: Bool = false) throws -> Release? {
         let response = try api("?per_page=100", limit: 4 * 1024 * 1024, asset: false)
         return try Release.latest(in: response, than: current, previews: previews)
     }
-    static func fetch(_ asset: Release.Asset) throws -> Data {
-        let data = try api("/assets/\(asset.id)", limit: asset.size, asset: true)
+    static func fetch(_ asset: Release.Asset, received: (Int) -> Void = { _ in }) throws -> Data {
+        let data = try api("/assets/\(asset.id)", limit: asset.size, asset: true, received: received)
         try asset.verify(data)
         return data
     }

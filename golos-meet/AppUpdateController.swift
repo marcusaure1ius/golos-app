@@ -11,7 +11,8 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
     private(set) var available: Release?
     private(set) var checking = false
     private(set) var error: String?
-    private(set) var installing = false
+    private(set) var progress: UpdateProgress?
+    var installing: Bool { progress != nil }
     private var transfer: Task<Installation, Error>?
     private var pendingQuit: (() -> Void)?
     private var window: NSWindow?
@@ -114,11 +115,16 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
         guard let release = available, !checking, !installing else { return }
         if let blocker { error = blocker; return }
         error = nil
-        installing = true
+        progress = .connecting
         let app = Bundle.main.bundleURL
-        let download = Task.detached(priority: .userInitiated) { try Installation.download(release, to: app) }
+        let (events, reporter) = AsyncStream<UpdateProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let download = Task.detached(priority: .userInitiated) {
+            defer { reporter.finish() }
+            return try Installation.download(release, to: app) { reporter.yield($0) }
+        }
         transfer = download
         Task {
+            for await event in events { progress = event }
             do {
                 let job = try await download.value
                 do {
@@ -140,10 +146,11 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
                     throw error
                 }
                 transfer = nil
+                progress = .restarting
                 NSApp.terminate(nil)
             } catch {
                 transfer = nil
-                installing = false
+                progress = nil
                 self.error = download.isCancelled ? nil : error.localizedDescription
                 let quit = pendingQuit
                 pendingQuit = nil
@@ -227,11 +234,8 @@ private struct UpdatePanel: View {
                 Toggle("Тестовые версии", isOn: $controller.previews)
             }.disabled(controller.installing || controller.checking)
             HStack {
-                if controller.installing {
-                    ProgressView().controlSize(.small)
-                    Text("Загрузка и проверка подписи…")
-                    Spacer()
-                    Button("Отменить") { controller.cancel() }
+                if let progress = controller.progress {
+                    UpdateProgressRow(progress: progress) { controller.cancel() }
                 } else {
                     if let release = controller.available {
                         Button("Что изменилось ↗") { NSWorkspace.shared.open(release.page) }.buttonStyle(.plain)
@@ -249,6 +253,45 @@ private struct UpdatePanel: View {
         }.font(.system(size: 13)).padding([.horizontal, .bottom], 24).padding(.top, 14)
             .frame(width: 530).fixedSize(horizontal: false, vertical: true)
             .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+struct UpdateProgressRow: View {
+    let progress: UpdateProgress
+    let cancel: () -> Void
+
+    private var label: String {
+        switch progress {
+        case .connecting: "Подключаемся к GitHub…"
+        case .downloading: "Начинаем загрузку…"
+        case .verifying: "Проверяем подпись архива…"
+        case .unpacking: "Распаковываем обновление…"
+        case .validating: "Проверяем приложение…"
+        case .restarting: "Перезапускаем «Голос»…"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if case let .downloading(bytes, total) = progress, bytes > 0 {
+                let fraction = Double(bytes) / Double(total)
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Загружено \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) из \(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file))")
+                        Spacer()
+                        Text(fraction, format: .percent.precision(.fractionLength(0)))
+                    }.monospacedDigit()
+                    ProgressView(value: fraction).progressViewStyle(.linear)
+                }
+            } else {
+                ProgressView().controlSize(.small)
+                Text(label)
+                Spacer()
+            }
+            if progress != .restarting {
+                Button("Отменить", action: cancel).buttonStyle(UpdateButton(primary: false))
+            }
+        }.frame(minHeight: 32)
     }
 }
 

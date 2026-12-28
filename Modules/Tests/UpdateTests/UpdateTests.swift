@@ -61,6 +61,39 @@ final class UpdateTests: XCTestCase {
         XCTAssertThrowsError(try LocalCommand.run("/bin/sleep", ["1"], timeout: 0.06, failure: "failure"))
     }
 
+    func testProgressCountsActualBytes() throws {
+        var sizes = [Int]()
+        let data = try LocalCommand.run("/usr/bin/printf", ["Голос"], failure: "read") { sizes.append($0) }
+        XCTAssertEqual(sizes.last, "Голос".utf8.count)
+        XCTAssertEqual(sizes.last, data.count)
+        XCTAssertTrue(zip(sizes, sizes.dropFirst()).allSatisfy { $0 < $1 })
+    }
+
+    func testOneInstanceDuringUpdateAndAfterRollback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var old: LaunchGuard? = try LaunchGuard.enter(relaunch: false, in: root)
+        XCTAssertNotNil(old)
+        XCTAssertThrowsError(try LaunchGuard.enter(relaunch: false, in: root))
+        var helper: LaunchGuard? = try LaunchGuard.reserveUpdate(in: root)
+        XCTAssertNotNil(helper)
+        XCTAssertThrowsError(try LaunchGuard.reserveUpdate(in: root))
+        XCTAssertThrowsError(try LaunchGuard.enter(relaunch: true, in: root))
+        old = nil
+        // A Dock request between termination and the swap must not re-open the old bundle.
+        XCTAssertThrowsError(try LaunchGuard.enter(relaunch: false, in: root))
+        var replacement: LaunchGuard? = try LaunchGuard.enter(relaunch: true, in: root)
+        XCTAssertNotNil(replacement)
+        XCTAssertThrowsError(try LaunchGuard.enter(relaunch: true, in: root))
+        replacement = nil
+        let restored = try LaunchGuard.enter(relaunch: true, in: root)
+        helper = nil
+        try withExtendedLifetime(restored) {
+            XCTAssertThrowsError(try LaunchGuard.enter(relaunch: false, in: root))
+        }
+    }
+
     func testCancellationAfterFirstFileLeavesOnlyOriginalBundle() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
@@ -75,12 +108,14 @@ final class UpdateTests: XCTestCase {
         try data.write(to: contents.appendingPathComponent("Info.plist"))
         let release = try XCTUnwrap(Release.newer(in: entry("v0.10.0"), than: current))
         var attempts = [String]()
-        XCTAssertThrowsError(try Installation.prepare(release, to: app) { file in
+        var events = [UpdateProgress]()
+        XCTAssertThrowsError(try Installation.prepare(release, to: app, progress: { events.append($0) }) { file in
             attempts.append(file.name)
             if file.name == Release.archive { throw CancellationError() }
             return Data([2])
         }) { XCTAssertTrue($0 is CancellationError) }
         XCTAssertEqual(attempts,[Release.signature,Release.archive])
+        XCTAssertEqual(events, [.downloading(0, total: 1)])
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), [Release.product])
         XCTAssertEqual(try AppMetadata(app).version, current)
     }

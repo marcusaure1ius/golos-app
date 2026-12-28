@@ -1,6 +1,10 @@
 import Foundation
 import Darwin
 
+public enum UpdateProgress: Equatable, Sendable {
+    case connecting, downloading(Int, total: Int), verifying, unpacking, validating, restarting
+}
+
 /// Only the application bundle changes. The staging directory is private and on the same volume as the destination.
 public struct Installation: Sendable {
     public let target: URL
@@ -22,11 +26,17 @@ public struct Installation: Sendable {
         self.nonce = nonce
     }
 
-    public static func download(_ release: Release, to target: URL) throws -> Self {
-        try prepare(release, to: target, fetch: GitHubUpdates.fetch)
+    public static func download(_ release: Release, to target: URL,
+                                progress: (UpdateProgress) -> Void = { _ in }) throws -> Self {
+        try prepare(release, to: target, progress: progress) { asset in
+            try GitHubUpdates.fetch(asset) { count in
+                if asset.name == Release.archive { progress(.downloading(count, total: asset.size)) }
+            }
+        }
     }
 
-    static func prepare(_ release: Release, to target: URL, fetch: (Release.Asset) throws -> Data) throws -> Self {
+    static func prepare(_ release: Release, to target: URL, progress: (UpdateProgress) -> Void = { _ in },
+                        fetch: (Release.Asset) throws -> Data) throws -> Self {
         try Task.checkCancellation()
         let job = try Self(target: target, version: release.version, nonce: UUID())
         let fm = FileManager.default
@@ -44,13 +54,17 @@ public struct Installation: Sendable {
             let zip = job.staging.appendingPathComponent(Release.archive)
             try fetch(release.seal).write(to: signature, options: .withoutOverwriting)
             try Task.checkCancellation()
+            progress(.downloading(0, total: release.zip.size))
             try fetch(release.zip).write(to: zip, options: .withoutOverwriting)
             try Task.checkCancellation()
+            progress(.verifying)
             try Trust.validatePackage(zip, signature: signature, current: job.target, version: release.version)
+            progress(.unpacking)
             try LocalCommand.run("/usr/bin/ditto", ["-x", "-k", zip.path, job.staging.path],
                                  failure: "Не удалось распаковать обновление.")
             try fm.removeItem(at: zip)
             try fm.removeItem(at: signature)
+            progress(.validating)
             try job.validate()
             try Task.checkCancellation()
             return job
