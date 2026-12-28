@@ -16,6 +16,7 @@ struct ChatConnectionPanel: View {
     @State private var fetching: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var names: [String] = []
+    @State private var catalogRefreshed = false
     @State private var model = ""
     @State private var manual = false
     @State private var filter = ""
@@ -64,20 +65,31 @@ struct ChatConnectionPanel: View {
                     }
                     caption("Укажи базовый адрес OpenAI-совместимого API. Для сервера на localhost ключ можно оставить пустым.")
                 } else {
-                    HStack(spacing: 12) {
-                        WorkspaceChoice("Сервер", selection: Binding(get: { server }, set: { edit($0) }),
-                                        choices: settings.connections.servers, width: 350) { $0.displayName }
-                        Spacer(minLength: 0)
-                        Button("Добавить сервер") {
-                            edit(server)
-                            adding = true
-                            model = ""
-                            saved = false
-                        }.buttonStyle(GhostButton()).fixedSize()
+                    VStack(alignment: .leading, spacing: 6) {
+                        caption("Настраиваемый сервер")
+                        HStack(alignment: .top, spacing: 12) {
+                            ViewThatFits(in: .horizontal) {
+                                if server.displayName == server.id {
+                                    serverChoice.fixedSize()
+                                }
+                                // Show the complete key destination if the picker uses
+                                // a short name or the full address cannot fit on one line.
+                                VStack(alignment: .leading, spacing: 6) {
+                                    serverChoice
+                                    Text(verbatim: server.id).textSelection(.enabled)
+                                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Button("Добавить сервер") {
+                                edit(server)
+                                adding = true
+                                model = ""
+                                saved = false
+                            }.buttonStyle(GhostButton()).fixedSize()
+                        }
                     }
-                    Text(verbatim: server.id).textSelection(.enabled)
-                        .font(.system(size: 13)).foregroundStyle(p.muted)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 field("Ключ API") {
                     SecureField("Ключ API", text: edited($draft),
@@ -87,7 +99,7 @@ struct ChatConnectionPanel: View {
                 if saved {
                     caption("Ключ хранится в связке ключей macOS и действует только для этого адреса.")
                 } else if !adding && server.loopback {
-                    caption("Локальный сервер подключён без ключа.")
+                    caption("Для локального сервера ключ можно не указывать.")
                 } else {
                     caption("Если указан ключ, Голос сохранит его в связке ключей macOS. Сервер получит запрос на список моделей.")
                 }
@@ -129,10 +141,20 @@ struct ChatConnectionPanel: View {
         }
     }
 
+    private var serverChoice: some View {
+        WorkspaceChoice("Настраиваемый сервер", selection: Binding(get: { server }, set: { edit($0) }),
+                        choices: settings.connections.servers, width: 350) { $0.displayName }
+    }
+
+    private var catalogTitle: String {
+        if names.isEmpty { return "Модель" }
+        return catalogRefreshed ? "Найденные модели · \(names.count)" : "Ранее загруженные модели · \(names.count)"
+    }
+
     @ViewBuilder private var modelPicker: some View {
         Divider()
         HStack {
-            Text(names.isEmpty ? "Модель" : "Доступные модели · \(names.count)").fontWeight(.medium)
+            Text(catalogTitle).fontWeight(.medium)
             Spacer()
             if !names.isEmpty {
                 Button(manual ? "Выбрать из списка" : "Ввести вручную") {
@@ -198,6 +220,7 @@ struct ChatConnectionPanel: View {
         address = ""
         draft = ""
         names = settings.modelCatalog[endpoint] ?? []
+        catalogRefreshed = false
         filter = ""
         attempted = false
         manual = false
@@ -226,6 +249,7 @@ struct ChatConnectionPanel: View {
 
     private func discover() {
         stop()
+        catalogRefreshed = false
         failure = nil
         do {
             let endpoint = try adding ? ModelEndpoint(address) : server
@@ -265,6 +289,7 @@ struct ChatConnectionPanel: View {
                     if register { settings.connections.register(endpoint) }
                     settings.modelCatalog[endpoint] = list
                     edit(endpoint)
+                    catalogRefreshed = true
                     attempted = true
                     if let first = list.first, !list.contains(model) {
                         model = first
