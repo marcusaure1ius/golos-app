@@ -14,8 +14,7 @@ import AppUpdates
         guard let job = try? Installation(target: target, version: version, nonce: nonce),
               executable.path == job.helper.path else { exit(3) }
         let root = test ? job.target.deletingLastPathComponent() : nil
-        guard let reservation = try? LaunchGuard.reserveUpdate(in: root) else { exit(8) }
-        defer { withExtendedLifetime(reservation) {} }
+        // Standard input holds the reservation inherited from LaunchGuard.startUpdater.
 
         for _ in 0..<450 {
             if kill(parent, 0) < 0 && errno == ESRCH { break }
@@ -38,8 +37,7 @@ import AppUpdates
         do {
             try job.validate()
             checked = true
-            // A Dock launch could have won the race before the helper reserved the handoff.
-            // In that case leave the running instance and its bundle untouched.
+            // Never swap out a live installation, even if another launcher bypassed the handoff.
             guard (try? LaunchGuard.enter(relaunch: true, in: root)) != nil else {
                 try? FileManager.default.removeItem(at: job.staging)
                 return

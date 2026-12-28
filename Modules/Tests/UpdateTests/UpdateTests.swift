@@ -94,6 +94,23 @@ final class UpdateTests: XCTestCase {
         }
     }
 
+    func testHelperInheritsReservationWithoutAnUnprotectedInterval() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = Process()
+        first.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        first.arguments = ["0.5"]
+        try LaunchGuard.startUpdater(first, in: root)
+        let second = Process()
+        second.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        XCTAssertThrowsError(try LaunchGuard.startUpdater(second, in: root))
+        XCTAssertEqual(second.processIdentifier, 0)
+        XCTAssertThrowsError(try LaunchGuard.enter(relaunch: false, in: root))
+        first.waitUntilExit()
+        XCTAssertNoThrow(try LaunchGuard.enter(relaunch: false, in: root))
+    }
+
     func testCancellationAfterFirstFileLeavesOnlyOriginalBundle() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)

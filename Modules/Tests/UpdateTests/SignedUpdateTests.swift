@@ -82,16 +82,13 @@ final class SignedUpdateTests: XCTestCase {
         let worker = Process()
         worker.executableURL = job.helper
         worker.arguments = [String(prior.processIdentifier), job.version.description, job.nonce.uuidString, "--verify-relaunch"]
-        try worker.run()
-        // A previously shipped helper may predate the launch reservation.
         if ProcessInfo.processInfo.environment["GOLOS_UPDATE_FROM"] == nil {
             let folder = target.deletingLastPathComponent()
-            let marker = folder.appendingPathComponent(Release.identifier + ".updating.lock")
-            for _ in 0..<200 where !fm.fileExists(atPath: marker.path) {
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-            XCTAssertTrue(fm.fileExists(atPath: marker.path))
+            try LaunchGuard.startUpdater(worker, in: folder)
             XCTAssertThrowsError(try LaunchGuard.enter(relaunch: false, in: folder))
+        } else {
+            // Exercise the exact protocol used by previously shipped helpers.
+            try worker.run()
         }
         try keepAlive.fileHandleForWriting.close()
         prior.waitUntilExit()

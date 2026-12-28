@@ -136,11 +136,10 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
                     let worker = Process()
                     worker.executableURL = job.helper
                     worker.arguments = [String(getpid()), job.version.description, job.nonce.uuidString]
-                    worker.standardInput = FileHandle.nullDevice
                     worker.standardOutput = FileHandle.nullDevice
                     worker.standardError = FileHandle.nullDevice
                     worker.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-                    try worker.run()
+                    try LaunchGuard.startUpdater(worker)
                 } catch {
                     try? FileManager.default.removeItem(at: job.staging)
                     throw error

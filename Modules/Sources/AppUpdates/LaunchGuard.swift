@@ -17,9 +17,18 @@ public final class LaunchGuard {
 
     private static var directory: URL { FileManager.default.temporaryDirectory }
 
-    /// Held by the helper from before the old process quits until acknowledgement or rollback.
-    public static func reserveUpdate(in root: URL? = nil) throws -> LaunchGuard {
+    static func reserveUpdate(in root: URL? = nil) throws -> LaunchGuard {
         try LaunchGuard(root ?? directory, "updating")
+    }
+
+    /// Reserve before spawning. Process duplicates the locked descriptor onto the helper's
+    /// otherwise unused stdin. The lock is continuous even if the parent exits immediately.
+    public static func startUpdater(_ worker: Process, in root: URL? = nil) throws {
+        let reservation = try reserveUpdate(in: root)
+        try withExtendedLifetime(reservation) {
+            worker.standardInput = FileHandle(fileDescriptor: reservation.descriptor, closeOnDealloc: false)
+            try worker.run()
+        }
     }
 
     /// Called before creating the workspace, recording coordinator or menu bar item.
