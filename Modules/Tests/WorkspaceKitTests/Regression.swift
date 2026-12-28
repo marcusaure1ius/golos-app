@@ -104,16 +104,10 @@ final class Regression: XCTestCase {
       path: "FocusSuite-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
-    var failures = 0
-    var checks = 0
-    func check(_ condition: Bool, _ title: String) {
-      checks += 1
-      if !condition {
-        print("FAIL", title)
-        failures += 1
-      } else {
-        print("OK", title)
-      }
+    func check(_ condition: Bool, _ title: String, file: StaticString = #filePath, line: UInt = #line) {
+      // The CI runner may suppress stdout. Keep the failed scenario and
+      // its exact call site in the XCTest diagnostic itself.
+      XCTAssertTrue(condition, title, file: file, line: line)
     }
     let storage = dir.appending(path: "Test.json")
     let db = Library(location: storage)
@@ -305,14 +299,17 @@ final class Regression: XCTestCase {
     try await Task.sleep(for: .milliseconds(75))
     check(layer.hint == nil, "Подсказка не мигает при быстром движении")
     layer.tooltip(right, "Вторая", .zero, true)
+    let show = try XCTUnwrap(layer.timer)
     layer.tooltip(left, "Первая", .zero, false)
-    try await Task.sleep(for: .milliseconds(470))
+    await show.value
     check(layer.hint == "Вторая", "Уход с предыдущей кнопки не удаляет актуальную подсказку")
     layer.tooltip(right, "Вторая", .zero, false)
     check(layer.hint == nil && layer.hovered == nil, "Подсказка исчезает при уходе")
     layer.tooltip(left, "Первая", .zero, true)
+    let pending = try XCTUnwrap(layer.timer)
     layer.dismiss()
-    try await Task.sleep(for: .milliseconds(460))
+    await pending.value
+    check(pending.isCancelled, "Задача отложенной подсказки отменена при смене экрана")
     check(layer.hint == nil, "Смена экрана отменяет отложенную подсказку")
     let composer = CGRect(x: 324, y: 712, width: 510, height: 163)
     let point = layer.tipPoint(
@@ -489,7 +486,5 @@ final class Regression: XCTestCase {
         "Скругление и поля " + key)
     }
     db.pending?.cancel()
-    print("Проверок \(checks), ошибок \(failures)")
-    XCTAssertEqual(failures,0)
   }
 }
