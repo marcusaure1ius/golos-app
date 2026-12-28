@@ -1,0 +1,109 @@
+import XCTest
+import Foundation
+import CryptoKit
+@testable import AppUpdates
+
+final class UpdateTests: XCTestCase {
+    private let current = ReleaseVersion("0.9.0")!
+    private func entry(_ tag: String, draft: Bool = false, prerelease: Bool = false, zip: Data = Data([1]),
+                       seal: Data = Data([2]), duplicate: Bool = false) throws -> Data {
+        func file(_ name: String, _ data: Data, id: Int) -> [String: Any] {
+            let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return ["name": name, "id": id, "size": data.count, "state": "uploaded", "digest": "sha256:" + sha]
+        }
+        var list = [file(Release.archive, zip, id: 11), file(Release.signature, seal, id: 12)]
+        if duplicate { list.append(list[0]) }
+        return try JSONSerialization.data(withJSONObject: [
+            "tag_name": tag, "draft": draft, "prerelease": prerelease, "assets": list, "body": "Исправления."
+        ])
+    }
+
+    func testPreviewChannelAndNumericOrdering() throws {
+        let entries = try [entry("v1.1.0"), entry("v1.11.0", draft: true),
+                           entry("v1.10.0", prerelease: true), entry("v1.2.0")]
+        let list = Data(("[" + entries.map { String(decoding: $0, as: UTF8.self) }.joined(separator: ",") + "]").utf8)
+        XCTAssertEqual(try Release.latest(in: list, than: current, previews: false)?.version.description, "1.2.0")
+        XCTAssertEqual(try Release.latest(in: list, than: current, previews: true)?.version.description, "1.10.0")
+        XCTAssertNil(try Release.latest(in: Data("[]".utf8), than: current, previews: true))
+        XCTAssertThrowsError(try Release.latest(in: Data("{}".utf8), than: current, previews: true))
+    }
+
+    func testOnlyNewerPublishedStableTags() throws {
+        XCTAssertTrue(ReleaseVersion("0.10.0")! > current)
+        XCTAssertTrue(ReleaseVersion("1.0.0")! > current)
+        XCTAssertTrue(ReleaseVersion("0.9.1")! > current)
+        for text in ["0.11.0", "v0.9", "v00.12.0", "v0.9.1-beta", "v0.8.9", "v0.9.0", "v1.1.1/..", "v0.-1.1", "v1.0.0.0"] {
+            XCTAssertNil(try Release.newer(in: entry(text), than: current))
+        }
+        XCTAssertNil(try Release.newer(in: entry("v1.0.0", draft: true), than: current))
+        XCTAssertNil(try Release.newer(in: entry("v1.0.0", prerelease: true), than: current))
+        let release = try XCTUnwrap(Release.newer(in: entry("v0.10.0"), than: current))
+        XCTAssertEqual(release.version.label, "0.10.0")
+        XCTAssertEqual(release.page.absoluteString, "https://github.com/marcusaure1ius/golos-app/releases/tag/v0.10.0")
+        XCTAssertEqual(release.notes, "Исправления.")
+    }
+
+    func testFailsClosedOnBadAssetsOrDigest() throws {
+        XCTAssertThrowsError(try Release.newer(in: Data(), than: current))
+        XCTAssertThrowsError(try Release.newer(in: entry("v1.0.0", seal: Data()), than: current))
+        XCTAssertThrowsError(try Release.newer(in: entry("v1.0.0", duplicate: true), than: current))
+        let release = try XCTUnwrap(Release.newer(in: entry("v0.9.1"), than: current))
+        XCTAssertNoThrow(try release.zip.verify(Data([1])))
+        XCTAssertThrowsError(try release.zip.verify(Data([3])))
+        XCTAssertThrowsError(try release.zip.verify(Data([1, 2])))
+    }
+
+    func testBoundedProcess() throws {
+        let data = try LocalCommand.run("/usr/bin/printf", ["ok"], limit: 2, failure: "failure")
+        XCTAssertEqual(data, Data("ok".utf8))
+        XCTAssertThrowsError(try LocalCommand.run("/usr/bin/printf", ["long"], limit: 2, failure: "failure"))
+        XCTAssertThrowsError(try LocalCommand.run("/usr/bin/false", [], failure: "failure"))
+        XCTAssertThrowsError(try LocalCommand.run("/bin/sleep", ["1"], timeout: 0.06, failure: "failure"))
+    }
+
+    func testCancellationAfterFirstFileLeavesOnlyOriginalBundle() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+        let app = root.appendingPathComponent(Release.product, isDirectory:true)
+        let contents = app.appendingPathComponent("Contents", isDirectory:true)
+        try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let data = try PropertyListSerialization.data(fromPropertyList:[
+            "CFBundleIdentifier": Release.identifier, "CFBundleExecutable":"Голос", "CFBundlePackageType":"APPL",
+            "CFBundleShortVersionString":current.description, "CFBundleVersion":"9", "LSMinimumSystemVersion":"15.2"
+        ],format:.xml,options:0)
+        try data.write(to: contents.appendingPathComponent("Info.plist"))
+        let release = try XCTUnwrap(Release.newer(in: entry("v0.10.0"), than: current))
+        var attempts = [String]()
+        XCTAssertThrowsError(try Installation.prepare(release, to: app) { file in
+            attempts.append(file.name)
+            if file.name == Release.archive { throw CancellationError() }
+            return Data([2])
+        }) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(attempts,[Release.signature,Release.archive])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), [Release.product])
+        XCTAssertEqual(try AppMetadata(app).version, current)
+    }
+
+    func testAtomicSwapAndRollbackPreserveSiblings() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let job = try Installation(target: root.appendingPathComponent(Release.product), version: current, nonce: UUID())
+        for (path, value) in [(job.target, "old"), (job.candidate, "new"), (root.appendingPathComponent("Runtime"), "keep")] {
+            try fm.createDirectory(at: path, withIntermediateDirectories: true)
+            try Data(value.utf8).write(to: path.appendingPathComponent("check"))
+        }
+        func read(_ dir: URL) throws -> String { try String(contentsOf: dir.appendingPathComponent("check"), encoding:.utf8) }
+        XCTAssertThrowsError(try job.validate())
+        XCTAssertThrowsError(try job.acknowledge())
+        try job.swap()
+        XCTAssertEqual(try read(job.target), "new")
+        XCTAssertEqual(try read(job.candidate), "old")
+        try job.swap()
+        XCTAssertEqual(try read(job.target), "old")
+        XCTAssertEqual(try read(root.appendingPathComponent("Runtime")), "keep")
+        XCTAssertThrowsError(try Installation(target: root, version: current, nonce: UUID()))
+    }
+}

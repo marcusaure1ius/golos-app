@@ -77,6 +77,11 @@ final class WorkspaceLifetime {
     return library.quick
   }
 
+  static func readyForUpdate() -> Bool {
+    let sessions = Array(shared.retained.values) + [shared.active].compactMap { $0 }
+    return sessions.allSatisfy { $0.safeToRelease() }
+  }
+
   func mayQuit(confirm: (Library) -> Bool) -> Bool {
     if quitting { return true }
     let sessions = Array(retained.values) + [active].compactMap { $0 }
@@ -139,6 +144,8 @@ extension Library {
 extension WorkspaceAction {
   /// Called before stopping the recording and indexing services. Cancellation
   /// must leave the app operational, including when only its menu bar is open.
+  @MainActor public static func readyForUpdate() -> Bool { WorkspaceLifetime.readyForUpdate() }
+
   @MainActor public static func mayQuit() -> Bool {
     let allowed = WorkspaceLifetime.shared.mayQuit { $0.confirmExit() }
     if !allowed { show() }

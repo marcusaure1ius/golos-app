@@ -137,6 +137,10 @@ import AVFoundation
             if c.dictation.state != .idle { c.dictation.cancelToIdle() }
         }
     }
+    public var isCapturingOrTranscribing: Bool {
+        guard let coordinator else { return owner != nil }
+        return owner != nil || coordinator.monitoring || coordinator.dictation.state != .idle
+    }
     public func terminate() {
         models.cancel()
         coordinator?.setGlobalShortcut(false)
