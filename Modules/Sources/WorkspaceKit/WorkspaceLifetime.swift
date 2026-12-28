@@ -79,7 +79,7 @@ final class WorkspaceLifetime {
 
   static func readyForUpdate() -> Bool {
     let sessions = Array(shared.retained.values) + [shared.active].compactMap { $0 }
-    return sessions.allSatisfy { $0.safeToRelease() }
+    return sessions.allSatisfy { !$0.m.importing && $0.m.responding == nil && $0.safeToRelease() }
   }
 
   func mayQuit(confirm: (Library) -> Bool) -> Bool {

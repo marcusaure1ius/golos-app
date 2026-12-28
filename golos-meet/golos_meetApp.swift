@@ -27,6 +27,9 @@ struct golos_meetApp: App {
         .commands {
             if UnifiedRuntime.enabled {
                 WorkspaceCommands()
+                CommandGroup(after: .appInfo) {
+                    Button("Проверить обновления…") { AppUpdateController.shared.check() }
+                }
                 CommandMenu("Диктовка") {
                     Button("Проекты и чаты") { openWindow(id:"workspace") }
                     Divider()
@@ -255,6 +258,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if AppRuntime.isTestHost {
+            if CommandLine.arguments.contains("--verify-relaunch") {
+                AppUpdateController.acknowledge()
+                NSApp.terminate(nil)
+                return
+            }
             if AppRuntime.uiTestShell {
                 UITestSupport.presentWindowIfNeeded()
             }
@@ -283,6 +291,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProductionAssignments.shared?.start()
         ProductionMemoryQueue.shared?.start()
         ProductionArchive.shared?.start()
+        if UnifiedRuntime.enabled {
+            DispatchQueue.main.async { AppUpdateController.shared.start() }
+        }
         if ProcessInfo.processInfo.environment["GOLOS_MEET_BACKFILL"] == "1" {
             Backfill.run()
         }
@@ -314,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// отпускаем всё равно: недописанную запись спасёт StartupRescue при следующем запуске.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if UnifiedRuntime.enabled, !WorkspaceAction.mayQuit() { return .terminateCancel }
+        if UnifiedRuntime.enabled, AppUpdateController.shared.deferQuit() { return .terminateLater }
         guard !AppRuntime.isTestHost else { return .terminateNow }
         guard AppRuntime.profileFailure == nil else { return .terminateNow }
         ProductionMemoryQueue.shared?.stop()

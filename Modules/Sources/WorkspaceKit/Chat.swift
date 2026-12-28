@@ -343,12 +343,20 @@ struct Chat: View {
           // A paste can grow the field after AppKit already scrolled its editor.
           // Reveal the caret only after layout, without moving focus or selection.
           guard writing, let editor = library.window?.firstResponder as? NSTextView,
-                editor.isFieldEditor, editor.string == t.draft, !editor.hasMarkedText() else { return }
+                editor.isFieldEditor, editor.string == m.threads[m.current].draft, !editor.hasMarkedText() else { return }
           DispatchQueue.main.async { [weak editor, weak field = editor.delegate] in
             guard let editor, let field, editor.delegate === field,
                   editor.window?.firstResponder === editor, !editor.hasMarkedText() else { return }
             let selection = editor.selectedRange()
-            if selection.length == 0 { editor.scrollRangeToVisible(selection) }
+            guard selection.length == 0 else { return }
+            editor.scrollRangeToVisible(selection)
+            // On macOS 26 the field editor sometimes scrolls to the old line
+            // fragment. At the end of a paste also reveal the new bottom edge.
+            if selection.location == editor.string.utf16.count, editor.isFlipped {
+              editor.layoutSubtreeIfNeeded()
+              editor.scrollToVisible(NSRect(x: editor.bounds.minX, y: editor.bounds.maxY - 1,
+                                             width: 1, height: 1))
+            }
           }
         }
         .focused($writing).padding(
