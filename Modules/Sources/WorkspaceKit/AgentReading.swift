@@ -231,6 +231,20 @@ extension AgentRun {
   }
 
   func searchSources(_ argument: String) async throws {
+    if turn.query.comparesMemoryWithSources && !turn.selected && !scope.wantsMemory {
+      // Use only the versioned passages behind the selected current facts.
+      // A second project-wide retrieval would just return the memory again.
+      guard !memoryPassages.isEmpty else {
+        sections.append("Нет доступных фрагментов для сравнения.")
+        return
+      }
+      let quotes = memoryPassages.keys.sorted().compactMap { index -> String? in
+        guard let raw = memoryPassages[index] else { return nil }
+        return "> \(Self.literal(String(raw.prefix(600))))\(raw.count > 600 ? "…" : "") [\(index)]"
+      }
+      sections.append("**Цитаты из первоисточников**\n\n" + quotes.joined(separator: "\n\n"))
+      return
+    }
     let query = argument.isEmpty ? turn.query : LocalQuestion("Найди «\(argument)»", short: turn.query.short)
     let selected = turn.targets.filter { $0.kind != .task }
     guard !turn.selected || !selected.isEmpty else { throw AgentFailure.restricted }
@@ -253,6 +267,8 @@ extension AgentRun {
     guard scope.linked, let memory = model.knowledge?.memory else { throw AgentFailure.restricted }
     let snapshot = try await memory.read(scope.project)
     try check()
+    let compare = turn.query.comparesMemoryWithSources
+    if compare { sections.append("**Текущие записи в памяти проекта**") }
     var found = [String]()
     for fact in snapshot.current {
       guard !fact.text.clean.isEmpty, !fact.sources.isEmpty, fact.sources.allSatisfy({ $0.ownerID == scope.project }) else { continue }
@@ -262,7 +278,13 @@ extension AgentRun {
       // A correction can retain the original source. Withdrawn locators
       // suppress historical raw quotes, not the current reviewed assertion.
       guard links.count == fact.sources.count else { continue }
-      let citations = links.map { "[\(cite($0))]" }.joined(separator: " ")
+      let citations = zip(links, fact.sources).map { link, match in
+        let index = cite(link)
+        if compare && !match.passage.text.clean.isEmpty {
+          memoryPassages[index] = match.passage.text.clean
+        }
+        return "[\(index)]"
+      }.joined(separator: " ")
       let text = ([fact.text] + fact.qualifications).map(Self.literal).joined(separator: " · ")
       let manual = fact.manual ? " · вручную" : ""
       let caveat = fact.kind == .completionClaim ? " (статус задачи не проверен)" : ""

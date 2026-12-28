@@ -26,7 +26,7 @@ struct Pill: ButtonStyle {
       (danger || primary) ? UI.paper : Color.primary
     ).background(danger ? UI.danger : primary ? Color.primary : UI.selected, in: Capsule()).hover(
       false, 18
-    ).opacity(enabled ? configuration.isPressed ? 0.65 : 1 : 0.36)
+    ).opacity(enabled ? configuration.isPressed ? 0.65 : 1 : primary ? 0.56 : 0.36)
   }
 }
 extension View {

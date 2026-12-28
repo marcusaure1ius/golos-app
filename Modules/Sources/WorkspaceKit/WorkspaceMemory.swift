@@ -131,7 +131,21 @@ extension LocalQuestion {
 
   // Conditions are part of a claim. "для production" must not match a
   // staging decision just because both refer to the very same source.
-  var memoryTerms: [String] { terms.filter { !Self.memoryGrammar.contains($0) } }
+  var comparesMemoryWithSources: Bool {
+    withoutLiteral.contains("памят") &&
+      Self.has(withoutLiteral, ["источник", "материал"]) &&
+      Self.has(withoutLiteral, ["сверь", "свери", "сравн", "сопостав", "проверь"])
+  }
+
+  private static let comparisonGrammar = Set(words("""
+    сравни сравнить проверь проверить сверь сверить сопоставь сопоставить источники источниками источникам
+    первоисточник первоисточниками первоисточникам материалы материалами материалам запись записи
+    """).map(root))
+
+  var memoryTerms: [String] {
+    let comparison = comparesMemoryWithSources
+    return terms.filter { !Self.memoryGrammar.contains($0) && !(comparison && Self.comparisonGrammar.contains($0)) }
+  }
   func fitsMemoryTopic(_ text: String) -> Bool {
     let normalized = Self.normalize(text)
     if let literal { return normalized.contains(literal) }

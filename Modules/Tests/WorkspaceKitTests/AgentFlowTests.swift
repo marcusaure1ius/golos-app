@@ -220,6 +220,31 @@ import XCTest
     XCTAssertEqual(rows.first?.evidence.first?.quote, "Проверю вариант.")
   }
 
+  func testExplicitComparisonDistinguishesManualFactFromOriginalEvidence() async throws {
+    let f = AgentFixture()
+    f.connect(corrected: true)
+    f.stepJSON = #"{"plan":"search_memory+search_sources"}"#
+    for cloud in [true, false] {
+      let topic = cloud ? "«лимит заявок»" : "лимиту заявок"
+      try await f.send("Сравни память проекта с источниками по \(topic)", cloud: cloud)
+      let parts = f.message.answer.components(separatedBy: "**Цитаты из первоисточников**")
+      XCTAssertEqual(parts.count, 2, f.message.answer)
+      XCTAssertTrue(parts.first?.contains("равен 23") == true)
+      XCTAssertFalse(parts.first?.contains("равен 12") == true)
+      XCTAssertTrue(parts.last?.contains("равен 12") == true)
+      XCTAssertFalse(parts.last?.contains("равен 23") == true)
+      XCTAssertFalse(f.message.answer.contains("ЧУЖОЙ"))
+      XCTAssertEqual(f.message.citations.map(\.segmentKey), ["p2"])
+    }
+    try await f.send("Сверь память проекта с первоисточниками по «другой теме»")
+    XCTAssertTrue(f.message.citations.isEmpty)
+    XCTAssertFalse(f.message.answer.contains("равен"))
+    f.m.availableDocuments = []
+    try await f.send("Сравни память проекта с источниками по «лимит заявок»")
+    XCTAssertTrue(f.message.citations.isEmpty)
+    XCTAssertFalse(f.message.answer.contains("равен"))
+  }
+
   func testCorrectionsOverrideHistoricalQuotesAndDeletedSourceInvalidatesNote() async throws {
     let f = AgentFixture()
     f.connect(corrected: true)

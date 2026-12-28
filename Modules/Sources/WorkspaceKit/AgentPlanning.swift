@@ -161,6 +161,10 @@ struct AgentPlanInput: Sendable {
       add("Сохранить факт из источника в памяти проекта", sources, note)
     }
     if AgentScope.requestsNote(query) || AgentScope.requestsUpdate(query) { return result }
+    if !attached && query.comparesMemoryWithSources {
+      add("Сопоставить память и первоисточники", .init(.searchMemory), sources)
+      return result
+    }
     add("Найти факт в памяти проекта", .init(.searchMemory))
     // For current project decisions, the source search reconciles superseded
     // facts. Reading a historical quote directly would bypass corrections.
@@ -201,9 +205,6 @@ struct AgentPlanInput: Sendable {
       }
       if query.refersToDocument && contents {
         add("Найти документ по теме и прочитать", sources, document)
-      }
-      if text.contains("памят") && LocalQuestion.has(text, ["источник", "материал", "свер", "сравн", "проверь"]) {
-        add("Сопоставить память и первоисточники", .init(.searchMemory), sources)
       }
       if !hasCode && !filter.completed && !filter.all && LocalQuestion.has(text, ["задач", "поручен"]) && text.contains("проект") {
         add("Дать обзор проекта с открытыми задачами", .init(.projectContext), .init(.listTasks, "open"))

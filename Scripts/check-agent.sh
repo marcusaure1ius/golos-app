@@ -39,6 +39,7 @@ required = {
         "testMemorySourceApprovalAndRevalidation",
         "testMissingNoteAndAmbiguousAssignments",
         "testCorrectionsOverrideHistoricalQuotesAndDeletedSourceInvalidatesNote",
+        "testExplicitComparisonDistinguishesManualFactFromOriginalEvidence",
         "testDeadlineReleasesChatBeforeUncooperativeReaderOrPlannerReturns",
         "testTimeoutCancellationAndProjectChangeStopProgress",
     ],

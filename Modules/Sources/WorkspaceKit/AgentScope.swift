@@ -101,6 +101,9 @@ struct AgentScope {
               .init(.listTasks, "all"), .init(.compareTasks)]
     }
     if update { return [.init(.listTasks, "all"), .init(.updateTask)] }
+    if !turn.selected && turn.query.comparesMemoryWithSources && !wantsMemory {
+      return [.init(.searchMemory), .init(.searchSources)]
+    }
     if wantsMemory {
       if turn.selected && turn.targets.allSatisfy({ $0.document != nil }) { return [.init(.readDocument), .init(.saveMemory)] }
       if turn.selected && turn.targets.allSatisfy({ $0.recordingID != nil }) { return [.init(.readTranscript), .init(.saveMemory)] }

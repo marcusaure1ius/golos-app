@@ -42,6 +42,7 @@ enum AgentEvent {
   var tasks: [Work] = []
   var changes: [AgentEdit] = []
   var memoryLinks: [Attachment] = []
+  var memoryPassages: [Int: String] = [:]
   var references: [Attachment] = []
   var sections: [String] = []
   var notes: [String] = []
@@ -170,7 +171,7 @@ extension Model {
   func needsLocalAgent(_ turn: Turn) -> Bool {
     guard !demo else { return false }
     return AgentScope.comparisonCount(turn.query) != nil || AgentScope.requestsUpdate(turn.query) ||
-      AgentScope.requestsNote(turn.query)
+      AgentScope.requestsNote(turn.query) || (!turn.selected && turn.query.comparesMemoryWithSources)
   }
 
   func runLocalAgent(_ turn: Turn) async throws -> LocalAnswer {
