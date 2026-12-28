@@ -31,11 +31,11 @@ extension LocalAnswerEngine {
 }
 
 extension Model {
-  func retrieve(_ turn: Turn) async throws -> LocalAnswer {
-    if let direct = try await directMeetingResponse(turn) { return direct }
+  func retrieve(_ turn: Turn, materialsOnly: Bool = false) async throws -> LocalAnswer {
+    if !materialsOnly, let direct = try await directMeetingResponse(turn) { return direct }
     var notes = [String]()
     var withdrawn = Set<WorkspaceMemory.WithdrawnSource>()
-    if let brief = try await memoryAnswer(turn, notices: &notes, withdrawn: &withdrawn) { return brief }
+    if !materialsOnly, let brief = try await memoryAnswer(turn, notices: &notes, withdrawn: &withdrawn) { return brief }
     let query = turn.query
     let group = turn.scope == "Все проекты" && !turn.selected
     let projects = group ? host?.projects.filter { $0.linked } ?? [self] : [self]
@@ -161,7 +161,7 @@ extension Model {
       local.cancel()
     }
     try Task.checkCancellation()
-    if hits.isEmpty, !turn.selected, !group, !projectQuery, !recordings.isEmpty,
+    if !materialsOnly, hits.isEmpty, !turn.selected, !group, !projectQuery, !recordings.isEmpty,
        !turn.needsMeetingLookup(hasIndex: knowledge != nil),
        let result = try await meetingAnswer(query.text) {
       if let note = result.note { notes.append(note) }

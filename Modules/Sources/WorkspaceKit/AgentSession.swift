@@ -1,0 +1,219 @@
+import Foundation
+
+/// Transient text never enters the saved transcript. The durable log is an
+/// allow-listed sequence of tool names, not prompts, arguments or model traces.
+struct AgentProgress {
+  var label: String
+  var tools = [AgentTool]()
+  var partial = ""
+  var total = 0
+  var usage = AgentUsage()
+}
+
+enum AgentEvent {
+  case planning, receiving, executing(AgentTool, Int), output(String), usage(AgentUsage)
+
+  func apply(to state: inout AgentProgress) {
+    switch self {
+    case .planning: state.label = "Составляю план"
+    case .receiving: state.label = "Проверяю план модели"
+    case .executing(let tool, let total):
+      state.tools.append(tool)
+      state.total = total
+      state.label = tool.label
+    case .output(let text): state.partial = text
+    case .usage(let value): state.usage = value
+    }
+  }
+}
+
+@MainActor final class AgentRun {
+  let scope: AgentScope
+  let permit: AgentPermit
+  let model: Model
+  private(set) var started = ContinuousClock.now
+  let limit: Duration
+  private var cancelled = false
+  private var seen = Set<AgentTool>()
+  var turn: Turn { scope.turn }
+  var latest: [AgentMeeting] = []
+  var lines: [AgentLine] = []
+  var tasks: [Work] = []
+  var changes: [AgentEdit] = []
+  var memoryLinks: [Attachment] = []
+  var references: [Attachment] = []
+  var sections: [String] = []
+  var notes: [String] = []
+  var searchResults: [Attachment] = []
+  var searched = false
+  var comparing = false
+  var truncated = false
+  var validatedTasks: [Work]?
+  var transcriptPins: [Attachment] = []
+  var manualTexts: [UUID: String] = [:]
+  var eventObserver: ((AgentEvent) -> Void)?
+
+  init(scope: AgentScope, permit: AgentPermit, model: Model, limit: Duration = .seconds(75)) {
+    self.scope = scope
+    self.permit = permit
+    self.model = model
+    self.limit = limit
+  }
+
+  func cancel() { cancelled = true }
+
+  func emit(_ event: AgentEvent) {
+    guard !cancelled, !Task.isCancelled, model.responding == turn.id else { return }
+    event.apply(to: &model.agentProgress[turn.id, default: AgentProgress(label: "")])
+    eventObserver?(event)
+  }
+
+  func check() throws {
+    guard !cancelled else { throw CancellationError() }
+    guard started.duration(to: .now) < limit else { throw AgentFailure.timeout }
+    try scope.check(model, links: references + transcriptPins + searchResults)
+    if let validatedTasks, model.work != validatedTasks { throw AgentFailure.stale }
+    for (id, text) in manualTexts where !model.meetings.contains(where: { $0.id == id && $0.text == text }) {
+      throw AgentFailure.stale
+    }
+  }
+
+  func validate() async throws {
+    try check()
+    try await permit.validate(additional: references + transcriptPins + searchResults)
+    try check()
+  }
+
+  func runCloud(approved: Set<UUID>) async throws -> LocalAnswer {
+    try permit.consume(approved)
+    started = .now
+    guard let service = permit.service, let modelName = permit.modelName else { throw AgentFailure.restricted }
+    try await validate()
+    emit(.planning)
+    let input = scope.planInput(model: modelName)
+    let result = try await withThrowingTaskGroup(of: AgentCompletion.self) { group in
+      defer { group.cancelAll() }
+      group.addTask { @MainActor [self] in
+        try await service.plan(input, { [self] in try await validate() }, { [self] in emit(.receiving) })
+      }
+      let deadline = started.advanced(by: limit)
+      group.addTask {
+        try await Task.sleep(until: deadline, clock: .continuous)
+        throw AgentFailure.timeout
+      }
+      guard let result = try await group.next() else { throw AgentFailure.interrupted }
+      return result
+    }
+    try await validate()
+    guard (0...OpenRouterPlanner.reservationUSD).contains(result.usage.costUSD ?? 0) else { throw AgentFailure.budget }
+    emit(.usage(result.usage))
+    let steps = try input.decode(result.content)
+    return try await execute(steps)
+  }
+
+  func execute(_ plan: [AgentStep]) async throws -> LocalAnswer {
+    try scope.planInput(model: "").validate(plan)
+    if let count = scope.meetingCount {
+      guard plan.last?.tool == .compareTasks, plan.first?.argument == String(count) else {
+        throw AgentFailure.invalidPlan
+      }
+    }
+    comparing = plan.last?.tool == .compareTasks
+    for step in plan {
+      guard seen.insert(step.tool).inserted else { throw AgentFailure.invalidPlan }
+      try await validate()
+      emit(.executing(step.tool, plan.count))
+      await Task.yield()
+      try check()
+      switch step.tool {
+      case .listMeetings: try listMeetings(count: Int(step.argument) ?? 1)
+      case .listTasks: try listTasks(status: step.argument)
+      case .readTranscript: try await readTranscripts()
+      case .readDocument: try await readDocuments()
+      case .searchSources: try await searchSources(step.argument)
+      case .searchMemory: try await searchMemory(step.argument)
+      case .projectContext: describeProject()
+      case .compareTasks: try await compare()
+      case .createTask: try proposeCreation()
+      case .updateTask: try proposeUpdate()
+      case .saveMemory: try await proposeNote()
+      }
+      try await validate()
+      if !sections.isEmpty { emit(.output(sections.joined(separator: "\n\n"))) }
+    }
+    guard !sections.isEmpty else { throw AgentFailure.invalidPlan }
+    if !changes.isEmpty || !memoryLinks.isEmpty {
+      model.agentReviews[turn.id] = AgentReview(run: self)
+    }
+    return LocalAnswer(text: sections.joined(separator: "\n\n"), sources: references,
+                       note: notes.isEmpty ? nil : notes.joined(separator: " "))
+  }
+
+  func cite(_ link: Attachment) -> Int {
+    if let index = references.firstIndex(of: link) { return index + 1 }
+    references.append(link)
+    return references.count
+  }
+}
+
+extension Model {
+  func needsLocalAgent(_ turn: Turn) -> Bool {
+    guard !demo else { return false }
+    return AgentScope.comparisonCount(turn.query) != nil || AgentScope.requestsUpdate(turn.query) ||
+      AgentScope.requestsNote(turn.query)
+  }
+
+  func runLocalAgent(_ turn: Turn) async throws -> LocalAnswer {
+    let scope = try AgentScope(turn, model: self)
+    guard let plan = scope.localPlan else { throw AgentFailure.invalidPlan }
+    agentProgress[turn.id] = AgentProgress(label: "Проверяю доступ")
+    let permit = try await AgentPermit(scope, model: self, cloud: false)
+    let run = AgentRun(scope: scope, permit: permit, model: self)
+    return try await run.execute(plan)
+  }
+
+  func prepareAgent(_ turn: Turn) async throws -> WorkspaceGeneration.Preview {
+    let scope = try AgentScope(turn, model: self)
+    guard !scope.planInput(model: "").options.isEmpty else { throw AgentFailure.restricted }
+    let permit = try await AgentPermit(scope, model: self, cloud: true)
+    guard let access = permit.access, let route = permit.route else { throw GenerationIssue.disabled }
+    let run = AgentRun(scope: scope, permit: permit, model: self)
+    return .init(id: UUID(), owners: access.owners, provider: route.label, snippets: [],
+                 summary: "Модель получит только вопрос и список доступных действий. Голос выполнит план на Mac. Документы, записи и задачи останутся здесь.",
+                 send: { approved in
+                   let answer = try await run.runCloud(approved: approved)
+                   var result = WorkspaceGeneration.Result(text: answer.text, citations: [], insufficient: false)
+                   result.agentAnswer = answer
+                   return result
+                 }, cancel: { run.cancel() })
+  }
+
+  func finishAgent(_ id: UUID, answer: LocalAnswer, provider: String?) {
+    guard let (i,j) = position(of: id), responding == id, !Task.isCancelled else { discardAgent(id); return }
+    let progress = agentProgress.removeValue(forKey: id)
+    var message = threads[i].messages[j]
+    message.finish(answer)
+    message.provider = provider
+    message.agentTools = progress?.tools
+    message.agentReviewPending = agentReviews[id] == nil ? nil : true
+    threads[i].messages[j] = message
+  }
+
+  func discardAgent(_ id: UUID) {
+    if let progress = agentProgress.removeValue(forKey: id), let (i,j) = position(of: id) {
+      threads[i].messages[j].agentTools = progress.tools
+    }
+    agentReviews[id] = nil
+  }
+
+  func stopInactiveAgents(leaving: Bool = false) {
+    let ids = threads.enumerated().flatMap { i, thread in
+      thread.messages.compactMap { message -> UUID? in
+        guard (leaving || i != current), message.status?.pending == true,
+              message.mode == .agent || agentProgress[message.id] != nil else { return nil }
+        return message.id
+      }
+    }
+    for id in ids { stopReply(id) }
+  }
+}

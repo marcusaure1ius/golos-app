@@ -41,6 +41,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     @Published private(set) var older: Int64?
     @Published private(set) var page: Int64?
     @Published private(set) var inspected: MemoryProvenance?
+    @Published private(set) var meetingStarts: [String: Date] = [:]
     @Published private(set) var inspectedState: MemoryEvidenceState?
     @Published private(set) var correction: MemoryCorrectionPreview?
     @Published private(set) var request: MemoryUpdateRequest?
@@ -130,7 +131,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
         if let request { Task { [worker] in await worker.discardPreview(request.id) } }
         if let sending { Task { [worker] in await worker.cancelApproval(sending) } }
         request = nil; sending = nil
-        inspected = nil; inspectedState = nil; correction = nil; relatedEvents = []; retiredEvents = []; linksLimited = false; destination = nil
+        inspected = nil; meetingStarts = [:]; inspectedState = nil; correction = nil; relatedEvents = []; retiredEvents = []; linksLimited = false; destination = nil
     }
     private func invalidate() { invalidateActions(); heads = []; history = []; queue = .init(); sourceTitles = [:]; sourceOwners = [:]; stale = true; stamp = nil; watchedSources = [] }
     func reload(before: Int64? = nil) {
@@ -253,8 +254,16 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
                     related.append(try await store.memoryEvent(link)); try current(id)
                 }
                 let state = try await store.memoryPanelAncestryState(event.id)
+                var times: [String: Date] = [:]
+                for ref in proof.sources where ref.key.kind == .meeting && ref.ownerProjectIDs.contains(event.projectID) {
+                    try current(id)
+                    if (try? await store.validateMemoryPanelSource(ref)) != nil {
+                        times[ref.identity] = await reader.meetingStart(for: ref)
+                    }
+                }
                 guard try await store.memoryPanelStamp() == token else { throw ProjectMemoryError.stale }
                 try current(id)
+                meetingStarts = times
                 inspected = proof; inspectedState = state; relatedEvents = related; linksLimited = links.count > 32
                 retiredEvents = Set(zip(proof.events,statuses).filter { !$0.1.superseded.isEmpty }.map { $0.0.id }); busy = false
             } catch { fail(error,id:id) }
@@ -263,12 +272,14 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     func open(_ source: MemorySourceReference) {
         guard !busy, inspected?.sources.contains(where:{ $0 == source }) == true else { return }
         // Preserve inspected ancestry while displaying a checked local source.
+        let times = meetingStarts
         let proof = inspected, state = inspectedState, related = relatedEvents, retired = retiredEvents, limited = linksLimited, id = begin()
         operation = Task {
             do {
                 try await store.validateMemoryPanelSource(source); try current(id)
                 let hit = source.readerHit(), value = try await reader.read(hit,includePDF:true)
                 try await store.validateMemoryPanelSource(source); try current(id)
+                meetingStarts = times
                 inspected = proof; inspectedState = state; relatedEvents = related; retiredEvents = retired; linksLimited = limited
                 destination = .init(hit:hit,chunks:value.chunks,pdf:value.pdf,checkedAt:Date()); busy = false
             } catch { fail(error,id:id) }

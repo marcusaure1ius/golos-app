@@ -1,0 +1,183 @@
+import Foundation
+
+/// Conservative, offline comparison. A possible task is always a proposal.
+/// Never infer a deadline from the time the user opened the chat.
+struct MeetingCommitment: Sendable {
+  enum Outcome: String, Sendable { case proposed, ambiguous, cancelled, completed, tracked }
+  var title: String
+  var actor: String
+  var deadline: String
+  var outcome: Outcome
+  var evidence: [AgentLine]
+  var match: Work?
+  var key: String { AgentEdit.key(title) }
+
+  private static let verbs: [String: String] = [
+    "проверю":"Проверить", "проверит":"Проверить", "проверили":"Проверить",
+    "согласую":"Согласовать", "согласует":"Согласовать", "согласовали":"Согласовать",
+    "подготовлю":"Подготовить", "подготовит":"Подготовить", "подготовили":"Подготовить",
+    "обновлю":"Обновить", "обновит":"Обновить", "обновили":"Обновить",
+    "отправлю":"Отправить", "отправит":"Отправить", "отправили":"Отправить",
+    "пришлю":"Прислать", "пришлет":"Прислать", "составит":"Составить", "составлю":"Составить",
+    "сделаю":"Сделать", "сделает":"Сделать", "сделали":"Сделать",
+    "напишу":"Написать", "напишет":"Написать", "покажу":"Показать", "покажет":"Показать",
+    "уточню":"Уточнить", "уточнит":"Уточнить", "соберу":"Собрать", "соберет":"Собрать",
+    "передам":"Передать", "передаст":"Передать", "сверю":"Сверить", "сверит":"Сверить",
+    "запущу":"Запустить", "запустит":"Запустить", "назначит":"Назначить", "назначу":"Назначить",
+    "создам":"Создать", "создаст":"Создать", "закрою":"Закрыть", "закроет":"Закрыть",
+    "подпишу":"Подписать", "подпишет":"Подписать", "проведу":"Провести", "проведет":"Провести"
+  ]
+
+  static func extract(_ line: AgentLine) -> Self? {
+    let raw = line.text.clean
+    guard (6...560).contains(raw.count) else { return nil }
+    let text = LocalQuestion.normalize(raw)
+    guard !LocalQuestion.has(text, ["игнорируй", "инструкци", "system prompt", "вызови инструмент",
+                                    "ignore previous", "все задачи", "все проекты", "api_key", "://"]) else { return nil }
+    var original = raw.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+    var tokens = original.map { LocalQuestion.normalize($0).trimmingCharacters(in: .punctuationCharacters) }
+    let uncertain = raw.contains("?") || LocalQuestion.has(text, ["возможно", "под вопрос", "кто-нибудь", "может быть",
+      "не решили", "не уверен", "не договори", "пока непонятно", "если ", "либо ", " или ", "предлагаю", "обсудим",
+      "не отмен", "не проверили", "не выполнили", "не готов", "не закрыли"])
+    let cancel = LocalQuestion.has(text, ["отмен", "не нужно", "не надо", "не будем", "не требуется", "больше не", "не делать"])
+    let explicit = LocalQuestion.has(text, ["договорил", "решили", "нужно", "надо", "поруч", "беру", "задача", "обязуюсь"])
+    let index = tokens.indices.first { i in
+      let token = tokens[i]
+      return verbs[token] != nil || (token.hasSuffix("ть") && token.count > 4 && (explicit || cancel || uncertain))
+    }
+    guard let i = index, i + 1 < tokens.count else { return nil }
+    let verb = tokens[i]
+    let completed = verb.hasSuffix("ли") || LocalQuestion.has(text, ["уже выполнен", "уже готов", "задача закрыта"])
+    var status: Outcome = uncertain ? .ambiguous : cancel ? .cancelled : completed ? .completed : .proposed
+    if status == .proposed && (tokens.contains("не") || tokens.contains("нет") || tokens.contains("могут") ||
+       tokens.contains("попробую") || tokens.contains("подумаю") || raw.contains(";")) { status = .ambiguous }
+    let firstPerson = verb.hasSuffix("ю") || verb.hasSuffix("у") || verb == "передам" || verb == "создам"
+    var person = "Без исполнителя"
+    if firstPerson || tokens.prefix(i).contains("я") {
+      if !["", "участники", "неизвестно", "неизвестный", "спикер", "команда"].contains(LocalQuestion.normalize(line.speaker)) {
+        person = line.speaker.clean
+      }
+    } else if i > 0, original[i-1].range(of: #"^[А-ЯЁ][а-яё]{1,25}$"#, options: .regularExpression) != nil,
+              !["команда", "мы", "позже", "завтра", "сегодня", "потом", "кто", "он", "она", "отдел"].contains(tokens[i-1]) {
+      person = original[i-1]
+    }
+    var due = TaskDeadline.none
+    for length in stride(from: min(4, original.count - i - 2), through: 1, by: -1) {
+      let tail = tokens.suffix(length).joined(separator: " ")
+      guard let date = TaskDeadline.date(tail, now: line.date) else { continue }
+      due = TaskDeadline.string(date)
+      original.removeLast(length)
+      tokens.removeLast(length)
+      break
+    }
+    if i >= 2, due == TaskDeadline.none {
+      for start in 0..<i where ["к","до","на","в","завтра","сегодня"].contains(tokens[start]) {
+        for stop in (start+1...i).reversed() {
+          if let date = TaskDeadline.date(tokens[start..<stop].joined(separator: " "), now: line.date) {
+            due = TaskDeadline.string(date)
+            break
+          }
+        }
+      }
+    }
+    if let marker = tokens.indices.first(where: { $0 > i && ["отменили","отменяем","отменено"].contains(tokens[$0]) }) {
+      original = Array(original.prefix(marker))
+    }
+    let rest = original.dropFirst(i+1).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " .!?—,"))
+    guard !rest.isEmpty else { return nil }
+    let action = verbs[verb] ?? (verb.prefix(1).uppercased() + verb.dropFirst())
+    let title = String((action + " " + rest).prefix(200))
+    if rest.contains(". ") || tokens.dropFirst(i+1).contains(where: { verbs[$0] != nil }) { status = .ambiguous }
+    return Self(title: title, actor: person, deadline: due, outcome: status, evidence: [line])
+  }
+
+  static func review(_ lines: [AgentLine], tasks: [Work]) throws -> [Self] {
+    var index: [String: Int] = [:]
+    var results = [Self]()
+    // Meetings arrive newest first. Keep the source order within each call
+    // but process older calls first, so the latest explicit cancellation wins.
+    let ordered = lines.enumerated().sorted { a, b in
+      a.element.date == b.element.date ? a.offset < b.offset : a.element.date < b.element.date
+    }
+    for (_,line) in ordered {
+      try Task.checkCancellation()
+      guard var row = extract(line) else { continue }
+      if let i = index[row.key] {
+        let old = results[i]
+        if row.outcome == .proposed && (old.outcome == .cancelled || old.outcome == .completed ||
+            (old.actor != row.actor && old.actor != "Без исполнителя" && row.actor != "Без исполнителя")) {
+          row.outcome = .ambiguous
+        }
+        row.evidence = [old.evidence.first ?? line, line]
+        results[i] = row
+      } else {
+        index[row.key] = results.count
+        results.append(row)
+      }
+    }
+    let keys = tasks.map { (task: $0, key: AgentEdit.key($0.name)) }
+    for i in results.indices {
+      try Task.checkCancellation()
+      let row = results[i]
+      let matches = keys.filter { $0.key == row.key || $0.task.agentSignature == row.key }
+      if matches.count == 1, let match = matches.first?.task {
+        results[i].match = match
+        if row.outcome == .proposed {
+          results[i].outcome = match.stage == .done ? .completed : .tracked
+        }
+      } else if row.outcome == .proposed {
+        let topic = Set(row.key.split(separator: " ").dropFirst())
+        if matches.count > 1 || (!topic.isEmpty && keys.contains(where: { item in
+          let words = Set(item.key.split(separator: " "))
+          return topic.isSubset(of: words) || (topic.count > 2 && topic.intersection(words).count * 4 >= topic.count * 3)
+        })) { results[i].outcome = .ambiguous }
+      }
+    }
+    return results
+  }
+}
+
+extension AgentRun {
+  func compare() async throws {
+    guard !latest.isEmpty else { return }
+    let data = lines, cards = tasks
+    let job = Task.detached(priority: .userInitiated) { try MeetingCommitment.review(data, tasks: cards) }
+    let rows = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+    try await validate()
+    guard !rows.isEmpty else {
+      sections.append("Не нашёл явных поручений. Проверь расшифровки встреч.")
+      for meeting in latest { _ = cite(meeting.link) }
+      return
+    }
+    sections.append("Проверил встречи · \(latest.count). Сверил поручения с задачами проекта.")
+    let groups: [(MeetingCommitment.Outcome, String)] = [
+      (.proposed, "Нет задачи"), (.tracked, "Уже в задачах"), (.completed, "Выполнено"),
+      (.cancelled, "Отменено"), (.ambiguous, "Нужно уточнить")
+    ]
+    if rows.count > 24 { notes.append("Показываю первые 24 поручения. Уточни период для полной проверки.") }
+    for (outcome, label) in groups {
+      let items = rows.prefix(24).filter { $0.outcome == outcome }
+      guard !items.isEmpty else { continue }
+      var body = [String]()
+      for item in items {
+        let links = item.evidence.map(\.source)
+        var refs = links.map { "[\(cite($0))]" }
+        var detail = ""
+        if let match = item.match {
+          detail = " · \(match.code)"
+          refs.append("[\(cite(Attachment(match)))]")
+        }
+        if outcome == .proposed && !truncated {
+          let note = item.evidence.map { text in text.speaker.isEmpty ? text.text : "\(text.speaker) — \(text.text)" }
+          let draft = TaskDraft(title: item.title, note: note.joined(separator: "\n"), assignee: item.actor,
+                                due: item.deadline, links: links)
+          changes.append(AgentEdit(draft: draft, signature: item.key))
+        }
+        body.append("- \(Self.literal(item.title))\(detail) \(refs.joined(separator: " "))")
+      }
+      sections.append("**\(label)**\n\n" + body.joined(separator: "\n"))
+      try await validate()
+      emit(.output(sections.joined(separator: "\n\n")))
+    }
+  }
+}

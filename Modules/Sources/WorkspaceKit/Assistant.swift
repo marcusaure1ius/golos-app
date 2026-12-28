@@ -124,6 +124,8 @@ extension Model {
   }
 
   func stopReply(_ id: UUID) {
+    if let (i, j) = position(of: id), threads[i].messages[j].status?.pending != true { return }
+    discardAgent(id)
     answerTasks.removeValue(forKey: id)?.cancel()
     previews.removeValue(forKey: id)?.cancel()
     guard let (i, j) = position(of: id), threads[i].messages[j].status?.pending == true else { return }
@@ -194,6 +196,12 @@ extension Model {
           self.threads[i].messages[j].status = .prepared
           return
         }
+        if self.needsLocalAgent(turn) {
+          let answer = try await self.runLocalAgent(turn)
+          try Task.checkCancellation()
+          self.finishAgent(request, answer: answer, provider: nil)
+          return
+        }
         let answer = try await self.retrieve(turn)
         try Task.checkCancellation()
         guard let (i, j) = self.position(of: request), self.threads[i].messages[j].status == .reading else { return }
@@ -226,6 +234,7 @@ extension Model {
 
   private func immediate(_ turn: Turn) -> LocalAnswer? {
     let query = turn.query
+    if needsLocalAgent(turn) { return nil }
     if let answer = localAgentAnswer(turn) { return answer }
     if let answer = taskResponse(turn) { return answer }
     if turn.scope == "Все проекты" && !turn.selected { return nil }

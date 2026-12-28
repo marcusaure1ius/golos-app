@@ -130,6 +130,31 @@ import Testing
         await f.cleanup()
     }
 
+    @Test func verifiedMeetingStartIsDisplayOnlyAndNotADecisionDate() async throws {
+        let f = try MemoryPanelFixture(), project = try await f.base.project()
+        try await f.base.meeting("known", text: "Релиз 2026-11-26", owners: [project])
+        let file = f.base.root.appendingPathComponent("meetings/known/meta.json")
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        let meta = MeetingMeta(id: "known", source: "test", startedAt: start, endedAt: start.addingTimeInterval(60),
+                               durationSeconds: 60, status: .ready, title: "Встреча")
+        try meta.write(to: file)
+        await f.worker.start(); await f.worker.waitUntilIdle(); await f.worker.stop()
+        try await f.open(project)
+        let event = try #require(f.model.heads.first?.entry.event)
+        f.model.inspect(event)
+        try await f.settle()
+        let ref = try #require(f.model.inspected?.sources.first)
+        #expect(f.model.meetingStarts[ref.identity] == start)
+        #expect(event.decisionDate == nil && ref.sourceDate == nil)
+        f.model.dismissDetails()
+        #expect(f.model.meetingStarts.isEmpty)
+        try Data("{}".utf8).write(to: file)
+        f.model.inspect(event)
+        try await f.settle()
+        #expect(f.model.inspected != nil && f.model.meetingStarts.isEmpty)
+        await f.cleanup()
+    }
+
     @Test func oldVersionSourceCannotReopenAsCurrentAndProjectChangeDropsOldInspection() async throws {
         let f = try MemoryPanelFixture(), p = try await f.base.project(), q = try await f.base.project("Пустой")
         let doc = try await f.base.document(owners:[p]); await f.worker.start(); await f.worker.waitUntilIdle(); await f.worker.stop(); try await f.open(p)

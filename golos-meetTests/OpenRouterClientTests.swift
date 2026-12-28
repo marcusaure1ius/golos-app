@@ -1,6 +1,7 @@
 // golos-meetTests/OpenRouterClientTests.swift
 import Testing
 import Foundation
+import WorkspaceKit
 @testable import golos_meet
 
 /// Мок-перехватчик: очередь ответов (status, body) + захват последнего запроса.
@@ -63,6 +64,46 @@ final class MockURLProtocol: URLProtocol {
     private func jsonString(_ s: String) -> String {
         String(decoding: try! JSONSerialization.data(withJSONObject: [s]), as: UTF8.self)
             .dropFirst().dropLast().description // "[\"...\"]" → "\"...\""
+    }
+
+    @Test func customEndpointDiscoveryAndChatUseTheirOwnCredentialsAndURLs() async throws {
+        let session = makeClient().session
+        let server = try ModelEndpoint("https://example.test/ai/v1/")
+        MockURLProtocol.stubs = [
+            .init(status: 200, body: Data(#"{"data":[{"id":"qwen"},{"id":"llama"},{"id":"qwen"}]}"#.utf8)),
+            .init(status: 200, body: chatBody("локальная проверка"))
+        ]
+        let names = try await server.discover(key: "unit-test-key", session: session)
+        #expect(names == ["llama","qwen"])
+        let listing = try #require(MockURLProtocol.lastRequest)
+        #expect(listing.url?.absoluteString == "https://example.test/ai/v1/models")
+        #expect(listing.httpMethod == "GET")
+        #expect(listing.value(forHTTPHeaderField: "Authorization") == "Bearer unit-test-key")
+        #expect(MockURLProtocol.lastRequestBody == nil)
+        let client = OpenRouterClient(session: session, server: server, readKey: { "unit-test-key" })
+        let answer = try await client.complete(model: names[0], messages: [.init(role: "user", content: "ping")], responseFormat: nil)
+        #expect(answer == "локальная проверка")
+        let chat = try #require(MockURLProtocol.lastRequest)
+        #expect(chat.url?.absoluteString == "https://example.test/ai/v1/chat/completions")
+        #expect(chat.value(forHTTPHeaderField: "Authorization") == "Bearer unit-test-key")
+        #expect(chat.value(forHTTPHeaderField: "HTTP-Referer") == nil)
+        #expect(chat.value(forHTTPHeaderField: "X-Title") == nil)
+    }
+
+    @Test func localServerUsesNoAuthorizationAndModelDiscoveryRefusesRedirects() async throws {
+        let session = makeClient().session
+        let endpoint = try ModelEndpoint("http://127.0.0.1:8184")
+        MockURLProtocol.stubs = [
+            .init(status: 307, body: Data(), redirect: URL(string: "https://example.test/list")),
+            .init(status: 200, body: chatBody("готово"))
+        ]
+        await #expect(throws: ModelConnectionError.http(307)) {
+            try await endpoint.discover(key: "unit-test-key", session: session)
+        }
+        #expect(MockURLProtocol.stubs.count == 1)
+        let local = OpenRouterClient(session: session, server: endpoint, readKey: { "" })
+        _ = try await local.complete(model: "example", messages: [.init(role: "user", content: "ping")], responseFormat: nil)
+        #expect(MockURLProtocol.lastRequest?.value(forHTTPHeaderField: "Authorization") == nil)
     }
 
     @Test func sendsAuthHeadersAndOpenAIBody() async throws {

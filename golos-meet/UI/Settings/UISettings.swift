@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import WorkspaceKit
 
 /// Настройки UI. Тема — отдельный ключ; модель ASR делит ключ `asrModelChoice`
 /// с `ASRSettings.current`, поэтому выбор в настройках и в пайплайне согласован.
@@ -56,10 +57,27 @@ final class UISettings: ObservableObject {
         }
     }
 
-    /// Единая модель генерации: конспекты, вопросы и память проекта.
+    /// Конспекты и фоновое пополнение памяти сохраняют отдельные разрешения OpenRouter.
     @Published var generationModel: GenerationModel {
-        didSet { defaults.set(generationModel.rawValue, forKey: "llm.generationModel") }
+        didSet {
+            // Preserve 1.0.x's chat model on the first edit of the independent
+            // background preference, even if a custom server is active.
+            if oldValue != generationModel && connections.models[ModelEndpoint.openRouter.id] == nil {
+                connections.keepLegacyChatModel(oldValue.rawValue)
+            }
+            defaults.set(generationModel.rawValue, forKey: "llm.generationModel")
+        }
     }
+    // The model directory is a convenience within one session, never a
+    // persisted record of every model exposed by a private server.
+    var modelCatalog: [ModelEndpoint: [String]] = [:]
+
+    @Published var connections: ChatConnections {
+        didSet {
+            if let data = try? JSONEncoder().encode(connections) { defaults.set(data, forKey: "llm.chatConnections") }
+        }
+    }
+    var chatRoute: ModelRoute { connections.route(fallback: generationModel.rawValue) }
 
     /// API-ключ OpenRouter — хранится в Keychain, не в UserDefaults.
     var openRouterKey: String {
@@ -81,6 +99,7 @@ final class UISettings: ObservableObject {
         archiveDays = Self.loadArchiveDays(from: d)
         archiveEnabled = (d.object(forKey: "archive.enabled") as? Bool) ?? true
         generationModel = Self.loadGenerationModel(from: d)
+        connections = ChatConnections.load(d.data(forKey: "llm.chatConnections"))
     }
 
     /// Порог архивации: сохранённое значение или дефолт 90 дней; мусорное — дефолт.

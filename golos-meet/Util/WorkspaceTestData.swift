@@ -8,7 +8,7 @@ import Foundation
         guard UnifiedRuntime.smoke, AppRuntime.isTestHost,
               case .testing = AppRuntime.requireProfile(), AppPaths.appSupport == AppRuntime.testStorage,
               let seed = ProcessInfo.processInfo.environment["GOLOS_MEET_UI_E2E_SEED"],
-              ["workspace", "workspace-ready", "workspace-long"].contains(seed) else { return }
+              ["workspace", "workspace-ready", "workspace-long", "workspace-agent"].contains(seed) else { return }
         let store = projects.store
         let snapshot = try await store.snapshot()
         if seed == "workspace-ready" {
@@ -21,6 +21,21 @@ import Foundation
         guard snapshot.projects.isEmpty else { return }
         let atlas = try await store.createProject(name: "Атлас")
         let bay = try await store.createProject(name: "Берег")
+        if seed == "workspace-agent" {
+            try await store.setCloudPolicy(.askEveryTime, for: atlas.id)
+            let calls = [
+                ("Старт", "Юля проверит данные.", "Мария обновит баннер."),
+                ("Дизайн", "Алексей подготовит макет к пятнице.", "Возможно, Лиза отправит смету?"),
+                ("Релиз", "Задачу обновить баннер отменили.", "Юля согласует релиз.")
+            ]
+            for (index, call) in calls.enumerated() {
+                try await recording(store: store, id: "agent-flow-\(index)", project: atlas.id, title: call.0,
+                                    point: call.1, text: call.1, offset: Double(86_400 * (index + 1)), segments: [
+                                        .init(start: 31, end: 36, speaker: .participants, text: call.1),
+                                        .init(start: 85, end: 89, speaker: .participants, text: call.2)
+                                    ])
+            }
+        }
         if seed == "workspace-long" {
             // Beyond both the recent list and the first screen of a transcript.
             let key = "Кварцевый зонд хранится в отсеке номер 7319."

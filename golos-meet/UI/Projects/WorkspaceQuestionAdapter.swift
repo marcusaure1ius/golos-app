@@ -4,18 +4,43 @@ import WorkspaceKit
 /// Maps a host-owned immutable preview to the one chat. The snapshot, approval
 /// and service are never shared between windows or concurrent conversations.
 @MainActor enum WorkspaceQuestionAdapter {
+    static func agent(store: ProjectStore) -> WorkspaceAgentService {
+        WorkspaceAgentService(authorize: { project, selected in
+            var recordings = Set<String>()
+            var documents = [UUID: UUID]()
+            for source in selected {
+                switch source {
+                case .recording(let id): recordings.insert(id)
+                case .document(let doc):
+                    if let old = documents[doc.id], old != doc.version { throw KnowledgeQuestionError.staleContext }
+                    documents[doc.id] = doc.version
+                }
+            }
+            let snapshot = try await store.agentCheckpoint(projectID: project, recordings: recordings, documents: documents)
+            let owners = snapshot.projects.map { owner -> WorkspaceGeneration.Owner in
+                let policy: WorkspaceGeneration.Owner.Policy = switch owner.cloudPolicy {
+                case .localOnly: .denied
+                case .askEveryTime: .ask
+                case .allowSelectedContext: .allowed
+                }
+                return .init(id: owner.id, name: owner.name, policy: policy)
+            }
+            return .init(revision: snapshot.epoch, owners: owners)
+        }, route: { UISettings.shared.chatRoute }, key: { try $0.storedKey() })
+    }
+
     static func production(search: KnowledgeSearchService) -> WorkspaceGeneration {
         WorkspaceGeneration { turn in
-            let model = UISettings.shared.generationModel.rawValue
+            let route = UISettings.shared.chatRoute
             let service = KnowledgeQuestionService(store: ProjectLibrary.shared.store, search: search,
                 meetingsRoot: AppPaths.meetingsRoot, documentsRoot: AppPaths.appSupport.appendingPathComponent("knowledge"),
-                client: QuestionOpenRouterClient(), model: model, validateHost: {
+                client: QuestionOpenRouterClient(server: route.endpoint), model: route.model, validateHost: {
                     try turn.validate()
-                    guard UISettings.shared.generationModel.rawValue == model else {
+                    guard UISettings.shared.chatRoute == route else {
                         throw KnowledgeQuestionError.staleContext
                     }
                 })
-            return try await prepare(turn, service: service, model: model) { id, fallback in
+            return try await prepare(turn, service: service, model: route.model, server: route.endpoint) { id, fallback in
                 let projects = ProjectLibrary.shared
                 return projects.project(id) == nil ? fallback : projects.displayName(for: id)
             }
@@ -23,6 +48,7 @@ import WorkspaceKit
     }
 
     static func prepare(_ turn: WorkspaceGeneration.Request, service: KnowledgeQuestionService, model: String,
+                        server: ModelEndpoint = .openRouter,
                         projectName: (UUID, String) -> String = { _, name in name }) async throws -> WorkspaceGeneration.Preview {
         try turn.validate()
         let selected: [KnowledgeQuestionOptions.Source] = turn.sources.map {
@@ -65,7 +91,7 @@ import WorkspaceKit
             selection = "Вопрос, \(origin) и выделенные фрагменты с названием, местом, версией и датой импорта, если она есть."
                 + (limited ? " Включена часть найденных материалов." : "")
         }
-        return WorkspaceGeneration.Preview(id: request.id, owners: owners, provider: "OpenRouter · " + model,
+        return WorkspaceGeneration.Preview(id: request.id, owners: owners, provider: server.displayName + " · " + model,
                                            snippets: snippets, summary: selection, send: { approved in
             guard !request.denied, approved == request.approvalProjectIDs else { throw KnowledgeQuestionError.consentRequired }
             try turn.validate()
@@ -124,12 +150,12 @@ nonisolated enum WorkspaceProviderError: LocalizedError, WorkspaceConnectionErro
     case key, http(Int), invalid, network
     var errorDescription: String? {
         switch self {
-        case .key: "Добавь ключ OpenRouter в настройках подключений. Запрос не отправлен."
-        case .http(401), .http(403): "OpenRouter отклонил доступ. Проверь ключ и права на модель."
-        case .http(402): "В OpenRouter недостаточно средств для этой модели."
-        case .http(429): "Лимит запросов OpenRouter исчерпан. Повтори позже."
-        case .http(let code): "OpenRouter не вернул ответ (код \(code)). Попробуй другую модель или повтори позже."
-        case .network: "Нет связи с OpenRouter. Проверь сеть или продолжи поиск на Mac."
+        case .key: "Добавь ключ API в настройках подключений. Запрос не отправлен."
+        case .http(401), .http(403): "Сервер отклонил доступ. Проверь ключ и права на модель."
+        case .http(402): "Недостаточно средств для этой модели."
+        case .http(429): "Лимит запросов исчерпан. Повтори позже."
+        case .http(let code): "Сервер не вернул ответ (код \(code)). Попробуй другую модель или повтори позже."
+        case .network: "Нет связи с сервером. Проверь сеть или продолжи поиск на Mac."
         case .invalid: "Не удалось прочитать ответ модели. Попробуй повторить запрос."
         }
     }

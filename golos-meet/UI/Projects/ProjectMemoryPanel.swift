@@ -341,8 +341,17 @@ struct ProjectMemoryPanel: View {
                 VStack(alignment:.leading,spacing:5) {
                     Button { model.open(ref) } label: { Label(displayTitle(ref) + " · " + KnowledgeSearchLocation.label(ref.chunk),systemImage:"arrow.up.right") }.buttonStyle(.plain).foregroundStyle(p.link).disabled(model.busy)
                         .accessibilityIdentifier("memory.source.\(ref.chunk.id)")
-                    Text(ref.sourceDate.map { "Дата источника: " + day($0) } ?? "Дата источника неизвестна").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
-                    if let doc = ref.document { Text("Импорт: \(importDay(doc.importedAt)) — не дата решения").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72)) }
+                    Group {
+                        if let start = model.meetingStarts[ref.identity] {
+                            Text("Дата встречи · " + importDay(start))
+                        } else if let date = ref.sourceDate {
+                            Text("Дата источника · " + day(date))
+                        } else if let doc = ref.document {
+                            Text("Документ добавлен " + importDay(doc.importedAt))
+                        } else {
+                            Text("Дата встречи неизвестна")
+                        }
+                    }.font(.system(size: 13)).foregroundStyle(p.muted)
                 }
             }
         }

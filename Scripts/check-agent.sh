@@ -3,11 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
+unset GOLOS_AGENT_TRIAL GOLOS_CONFIRM_PAID_TRIAL GOLOS_TRIAL_BASE GOLOS_TRIAL_MODEL GOLOS_TRIAL_USD GOLOS_TRIAL_REPORT
 export GOLOS_AGENT_EVAL_REPORT="$PWD/.build/agent-quality.json"
+export GOLOS_PROJECT_AGENT_REPORT="$PWD/.build/agent-project.json"
 : > "$GOLOS_AGENT_EVAL_REPORT"
+: > "$GOLOS_PROJECT_AGENT_REPORT"
 args=()
 case "${1:-}" in
-  "") args=(--filter 'AgentQualityTests|AgentExecutionTests') ;;
+  "") args=(--filter 'Agent(Quality|Execution|Benchmark|Protocol|Flow)Tests') ;;
   --all) ;;
   *) exit 2 ;;
 esac
@@ -27,6 +30,23 @@ required = {
     "AgentQualityTests": [
         "testLinkedTasksBenchmark", "testScoringRejectsUncitedClaimsAndWrongCitations",
     ],
+    "AgentFlowTests": [
+        "testThreeMeetingsEditCancelPersistAndRepeat",
+        "testLinkedTasksAreNotExpandedToAllTasksByAPlanner",
+        "testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview",
+        "testSelectedDocumentIsolationPreviewAndStaleVersion",
+        "testMemorySourceApprovalAndRevalidation",
+        "testMissingNoteAndAmbiguousAssignments",
+        "testTimeoutCancellationAndProjectChangeStopProgress",
+    ],
+    "AgentProtocolTests": [
+        "testEndpointCannotLeakCredentialsToOtherOrigins",
+        "testOnlyAllowedStepsAreAdvertisedAndExecuted",
+        "testInterruptedStreamNeverCompletesOrReplaysPartialContent",
+        "testPartialComparisonIsNeitherOfferedNorExecuted",
+        "testAnExplicitMemoryRequestCannotSilentlyBecomeJustReading",
+    ],
+    "AgentBenchmarkTests": ["testProjectSuite", "testRejectsUnsupportedClaims"],
 }
 missing = [name for suite, names in required.items() for name in names
            if f"WorkspaceKitTests.{suite} {name}]' passed" not in log]
@@ -50,4 +70,5 @@ if os.environ.get("GITHUB_STEP_SUMMARY"):
 if missing or failures or not cases or r["passed"] != len(cases) or r["exactCitations"] != len(cases) or min(r["precision"],r["recall"]) < 1:
     raise SystemExit(1)
 PY
+python3 Scripts/agent-quality.py --offline "$GOLOS_PROJECT_AGENT_REPORT"
 exit "$rc"

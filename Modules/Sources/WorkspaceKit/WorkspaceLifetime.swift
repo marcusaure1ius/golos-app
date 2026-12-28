@@ -61,6 +61,7 @@ final class WorkspaceLifetime {
 
   func close(_ library: Library) {
     guard active === library else { return }
+    for project in library.projects { project.stopInactiveAgents(leaving: true) }
     if !quitting {
       let saved = library.safeToRelease()
       // Quick questions and running local answers belong to the app, not

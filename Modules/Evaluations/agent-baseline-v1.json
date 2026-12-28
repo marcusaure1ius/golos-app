@@ -1,0 +1,26 @@
+{
+  "dataset": "project-agent-v1",
+  "sha256": "2358aaf0ff2c80e9d9891cbe34de8bd4db0baaffe2769934300075c309781da5",
+  "passed": 20,
+  "exactCitations": 20,
+  "precision": 1,
+  "recall": 1,
+  "correctTimecodes": 7,
+  "commitmentsCorrect": 5,
+  "actionsPassed": 4,
+  "unsupportedFacts": 0,
+  "references": [
+    {
+      "provider": "loopback", "model": "qwen3-1.7b-q4_k_m",
+      "firstTokenMedianMS": 43.5, "firstTokenP95MS": 74,
+      "elapsedMedianMS": 115.5, "elapsedP95MS": 155,
+      "inputTokens": 3730, "outputTokens": 212, "costUSD": null
+    },
+    {
+      "provider": "loopback", "model": "qwen3-0.6b-q4_k_m",
+      "firstTokenMedianMS": 30.5, "firstTokenP95MS": 37,
+      "elapsedMedianMS": 86.5, "elapsedP95MS": 124,
+      "inputTokens": 3730, "outputTokens": 352, "costUSD": null
+    }
+  ]
+}

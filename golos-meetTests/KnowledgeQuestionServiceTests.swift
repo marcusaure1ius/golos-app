@@ -81,6 +81,41 @@ import Testing
 }
 
 @MainActor @Suite(SQLiteFixtureTrait()) struct KnowledgeQuestionServiceTests {
+    @Test func agentCheckpointPinsOwnersVersionsAndReassignment() async throws {
+        let f = try QuestionFixture()
+        defer { f.cleanup() }
+        let a = try await f.project("A"), b = try await f.project("B", policy: .localOnly)
+        let c = try await f.project("C")
+        let id = try await f.document(owners: [a.id, b.id])
+        let version = try #require(try await f.store.documents().first(where: { $0.id == id })).currentVersion.id
+        try await f.store.assignMeeting("demo-call", to: [a.id, c.id])
+        let snapshot = try await f.store.agentCheckpoint(projectID: a.id, recordings: ["demo-call"], documents: [id: version])
+        #expect(Set(snapshot.projects.map(\.id)) == [a.id, b.id, c.id])
+        let service = WorkspaceQuestionAdapter.agent(store: f.store)
+        let selection: Set<WorkspaceGeneration.Source> = [
+            .document(.init(id: id, version: version, title: "Бриф", filename: "brief.txt")), .recording("demo-call")
+        ]
+        let access = try await service.authorize(a.id, selection)
+        #expect(access.owners.first(where: { $0.id == b.id })?.policy == .denied)
+        await #expect(throws: KnowledgeQuestionError.staleContext) {
+            try await f.store.agentCheckpoint(projectID: c.id, recordings: [], documents: [id: version])
+        }
+        await #expect(throws: KnowledgeQuestionError.staleContext) {
+            try await f.store.agentCheckpoint(projectID: b.id, recordings: ["demo-call"], documents: [:])
+        }
+        try await f.store.setCloudPolicy(.askEveryTime, for: b.id)
+        try await f.store.setCloudPolicy(.localOnly, for: b.id)
+        let after = try await service.authorize(a.id, selection)
+        #expect(!access.same(as: after))
+        try await f.store.assignMeeting("demo-call", to: [b.id])
+        await #expect(throws: KnowledgeQuestionError.staleContext) { try await service.authorize(a.id, selection) }
+        _ = try await f.document("Новая версия", owners: [a.id, b.id], target: id)
+        await #expect(throws: KnowledgeQuestionError.staleContext) {
+            try await f.store.agentCheckpoint(projectID: a.id, recordings: [], documents: [id: version])
+        }
+        #expect(f.spy.calls == 0)
+    }
+
     @Test func chatPreviewValidatesForeignOwnerAndConsumesPermitOnlyOnce() async throws {
         let f = try QuestionFixture(); defer { f.cleanup() }
         let a = try await f.project("A"), b = try await f.project("B")

@@ -7,7 +7,7 @@ struct AnswerOptions: View {
     Popup("Как ответить", width: 252) {
       HStack(spacing: 5) {
         if model.knowledge?.generation != nil, !model.demo {
-          Text(model.replyMode == .local ? "На Mac" : "OpenRouter")
+          Text(model.replyMode.title)
           if model.length == "Кратко" { Text("· Кратко").foregroundStyle(UI.muted) }
         } else {
           Text("Ответ").foregroundStyle(UI.muted)
@@ -19,8 +19,11 @@ struct AnswerOptions: View {
       if model.knowledge?.generation != nil, !model.demo {
         choice(.local, "laptopcomputer", "Поиск на Mac")
         Rule().padding(.vertical, 5)
-        if model.draftIssue(for: .sources) == nil || model.draftIssue(for: .direct) == nil {
-          MenuTitle("OpenRouter · с подтверждением")
+        if model.draftIssue(for: .sources) == nil || model.draftIssue(for: .direct) == nil || model.draftIssue(for: .agent) == nil {
+          MenuTitle("Модель · с подтверждением")
+          if model.draftIssue(for: .agent) == nil {
+            choice(.agent, "sparkles", "Агент проекта")
+          }
           if model.draftIssue(for: .sources) == nil {
             choice(.sources, "books.vertical", "По материалам")
           }
@@ -118,13 +121,13 @@ struct GenerationCard: View {
         }
       }
       HStack(spacing: 8) {
-        Button(preview.snippets.isEmpty ? "Вернуть в чат" : "Искать на Mac") {
+        Button(model.threads[model.current].messages.first(where: { $0.id == id })?.mode == .direct ? "Вернуть в чат" : "Искать на Mac") {
           model.reprepare(id, local: true)
         }.buttonStyle(Pill())
         if !preview.blocked {
           Spacer(minLength: 0)
           Button("Отправить") { model.confirmGeneration(id, previewID: preview.id, approved: approvals) }
-            .accessibilityLabel("Отправить в OpenRouter")
+            .accessibilityLabel(preview.provider.hasPrefix("OpenRouter ·") ? "Отправить в OpenRouter" : "Отправить на выбранный сервер")
             .buttonStyle(Pill(primary: true)).disabled(approvals != preview.required)
         }
       }
@@ -167,12 +170,18 @@ struct GenerationHint: View {
   var body: some View {
     HStack(spacing: 7) {
       Glyph("lock", 14)
-      Text(model.replyMode == .direct
-        ? "Только вопрос. Перед отправкой попрошу подтверждение."
-        : "Сначала покажу фрагменты документов и записей.")
+      Text(hint)
         .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
       Icon("xmark", "Вернуться к поиску на Mac", 11) { model.replyMode = .local }
     }.foregroundStyle(UI.muted).padding(.leading, 4)
+  }
+
+  private var hint: String {
+    switch model.replyMode {
+    case .agent: "Модель получит вопрос и выберет действия. Изменения нужно подтвердить."
+    case .direct: "Только вопрос. Перед отправкой попрошу подтверждение."
+    default: "Сначала покажу фрагменты документов и записей."
+    }
   }
 }

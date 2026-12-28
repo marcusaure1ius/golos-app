@@ -1,5 +1,6 @@
 // golos-meet/Core/Insights/OpenRouterClient.swift
 import Foundation
+import WorkspaceKit
 
 /// A project permits POSTing the selected context only to the configured
 /// endpoint. Never replay the request body or credentials on a redirect.
@@ -29,12 +30,14 @@ nonisolated struct OpenRouterClient: Sendable {
 
     private let readKey: @Sendable () async throws -> String
     let session: URLSession
+    let server: ModelEndpoint
 
     init(apiKey: String, session: URLSession? = nil) {
         self.init(session: session, readKey: { apiKey })
     }
 
-    init(session: URLSession? = nil, readKey: @escaping @Sendable () async throws -> String) {
+    init(session: URLSession? = nil, server: ModelEndpoint = .openRouter, readKey: @escaping @Sendable () async throws -> String) {
+        self.server = server
         self.readKey = readKey
         self.session = session ?? Self.privateSession
     }
@@ -48,10 +51,7 @@ nonisolated struct OpenRouterClient: Sendable {
                               beforeSending: @escaping @Sendable () async throws -> Void) async throws -> String {
         try Task.checkCancellation()
         let apiKey = try await readKey()
-        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !apiKey.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-            throw LLMError.noAPIKey
-        }
+        do { _ = try server.bearer(apiKey) } catch { throw LLMError.noAPIKey }
         let body = try buildBody(model: model, messages: messages, responseFormat: responseFormat)
 
         var lastError: Error = LLMError.emptyResponse
@@ -105,14 +105,16 @@ nonisolated struct OpenRouterClient: Sendable {
     }
 
     private nonisolated func send(body: Data, apiKey: String) async throws -> String {
-        var req = URLRequest(url: Self.endpoint, cachePolicy: .reloadIgnoringLocalCacheData)
+        var req = URLRequest(url: server.completions, cachePolicy: .reloadIgnoringLocalCacheData)
         req.httpShouldHandleCookies = false
         req.httpMethod = "POST"
         req.httpBody = body
         req.timeoutInterval = 120
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue(try server.bearer(apiKey), forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        for (k, v) in Self.attribution { req.setValue(v, forHTTPHeaderField: k) }
+        if server == .openRouter {
+            for (k, v) in Self.attribution { req.setValue(v, forHTTPHeaderField: k) }
+        }
 
         let (data, resp) = try await session.data(for: req, delegate: RejectModelRedirects())
         try Task.checkCancellation()

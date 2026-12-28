@@ -234,7 +234,11 @@ struct Snapshot: Codable {
   var catalogReady = false
   var pendingDeletion: UUID?
   var isStartPage = false
-  var active = 0
+  var active = 0 {
+    didSet {
+      if oldValue != active, projects.indices.contains(oldValue) { projects[oldValue].stopInactiveAgents(leaving: true) }
+    }
+  }
   var m: Model { projects[active] }
   var editing: Model?
   var creating = false { didSet { if !creating { editing = nil } } }

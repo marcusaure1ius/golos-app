@@ -129,6 +129,7 @@ struct TaskTitleEdit {
 
 enum TaskTarget: Equatable {
   case draft
+  case agent(UUID, UUID)
   case existing(Int)
 }
 
@@ -150,6 +151,7 @@ extension Model {
   func due(for target: TaskTarget) -> String {
     switch target {
     case .draft: taskDraft.due
+    case .agent(let review, let item): agentReviews[review]?.edits.first { $0.id == item }?.draft.due ?? TaskDeadline.none
     case .existing(let id): work.first { $0.id == id }?.due ?? TaskDeadline.none
     }
   }
@@ -157,6 +159,10 @@ extension Model {
     let absolute = TaskDeadline.freeze(value, now: now)
     switch target {
     case .draft: taskDraft.due = absolute
+    case .agent(let review, let item):
+      if let value = agentReviews[review], !value.saving, let i = value.edits.firstIndex(where: { $0.id == item }) {
+        value.edits[i].draft.due = absolute
+      }
     case .existing(let id):
       if let i = work.firstIndex(where: { $0.id == id }) { work[i].due = absolute }
     }
@@ -164,6 +170,7 @@ extension Model {
   func person(for target: TaskTarget) -> String {
     switch target {
     case .draft: taskDraft.assignee
+    case .agent(let review, let item): agentReviews[review]?.edits.first { $0.id == item }?.draft.assignee ?? "Без исполнителя"
     case .existing(let id): work.first { $0.id == id }?.who ?? "Без исполнителя"
     }
   }
@@ -185,6 +192,10 @@ extension Model {
     guard !person.isEmpty, person.count <= 80 else { return }
     switch target {
     case .draft: taskDraft.assignee = person
+    case .agent(let review, let item):
+      if let value = agentReviews[review], !value.saving, let i = value.edits.firstIndex(where: { $0.id == item }) {
+        value.edits[i].draft.assignee = person
+      }
     case .existing(let id):
       if let i = work.firstIndex(where: { $0.id == id }) { work[i].who = person }
     }

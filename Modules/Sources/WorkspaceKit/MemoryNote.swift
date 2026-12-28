@@ -19,6 +19,7 @@ final class MemoryNoteDraft: Identifiable {
   private(set) var index = 0
   private var edits = [WorkspaceMemory.Source: Edit]()
   private var request = UUID()
+  var agentReview: AgentReview?
   private(set) var preview: WorkspaceMemory.Preview?
   private(set) var saving = false
   private(set) var result: WorkspaceMemory.Result?
@@ -86,7 +87,19 @@ final class MemoryNoteDraft: Identifiable {
     error = nil
     defer { saving = false }
     do {
+      if let agentReview {
+        try await agentReview.validate(m)
+        guard isCurrent(in: m) else { throw AgentFailure.stale }
+      }
       result = try await preview.commit(kind, text.clean)
+      if let agentReview, let (i, j) = m.position(of: agentReview.id) {
+        m.threads[i].messages[j].agentReviewPending = nil
+        m.threads[i].messages[j].detail = result == .saved ? "Запись сохранена в памяти проекта." : "Запись уже есть в памяти проекта."
+        m.agentReviews[agentReview.id] = nil
+      }
+    } catch let failure as AgentFailure {
+      agentReview?.failed = failure.localizedDescription
+      self.error = failure.localizedDescription
     } catch {
       self.error = "Не удалось сохранить запись. Проверь, что источник доступен и не изменился."
     }
@@ -119,11 +132,12 @@ extension Model {
     }
   }
 
-  func beginNote(_ links: [Attachment]) {
+  func beginNote(_ links: [Attachment], review: AgentReview? = nil) {
     guard !modal else { return }
     let options = noteChoices(in: links)
     guard !options.isEmpty else { return }
     memoryNote = MemoryNoteDraft(projectID: uid, choices: options)
+    memoryNote?.agentReview = review
   }
 }
 

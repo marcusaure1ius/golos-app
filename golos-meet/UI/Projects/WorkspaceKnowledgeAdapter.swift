@@ -145,6 +145,7 @@ extension DocumentLibrary {
             extract: { try await WorkspaceKnowledgeAdapter.extract($0, excluding: history) },
             groupLookup: { try await adapter.lookup($0, query: $1.words, question: $1.question, kind: $1.material?.sourceKind) },
             generation: WorkspaceQuestionAdapter.production(search: search),
+            agent: WorkspaceQuestionAdapter.agent(store: ProjectLibrary.shared.store),
             memory: WorkspaceMemory(prepare: { try await adapter.prepareNote($0, source: $1) },
                                     read: { try await adapter.overview($0) }),
             folderText: { try await WorkspaceKnowledgeAdapter.folderText($0, excluding: history) },

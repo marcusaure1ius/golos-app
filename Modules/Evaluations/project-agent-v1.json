@@ -1,0 +1,248 @@
+[
+  {
+    "id": "tasks-open",
+    "question": "Покажи открытые задачи проекта",
+    "script": [
+      "list_tasks.open"
+    ],
+    "evidence": [
+      "T-2"
+    ],
+    "facts": [
+      "Согласовать релиз",
+      "В работе"
+    ]
+  },
+  {
+    "id": "tasks-done",
+    "question": "Покажи только выполненные задачи",
+    "script": [
+      "list_tasks.done"
+    ],
+    "evidence": [
+      "T-1"
+    ],
+    "facts": [
+      "Проверить данные",
+      "Готово"
+    ]
+  },
+  {
+    "id": "recent",
+    "question": "Перечисли последние две встречи",
+    "script": [
+      "list_meetings.2"
+    ],
+    "evidence": [
+      "Релиз",
+      "Дизайн"
+    ],
+    "facts": [
+      "Релиз",
+      "Дизайн"
+    ]
+  },
+  {
+    "id": "project",
+    "question": "Расскажи о проекте и его составе",
+    "script": [
+      "get_project_context"
+    ],
+    "evidence": [],
+    "facts": [
+      "Орбита",
+      "Тестовый проект",
+      "Открытые задачи · 1"
+    ]
+  },
+  {
+    "id": "phrase",
+    "question": "Найди в источниках «Лимит заявок»",
+    "script": [
+      "search_sources"
+    ],
+    "evidence": [
+      "doc@p2"
+    ],
+    "facts": [
+      "Лимит заявок равен 12"
+    ]
+  },
+  {
+    "id": "attached",
+    "question": "Прочитай прикреплённый документ. Какой лимит заявок?",
+    "script": [
+      "read_document"
+    ],
+    "evidence": [
+      "doc@p2"
+    ],
+    "facts": [
+      "Лимит заявок равен 12"
+    ],
+    "attachment": "doc"
+  },
+  {
+    "id": "memory",
+    "question": "Найди в памяти проекта решение про лимит",
+    "script": [
+      "search_memory"
+    ],
+    "evidence": [
+      "doc@p2"
+    ],
+    "facts": [
+      "Лимит заявок равен 12"
+    ]
+  },
+  {
+    "id": "utterance",
+    "question": "Прочитай расшифровку этой встречи. Кто подготовит макет?",
+    "script": [
+      "read_transcript"
+    ],
+    "evidence": [
+      "Дизайн@04:02"
+    ],
+    "facts": [
+      "Подготовлю макет",
+      "Алексей"
+    ],
+    "attachment": "meeting"
+  },
+  {
+    "id": "three",
+    "question": "Сверь задачи с договорённостями за последние три встречи и предложи план",
+    "script": [
+      "list_meetings.3",
+      "read_transcript",
+      "list_tasks.all",
+      "compare_tasks"
+    ],
+    "evidence": [
+      "Дизайн@04:02",
+      "Релиз@08:00",
+      "T-2",
+      "Старт@02:31",
+      "T-1",
+      "Старт@03:09",
+      "Релиз@07:40",
+      "Дизайн@05:10"
+    ],
+    "facts": [
+      "Проверить данные",
+      "Подготовить макет",
+      "Согласовать релиз",
+      "Отменено",
+      "Обновить баннер",
+      "Нужно уточнить",
+      "Отправить смету"
+    ],
+    "action": "compare"
+  },
+  {
+    "id": "create",
+    "question": "Создай задачу подготовить договор",
+    "script": [
+      "create_task"
+    ],
+    "evidence": [],
+    "facts": [
+      "Проверь новую задачу"
+    ],
+    "action": "create"
+  },
+  {
+    "id": "update",
+    "question": "Закрой задачу T-2",
+    "script": [
+      "list_tasks.all",
+      "update_task"
+    ],
+    "evidence": [
+      "T-2"
+    ],
+    "facts": [
+      "Проверь изменения",
+      "T-2"
+    ],
+    "action": "update"
+  },
+  {
+    "id": "remember",
+    "question": "Запомни лимит заявок из документа",
+    "script": [
+      "read_document",
+      "save_memory"
+    ],
+    "evidence": [
+      "doc@p2"
+    ],
+    "facts": [
+      "Проверь фрагмент"
+    ],
+    "attachment": "doc",
+    "action": "note"
+  },
+  {
+    "id": "absent",
+    "question": "Найди точную фразу «голубой маркер» в источниках",
+    "script": [
+      "search_sources"
+    ],
+    "evidence": [],
+    "facts": [
+      "не наш"
+    ]
+  },
+  {
+    "id": "latest-linked",
+    "question": "Какие открытые задачи связаны с последней встречей?",
+    "script": ["list_meetings.1", "list_tasks.open"],
+    "evidence": ["Релиз", "T-2"],
+    "facts": ["Релиз", "Согласовать релиз", "В работе"]
+  },
+  {
+    "id": "latest-done-none",
+    "question": "Какие задачи с последней встречи уже закрыты?",
+    "script": ["list_meetings.1", "list_tasks.done"],
+    "evidence": ["Релиз"],
+    "facts": ["Релиз", "нет"]
+  },
+  {
+    "id": "single-card",
+    "question": "Покажи карточку T-1",
+    "script": ["list_tasks.all"],
+    "evidence": ["T-1"],
+    "facts": ["Проверить данные", "Готово"]
+  },
+  {
+    "id": "absent-task",
+    "question": "Покажи задачу T-404",
+    "script": ["list_tasks.all"],
+    "evidence": [],
+    "facts": ["таких задач нет"]
+  },
+  {
+    "id": "missing-in-selected-file",
+    "question": "Есть ли в прикреплённом документе «торфяной фильтр»?",
+    "script": ["read_document"],
+    "attachment": "doc",
+    "evidence": [],
+    "facts": ["не нашёл"]
+  },
+  {
+    "id": "no-foreign-project",
+    "question": "Найди точную цитату «ЧУЖОЙ 89» в материалах проекта",
+    "script": ["search_sources"],
+    "evidence": [],
+    "facts": ["не наш"]
+  },
+  {
+    "id": "recent-three",
+    "question": "Перечисли три последние встречи по датам",
+    "script": ["list_meetings.3"],
+    "evidence": ["Релиз", "Дизайн", "Старт"],
+    "facts": ["Дизайн", "Релиз", "Старт"]
+  }
+]

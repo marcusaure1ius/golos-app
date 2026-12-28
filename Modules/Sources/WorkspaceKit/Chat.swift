@@ -120,6 +120,8 @@ struct Chat: View {
                         m.focusedAnswer == nil else { return }
                   withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(card.id, anchor: .top) }
                 }.id(card.id)
+              } else if let progress = m.agentProgress[message.id], message.status?.pending == true {
+                AgentProgressView(id: message.id, progress: progress)
               } else if message.status?.pending == true {
                 HStack(spacing: 10) {
                   ProgressView().controlSize(.small)
@@ -130,6 +132,9 @@ struct Chat: View {
               } else {
                 if let provider = message.provider {
                   Text(provider).font(.system(size: 12.5)).foregroundStyle(UI.muted).padding(.top, 16)
+                }
+                if let tools = message.agentTools, !tools.isEmpty {
+                  AgentHistory(tools: tools)
                 }
                 MarkdownAnswer(text: m.displayedAnswer(message)).transition(.opacity)
                 ForEach(Array(message.citations.enumerated()), id: \.offset) { index, a in
@@ -153,6 +158,8 @@ struct Chat: View {
                       Button("Подключения") { WorkspaceAction.preferences(.connections) }.foregroundStyle(UI.blue)
                     }
                   }.padding(.top, 12)
+                } else if message.agentReviewPending == true || message.agentSavedTasks != nil {
+                  AgentActions(message: message).padding(.top, 14)
                 } else if message.proposedTitle != nil {
                   ProposalAction(message: message).padding(.top, 12)
                 } else {

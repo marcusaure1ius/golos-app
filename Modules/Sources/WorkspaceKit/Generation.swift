@@ -85,6 +85,7 @@ public struct WorkspaceGeneration {
   }
 
   public struct Result {
+    var agentAnswer: LocalAnswer?
     let text: String
     let citations: [Reference]
     let insufficient: Bool
@@ -130,10 +131,11 @@ public struct WorkspaceGeneration {
 }
 
 enum ReplyMode: String, Codable {
-  case local, sources, direct
+  case local, sources, direct, agent
   var title: String {
     switch self {
     case .local: "На Mac"
+    case .agent: "Агент"
     case .sources: "По источникам"
     case .direct: "Без источников"
     }
@@ -151,9 +153,10 @@ extension Attachment {
 }
 
 enum GenerationIssue: LocalizedError {
-  case localOnly, needsProject, incompatible, cancelled, disabled, missingMeeting
+  case localOnly, needsProject, incompatible, cancelled, disabled, missingMeeting, incompatibleAgent
   var errorDescription: String? {
     switch self {
+    case .incompatibleAgent: "Выбери один проект. Разовые файлы доступны через поиск на Mac."
     case .missingMeeting: "В этой области пока нет готовых расшифровок. Открой раздел «Встречи»."
     case .localOnly:
       "Задачи, тексты из папок, разовые вложения и добавленные вручную расшифровки можно искать на этом Mac. Для ответа модели выбери документ или запись из библиотеки проекта."
@@ -186,6 +189,11 @@ extension Model {
     let files = threads[current].attachments
     switch mode {
     case .local: return nil
+    case .agent:
+      guard !demo, linked, knowledge?.agent != nil else { return .needsProject }
+      guard scope != "Все проекты" || !files.isEmpty else { return .incompatibleAgent }
+      return files.allSatisfy { ($0.ownerID == nil || $0.ownerID == uid) &&
+        ($0.url == nil || $0.fromIndex) } ? nil : .incompatibleAgent
     case .direct: return files.isEmpty ? nil : .incompatible
     case .sources:
       if files.isEmpty {
@@ -231,6 +239,7 @@ extension Model {
   }
 
   func prepareGeneration(_ turn: Turn, mode: ReplyMode) async throws -> WorkspaceGeneration.Preview {
+    if mode == .agent { return try await prepareAgent(turn) }
     guard let service = knowledge?.generation else { throw GenerationIssue.disabled }
     guard linked, !demo else { throw GenerationIssue.needsProject }
     let direct = mode == .direct
@@ -303,6 +312,10 @@ extension Model {
         let result = try await preview.send(approved)
         try Task.checkCancellation()
         guard let (i, j) = self.position(of: id), self.threads[i].messages[j].status == .generating else { return }
+        if let answer = result.agentAnswer {
+          self.finishAgent(id, answer: answer, provider: preview.provider)
+          return
+        }
         let sources = try result.citations.map { citation in
           guard let owner = self.owner(citation.owner), let ref = owner.resolve(citation.match) else {
             throw LocalReadError.sourceUnavailable
@@ -321,6 +334,7 @@ extension Model {
   }
 
   func failReply(_ id: UUID, error: Error) {
+    discardAgent(id)
     guard !Task.isCancelled, let (i, j) = position(of: id),
           threads[i].messages[j].status?.pending == true else { return }
     threads[i].messages[j].answer = (error as? LocalizedError)?.errorDescription

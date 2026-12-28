@@ -627,6 +627,33 @@ extension ProjectStore {
         }
     }
 
+    /// Resolve an explicit selection even before the search index is built.
+    /// Query-only plans never send these identifiers or the material itself.
+    func agentCheckpoint(projectID: UUID, recordings: Set<String>, documents: [UUID: UUID]) throws -> KnowledgeQuestionCheckpoint {
+        let db = try open()
+        return try db.transaction {
+            var ids: Set<UUID> = [projectID]
+            func include(_ sql: String, _ bindings: [String]) throws {
+                let rows = try db.rows(sql, bindings: bindings)
+                guard rows.contains(where: { $0.first == projectID.uuidString }) else { throw KnowledgeQuestionError.staleContext }
+                for row in rows {
+                    guard let id = UUID(uuidString: row[0]) else { throw KnowledgeQuestionError.staleContext }
+                    ids.insert(id)
+                }
+            }
+            for recording in recordings {
+                try include("SELECT project_id FROM meeting_projects WHERE meeting_id = ?", [recording])
+            }
+            for (id, version) in documents {
+                try include("""
+                  SELECT p.project_id FROM document_projects p JOIN documents d ON d.id = p.document_id
+                  WHERE d.id = ? AND d.current_version = ?
+                  """, [id.uuidString, version.uuidString])
+            }
+            return try questionPermissions(ids, db: db)
+        }
+    }
+
     func questionCheckpoint(projectID: UUID, hits: [KnowledgeSearchHit],
                             libraryProjects: Set<UUID>? = nil) throws -> KnowledgeQuestionCheckpoint {
         let db = try open()
@@ -642,14 +669,18 @@ extension ProjectStore {
                 try validateKnowledgeSearchHits(hits, model: first.model, db: db)
             }
             let ids = hits.reduce(into: Set([projectID])) { $0.formUnion($1.source.owners) }
-            let projects = try ids.sorted(by: { $0.uuidString < $1.uuidString }).map { id in
-                guard let row = try db.rows("SELECT name, parent_id, cloud_policy FROM projects WHERE id = ?", bindings: [id.uuidString]).first,
-                      let policy = ProjectCloudPolicy(rawValue: row[2]) else { throw KnowledgeAnswerError.cloudNotAllowed }
-                return KnowledgeProject(id: id, name: row[0], parentID: UUID(uuidString: row[1]), cloudPolicy: policy)
-            }
-            guard let epoch = try db.rows("SELECT generation FROM assignment_epoch WHERE slot = 1").first?.first else { throw EmbeddingIndexError.corruptIndex }
-            return .init(epoch: epoch, projects: projects)
+            return try questionPermissions(ids, db: db)
         }
+    }
+
+    private func questionPermissions(_ ids: Set<UUID>, db: ProjectDatabase) throws -> KnowledgeQuestionCheckpoint {
+        let projects = try ids.sorted(by: { $0.uuidString < $1.uuidString }).map { id in
+            guard let row = try db.rows("SELECT name, parent_id, cloud_policy FROM projects WHERE id = ?", bindings: [id.uuidString]).first,
+                  let policy = ProjectCloudPolicy(rawValue: row[2]) else { throw KnowledgeAnswerError.cloudNotAllowed }
+            return KnowledgeProject(id: id, name: row[0], parentID: UUID(uuidString: row[1]), cloudPolicy: policy)
+        }
+        guard let epoch = try db.rows("SELECT generation FROM assignment_epoch WHERE slot = 1").first?.first else { throw EmbeddingIndexError.corruptIndex }
+        return .init(epoch: epoch, projects: projects)
     }
 
     func setCloudPolicy(_ policy: ProjectCloudPolicy, for projectID: UUID) throws {

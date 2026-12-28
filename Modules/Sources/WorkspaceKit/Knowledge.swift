@@ -92,6 +92,7 @@ public struct WorkspaceLookup: Sendable {
 }
 
 public struct WorkspaceKnowledge {
+  let agent: WorkspaceAgentService?
   let generation: WorkspaceGeneration?
   let memory: WorkspaceMemory?
   let read: @Sendable (UUID, WorkspaceDocument) async throws -> [WorkspacePassage]
@@ -107,6 +108,7 @@ public struct WorkspaceKnowledge {
     extract: @escaping @Sendable (URL) async throws -> [WorkspacePassage],
     groupLookup: (@Sendable (Set<UUID>, WorkspaceLookup) async throws -> WorkspaceMatches)? = nil,
     generation: WorkspaceGeneration? = nil,
+    agent: WorkspaceAgentService? = nil,
     memory: WorkspaceMemory? = nil,
     folderText: (@Sendable (URL) async throws -> String)? = nil,
     enqueue: @escaping @MainActor (UUID, [URL]) async -> Void
@@ -117,6 +119,7 @@ public struct WorkspaceKnowledge {
     self.extract = extract
     self.folderText = folderText
     self.generation = generation
+    self.agent = agent
     self.memory = memory
     self.enqueue = enqueue
   }

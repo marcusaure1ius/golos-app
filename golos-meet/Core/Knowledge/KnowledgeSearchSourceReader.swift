@@ -112,6 +112,21 @@ actor KnowledgeSearchSourceReader {
         return "\(value.st_dev):\(value.st_ino):\(value.st_birthtimespec.tv_sec):\(value.st_birthtimespec.tv_nsec):\(value.st_ctimespec.tv_sec):\(value.st_ctimespec.tv_nsec):\(value.st_mtimespec.tv_sec):\(value.st_mtimespec.tv_nsec):\(value.st_size)"
     }
 
+    // Display-only. A meeting start is not proof of when a decision was made.
+    func meetingStart(for reference: MemorySourceReference) -> Date? {
+        let id = reference.key.externalID
+        guard reference.key.kind == .meeting,
+              (try? Self.transcriptIdentity(id, in: meetingsRoot)) == reference.fileStamp else { return nil }
+        let url = meetingsRoot.appendingPathComponent(id).appendingPathComponent("meta.json")
+        guard (try? Self.identity(of: url)) != nil,
+              let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: 128_001), data.count <= 128_000,
+              let meta = try? MeetingMeta.decoded(data), meta.id == id, meta.startedAt <= meta.endedAt,
+              (try? Self.transcriptIdentity(id, in: meetingsRoot)) == reference.fileStamp else { return nil }
+        return meta.startedAt
+    }
+
     func title(_ source: KnowledgeSearchSource) -> String {
         guard source.key.kind == .meeting else { return source.title }
         let id = source.key.externalID

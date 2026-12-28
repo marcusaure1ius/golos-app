@@ -156,13 +156,14 @@ struct TaskFilter {
     return matching
   }
 
-  func matches(_ task: Work, assigneeKeys: Set<String>, topic: String?, date: TaskDateFilter) -> Bool {
+  func matches(_ task: Work, assigneeKeys: Set<String>, topic: String?, date: TaskDateFilter,
+               includeCompleted: Bool = false) -> Bool {
     if asksParts {
       guard !parts(task).isEmpty else { return false }
     } else if completed {
       guard task.stage == .done else { return false }
     } else {
-      if !all && task.stage == .done { return false }
+      if !all && !includeCompleted && task.stage == .done { return false }
       if text.contains("в работе") && task.stage != .doing { return false }
       if text.contains("в планах") && task.stage != .planned { return false }
     }

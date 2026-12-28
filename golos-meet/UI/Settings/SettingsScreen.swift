@@ -159,17 +159,17 @@ struct SettingsScreen: View {
         case .models:
             speechModels
             VStack(alignment: .leading, spacing: 10) {
-                GSectionHeader("Ответы агента")
+                GSectionHeader("Конспекты и память")
                 GCard {
-                    GSettingRow("Модель OpenRouter", desc: "Для ответов, конспектов и памяти проекта с твоего разрешения.", showTopDivider: false) {
+                    GSettingRow("Модель OpenRouter", desc: "Для фоновой обработки с твоего разрешения. Сервер для чата можно выбрать в «Подключениях».", showTopDivider: false) {
                         choice("Модель OpenRouter", $settings.generationModel, UISettings.GenerationModel.allCases) { $0.title }
                     }
                 }
             }
             EmbeddingModelSettings()
         case .connections:
-            GSectionHeader("OpenRouter")
-            RouterCredential()
+            GSectionHeader("Чат и агент")
+            ChatConnectionPanel(settings: settings)
             TalkConnectionSettings(includeMeetings: !embedded)
         case .recording:
             if embedded { RecordingOptions() }
@@ -198,7 +198,7 @@ struct SettingsScreen: View {
             }
         case .privacy:
             GCard {
-                GSettingRow("Обработка в облаке", desc: "Для отправки вопросов и материалов в OpenRouter нужно разрешение проекта. Если источник общий, нужны разрешения всех его проектов.", showTopDivider: false) {
+                GSettingRow("Обработка в облаке", desc: "Для отправки вопросов и материалов на выбранный сервер нужно разрешение проекта. Если источник общий, нужны разрешения всех его проектов.", showTopDivider: false) {
                     Button("Разрешения проектов") { showingPolicies = true }.buttonStyle(GhostButton())
                         .disabled(projects.projects.isEmpty || !projects.isReady)
                 }
@@ -225,58 +225,5 @@ private struct RecordingOptions: View {
     @StateObject private var connection = TalkConnectionModel()
     var body: some View {
         TalkMeetingSettingsView(model: connection.meetingSettings)
-    }
-}
-
-/// Do not copy an existing credential into the editor or read it on unrelated pages.
-private struct RouterCredential: View {
-    @Environment(\.palette) private var p
-    @State private var draft = ""
-    @State private var saved = false
-    @State private var failure: String?
-    @State private var confirmRemoval = false
-
-    var body: some View {
-        GCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    Text("Ключ API").font(.system(size: 15))
-                    Spacer(minLength: 4)
-                    SecureField("Ключ OpenRouter", text: $draft,
-                                prompt: Text(saved ? "••••••••••" : "Введите ключ"))
-                        .textFieldStyle(.plain).padding(8)
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(p.fieldBorder))
-                        .frame(minWidth: 120, maxWidth: 260)
-                        .onSubmit { save() }
-                }
-                HStack(spacing: 10) {
-                    Button("Сохранить") { save() }.buttonStyle(PrimaryButton())
-                        .fixedSize().disabled(trimmed.isEmpty).opacity(trimmed.isEmpty ? 0.45 : 1)
-                    if saved {
-                        Button("Удалить ключ") { confirmRemoval = true }.buttonStyle(GhostButton()).fixedSize()
-                    }
-                    Text(saved ? "Ключ сохранён в связке ключей macOS." : "Ключ будет храниться в связке ключей macOS.")
-                        .font(.system(size: 13)).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
-                }
-                if let failure { Text(failure).foregroundStyle(p.danger) }
-            }.padding(17)
-        }.onAppear {
-            do { saved = try Keychain.readChecked(account: Keychain.openRouterAccount)?.isEmpty == false }
-            catch { failure = error.localizedDescription }
-        }.confirmationDialog("Удалить ключ OpenRouter?", isPresented: $confirmRemoval) {
-            Button("Удалить ключ", role: .destructive) { write(nil) }
-            Button("Отмена", role: .cancel) { }
-        }
-    }
-
-    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func save() { if !trimmed.isEmpty { write(Data(trimmed.utf8)) } }
-    private func write(_ value: Data?) {
-        do {
-            try Keychain.writeChecked(value, account: Keychain.openRouterAccount)
-            saved = value != nil
-            draft = ""
-            failure = nil
-        } catch { failure = error.localizedDescription }
     }
 }

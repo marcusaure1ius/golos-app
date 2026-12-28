@@ -1,14 +1,31 @@
 import Foundation
 
 /// The caller supplies the project. Neither text from a source nor the planner can select another one.
-enum AgentTool: String, Codable {
+enum AgentTool: String, Codable, CaseIterable, Sendable {
   case listMeetings = "list_meetings"
   case listTasks = "list_tasks"
+  case searchSources = "search_sources"
+  case readDocument = "read_document"
+  case readTranscript = "read_transcript"
+  case projectContext = "get_project_context"
+  case searchMemory = "search_memory"
+  case compareTasks = "compare_tasks"
+  case createTask = "create_task"
+  case updateTask = "update_task"
+  case saveMemory = "save_memory"
 }
 
 enum AgentPlan {
   enum Status { case open, completed, all }
   case linkedTasksForLatestMeeting(Status)
+
+  var taskStep: AgentStep {
+    switch self {
+    case .linkedTasksForLatestMeeting(.all): .init(.listTasks, "all")
+    case .linkedTasksForLatestMeeting(.open): .init(.listTasks, "open")
+    case .linkedTasksForLatestMeeting(.completed): .init(.listTasks, "done")
+    }
+  }
 
   /// Keep the first local route narrow. In particular, "обсуждали" requires reading
   /// the transcript, whereas "связаны" asks for explicit links on task cards.
@@ -90,9 +107,7 @@ enum AgentPlan {
         model.work.filter { task in
           if status == .open && task.stage == .done { return false }
           if status == .completed && task.stage != .done { return false }
-          return task.links?.contains { link in
-            link.kind == .meeting && (link.ownerID == nil || link.ownerID == owner) && link.identity == meeting.identity
-          } == true
+          return task.linked(to: meeting, project: owner)
         }
       }
       let label: String, heading: String
@@ -109,6 +124,14 @@ enum AgentPlan {
       return LocalAnswer(text: title + "\n\n" + rows.joined(separator: "\n"),
                          sources: [meeting] + tasks.map(Attachment.init))
     }
+  }
+}
+
+extension Work {
+  func linked(to meeting: Attachment, project: UUID) -> Bool {
+    links?.contains { link in
+      link.kind == .meeting && (link.ownerID == nil || link.ownerID == project) && link.identity == meeting.identity
+    } == true
   }
 }
 

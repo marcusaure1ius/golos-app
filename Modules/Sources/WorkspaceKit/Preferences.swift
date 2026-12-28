@@ -114,11 +114,10 @@ struct Preferences: View {
             dictation("notifications")
           case .voice: dictation("voice")
           case .agent:
-            Text("По умолчанию Голос ищет ответы на этом Mac. В чате открой меню «На Mac», чтобы задать вопрос модели через OpenRouter. Перед отправкой ты увидишь, какие материалы получит модель.")
+            Text("По умолчанию Голос ищет на этом Mac. В меню «На Mac» выбери «Агент проекта», чтобы модель составила план по твоему вопросу. Голос покажет, что получит сервер, и попросит подтвердить изменения в проекте.")
               .foregroundStyle(UI.muted).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 18) {
-              Button("Модель") { m.preference = .models }
-              Button("Ключ OpenRouter") { m.preference = .connections }
+              Button("Сервер, ключ и модель") { m.preference = .connections }
               Button("Разрешения проектов") { m.preference = .privacy }
             }.foregroundStyle(UI.blue)
             Rule()

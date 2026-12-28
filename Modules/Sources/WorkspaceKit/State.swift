@@ -48,7 +48,7 @@ enum Stage: String, Codable, CaseIterable {
     }
   }
 }
-struct Work: Identifiable, Codable {
+struct Work: Identifiable, Codable, Equatable {
   var id: Int
   var name: String
   var stage: Stage = .planned
@@ -58,10 +58,11 @@ struct Work: Identifiable, Codable {
   var parts: [Part] = []
   var links: [Attachment]?
   var origin: UUID?
+  var agentSignature: String?
   var completed: Int { parts.filter(\.done).count }
   var prefix = "ML"
   var code: String { "\(prefix)-\(id)" }
-  struct Part: Identifiable, Codable {
+  struct Part: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var done = false
@@ -111,6 +112,9 @@ struct Conversation: Identifiable, Codable {
     var provider: String?
     var requiresConnectionSettings: Bool?
     var mode: ReplyMode?
+    var agentTools: [AgentTool]?
+    var agentSavedTasks: [Int]?
+    var agentReviewPending: Bool?
     var createdAt: Date? = Date()
   }
 }
@@ -159,6 +163,8 @@ struct Conversation: Identifiable, Codable {
   var rename: Int?
   var newName = ""
   @ObservationIgnored weak var host: Library?
+  var agentProgress: [UUID: AgentProgress] = [:]
+  var agentReviews: [UUID: AgentReview] = [:]
   var previews: [UUID: WorkspaceGeneration.Preview] = [:]
   @ObservationIgnored var answerTasks = [UUID: Task<Void, Never>]()
   var responding: UUID? {
@@ -209,7 +215,9 @@ struct Conversation: Identifiable, Codable {
         "Мария предложила измерять долю найденных ошибок при заданной точности. Команда согласовала метрику."
     ),
   ] { didSet { save?() } }
-  var history = [0]
+  var history = [0] {
+    didSet { if oldValue.last != history.last { stopInactiveAgents() } }
+  }
   var future: [Int] = []
   var current: Int { history.last ?? 0 }
   var selected = 0
