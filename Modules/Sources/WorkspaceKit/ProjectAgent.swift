@@ -66,11 +66,19 @@ enum AgentPlan {
     }
     switch plan {
     case .linkedTasksForLatestMeeting(let status):
-      let meetings = try perform(.listMeetings) { model in
-        model.meetings.map { ($0.date, Attachment($0)) } +
+      let (meetings, availability) = try perform(.listMeetings) { model in
+        let available = model.meetings.map { ($0.date, Attachment($0)) } +
           model.recordingSource.list(model.uid).map { ($0.date, Attachment($0)) }
+        return (available, model.recordingSource.availability(model.uid))
       }
-      guard let latest = meetings.map(\.0).max() else {
+      guard case .scanned(let unavailable) = availability else {
+        return LocalAnswer(text: "Список встреч ещё загружается. Повтори вопрос чуть позже.")
+      }
+      let newest = meetings.map(\.0).max()
+      if let unavailable, unavailable >= (newest ?? .distantPast) {
+        return LocalAnswer(text: "Последняя запись пока недоступна для чата. Проверь её в разделе «Встречи».")
+      }
+      guard let latest = newest else {
         return LocalAnswer(text: "В проекте пока нет встреч.")
       }
       let candidates = meetings.filter { $0.0 == latest }

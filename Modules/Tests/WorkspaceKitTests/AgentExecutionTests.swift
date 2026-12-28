@@ -25,6 +25,33 @@ import XCTest
     XCTAssertEqual(limited.trace, [.listMeetings])
   }
 
+  func testUnavailableRecordingCannotSilentlyFallBackToOlderMeeting() throws {
+    let model = Model.empty(name: "Команда")
+    let plan = try XCTUnwrap(AgentPlan.local(query().query))
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    let project = model.uid
+    let manual = Minutes(name: "План", text: "Текст", date: date)
+    func run(_ availability: WorkspaceRecordings.Availability, ready: Bool = true) throws -> LocalAnswer {
+      model.meetings = ready ? [manual] : []
+      model.recordingSource = WorkspaceRecordings(availability: { id in
+        XCTAssertEqual(id, project)
+        return availability
+      })
+      var agent = ProjectAgent(model: model)
+      let answer = try agent.run(plan, turn: query())
+      if answer.sources.isEmpty { XCTAssertEqual(agent.trace, [.listMeetings]) }
+      return answer
+    }
+    XCTAssertTrue(try run(.loading).text.contains("загружается"))
+    for offset in [0.0, 5.0] {
+      let pending = WorkspaceRecordings.Availability.scanned(latestUnavailable: date.addingTimeInterval(offset))
+      XCTAssertTrue(try run(pending).text.contains("недоступна"))
+      XCTAssertTrue(try run(pending, ready: false).text.contains("недоступна"))
+    }
+    let older = try run(.scanned(latestUnavailable: date.addingTimeInterval(-5)))
+    XCTAssertEqual(older.sources.map(\.identity), [.manual(manual.id)])
+  }
+
   func testNoReadAfterProjectChangeOrNarrowingScope() throws {
     let model = Model.empty(name: "Команда")
     let plan = try XCTUnwrap(AgentPlan.local(query().query))

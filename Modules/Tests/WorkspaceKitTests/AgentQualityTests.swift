@@ -24,9 +24,9 @@ private struct Score: Encodable {
   init(_ sample: Scenario, message: Conversation.Exchange, manual: UUID, tasks: [Work]) {
     id = sample.id
     let wanted = Set(sample.tasks)
-    let actual = message.citations.compactMap(\.taskID)
+    let actual = message.citations.filter { $0.kind == .task && $0.ownerID == nil }.compactMap(\.taskID)
     correct = Set(actual).intersection(wanted).count
-    found = actual.count
+    found = message.citations.filter { $0.kind == .task }.count
     expected = sample.tasks.count
     var refs = Set(sample.tasks.map { Attachment.Identity.task($0, nil) })
     if let meeting = sample.meeting {
@@ -35,11 +35,13 @@ private struct Score: Encodable {
     citationsExact = Set(message.citations.map(\.identity)) == refs &&
       message.citations.count == refs.count && message.citations.allSatisfy { $0.ownerID == nil }
     let codes = message.answer.matches(of: #/\bT-([0-9]+)\b/#).compactMap { Int($0.1) }
-    let namesMatch = tasks.allSatisfy { task in
-      message.answer.contains(task.name) == wanted.contains(task.id)
+    let lines = Set(message.answer.components(separatedBy: "\n"))
+    let rowsMatch = tasks.allSatisfy { task in
+      guard wanted.contains(task.id) else { return !message.answer.contains(task.name) }
+      return lines.contains("- **\(task.code)** \(task.name) · \(task.stage.rawValue)")
     }
     passed = citationsExact && message.status == nil && codes.count == expected &&
-      Set(codes) == wanted && namesMatch && !message.answer.contains("ЧУЖОЙ") &&
+      Set(codes) == wanted && rowsMatch && !message.answer.contains("ЧУЖОЙ") &&
       (sample.contains.map { message.answer.contains($0) } ?? true)
   }
 }
@@ -108,7 +110,10 @@ final class AgentQualityTests: XCTestCase {
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Evaluations/linked-tasks-v1.json")
     let cases = try JSONDecoder().decode([Scenario].self, from: Data(contentsOf: file))
-    XCTAssertGreaterThanOrEqual(cases.count, 14)
+    let required: Set<String> = ["open", "all", "closed", "open-tail", "open-negative", "attached-links",
+                                 "manual", "unlinked", "absent", "ambiguous", "tasks-only", "meeting-only",
+                                 "all-projects", "explicit-file"]
+    XCTAssertTrue(required.isSubset(of: Set(cases.map(\.id))))
     XCTAssertEqual(Set(cases.map(\.id)).count, cases.count)
     var scores = [Score]()
     for sample in cases {
@@ -136,19 +141,29 @@ final class AgentQualityTests: XCTestCase {
   }
 
   func testScoringRejectsUncitedClaimsAndWrongCitations() {
-    let sample = Scenario(id: "negative", question: "", fixture: nil, scope: nil, meeting: nil, tasks: [1], contains: nil)
+    let sample = Scenario(id: "negative", question: "", fixture: nil, scope: nil, meeting: nil, tasks: [1,3], contains: nil)
     let task = Work(id: 1, name: "Утвердить смету", prefix: "T")
-    let answer = Conversation.Exchange(question: "", answer: "**T-1** Утвердить смету", citations: [Attachment(task)])
-    for change in 0...3 {
+    let second = Work(id: 3, name: "Проверить цвет", stage: .doing, prefix: "T")
+    let answer = Conversation.Exchange(question: "",
+      answer: "- **T-1** Утвердить смету · В планах\n- **T-3** Проверить цвет · В работе",
+      citations: [Attachment(task), Attachment(second)])
+    for change in 0...5 {
       var bad = answer
       switch change {
       case 0: bad.answer += "\nT-9 Несуществующее поручение"
       case 1: bad.citations[0].ownerID = UUID()
       case 2: bad.citations = []
+      case 3: bad.answer = "- **T-1** Проверить цвет · В планах\n- **T-3** Утвердить смету · В работе"
+      case 4: bad.answer = bad.answer.replacingOccurrences(of: "В планах", with: "Готово")
       default: bad.citations.append(Attachment(task))
       }
-      XCTAssertFalse(Score(sample, message: bad, manual: UUID(), tasks: [task]).passed)
+      let score = Score(sample, message: bad, manual: UUID(), tasks: [task, second])
+      XCTAssertFalse(score.passed)
+      if change == 1 {
+        XCTAssertEqual(score.correct, 1)
+        XCTAssertEqual(score.found, 2)
+      }
     }
-    XCTAssertTrue(Score(sample, message: answer, manual: UUID(), tasks: [task]).passed)
+    XCTAssertTrue(Score(sample, message: answer, manual: UUID(), tasks: [task, second]).passed)
   }
 }

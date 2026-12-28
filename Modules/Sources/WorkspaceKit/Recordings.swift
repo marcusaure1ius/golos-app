@@ -42,13 +42,19 @@ public struct WorkspaceLine: Sendable {
 
 /// Read through the current project membership. Never persist the full library in chat state.
 public struct WorkspaceRecordings {
+  public enum Availability {
+    case loading
+    case scanned(latestUnavailable: Date?)
+  }
   let list: @MainActor (UUID) -> [WorkspaceRecording]
+  let availability: @MainActor (UUID) -> Availability
   let transcript: @MainActor (UUID, String) -> [WorkspaceLine]
   let loadTranscript: @MainActor (UUID, String) async throws -> [WorkspaceLine]
   let revision: (@MainActor (UUID, String) -> String?)?
   let updates: @MainActor () -> [WorkspaceRecordingUpdate]?
   let player: @MainActor (UUID, String) -> (any WorkspacePlayback)?
   public init(list: @escaping @MainActor (UUID) -> [WorkspaceRecording] = { _ in [] },
+              availability: @escaping @MainActor (UUID) -> Availability = { _ in .scanned(latestUnavailable: nil) },
               transcript: @escaping @MainActor (UUID, String) -> [WorkspaceLine] = { _, _ in [] },
               loadTranscript: (@MainActor (UUID, String) async throws -> [WorkspaceLine])? = nil,
               revision: (@MainActor (UUID, String) -> String?)? = nil,
@@ -57,6 +63,7 @@ public struct WorkspaceRecordings {
     self.player = player
     self.updates = updates
     self.list = list
+    self.availability = availability
     self.transcript = transcript
     self.loadTranscript = loadTranscript ?? { project, id in transcript(project, id) }
     self.revision = revision

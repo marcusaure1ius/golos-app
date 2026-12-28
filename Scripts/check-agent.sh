@@ -12,11 +12,24 @@ case "${1:-}" in
   *) exit 2 ;;
 esac
 rc=0
-swift test --package-path Modules ${args[@]+"${args[@]}"} || rc=$?
+swift test --package-path Modules ${args[@]+"${args[@]}"} 2>&1 | tee .build/agent-tests.log || rc=$?
 python3 - <<'PY'
 import json, os
 from pathlib import Path
 p = Path(os.environ["GOLOS_AGENT_EVAL_REPORT"])
+log = p.with_name("agent-tests.log").read_text(errors="replace")
+required = {
+    "AgentExecutionTests": [
+        "testExecutionBudgetAndOrder", "testNoReadAfterProjectChangeOrNarrowingScope",
+        "testCancellationBeforeFirstTool", "testOtherIntentsStayOnTheirExistingRoutes",
+        "testUnavailableRecordingCannotSilentlyFallBackToOlderMeeting",
+    ],
+    "AgentQualityTests": [
+        "testLinkedTasksBenchmark", "testScoringRejectsUncitedClaimsAndWrongCitations",
+    ],
+}
+missing = [name for suite, names in required.items() for name in names
+           if f"WorkspaceKitTests.{suite} {name}]' passed" not in log]
 if not p.stat().st_size:
     raise SystemExit("Нет отчёта о качестве агента.")
 r = json.loads(p.read_text())
@@ -29,10 +42,12 @@ summary = (f"### Агент · {r['dataset']}\n\n"
 if failures:
     summary += "\nОшибки в сценариях " + ", ".join(failures) + "\n"
 print(summary)
+if missing:
+    print("Нет подтверждения прохождения тестов", ", ".join(missing))
 if os.environ.get("GITHUB_STEP_SUMMARY"):
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
         output.write(summary)
-if failures or not cases or r["passed"] != len(cases) or r["exactCitations"] != len(cases) or min(r["precision"],r["recall"]) < 1:
+if missing or failures or not cases or r["passed"] != len(cases) or r["exactCitations"] != len(cases) or min(r["precision"],r["recall"]) < 1:
     raise SystemExit(1)
 PY
 exit "$rc"

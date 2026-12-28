@@ -76,6 +76,15 @@ struct UnifiedWorkspace: View {
                             guard let library = state.library, projects.loadError == nil else { return [] }
                             return library.chatRecordings(for: id, snapshot: projects.snapshot)
                         },
+                        availability: { id in
+                            guard let library = state.library, library.hasScanned,
+                                  projects.isLoaded, projects.loadError == nil else { return .loading }
+                            let latest = library.summaries.lazy.filter { row in
+                                (row.status != .ready || !row.hasTranscript) &&
+                                    projects.snapshot.meetingProjects[row.id]?.contains(id) == true
+                            }.map(\.startedAt).max()
+                            return .scanned(latestUnavailable: latest)
+                        },
                         transcript: { id, key in
                             guard let library = state.library, projects.loadError == nil else { return [] }
                             return library.chatTranscript(for: id, key: key, snapshot: projects.snapshot)
