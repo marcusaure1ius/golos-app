@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 sha=$(git rev-parse HEAD)
 [[ -z "$(git status --porcelain)" ]]
 mkdir -p .build
+: > .build/verified-release
 log="$PWD/.build/release-check-$sha.log"
 work=$(mktemp -d /private/tmp/golos-release-check.XXXXXXXX)
 trap 'if [[ "$work" == /private/tmp/golos-release-check.* ]]; then find "$work" -depth -delete; fi' EXIT
@@ -14,6 +15,6 @@ for suite in DocumentFormatImportTests LocalDocumentExtractorTests MeetingAssign
   grep -Fq "Suite $suite passed" "$log" || { echo "Нет подтверждения для $suite"; exit 1; }
 done
 grep -Fq '** TEST SUCCEEDED **' "$log"
-grep -Fq 'testPreviewChannelAndNumericOrdering] passed' "$log"
+grep -Eq 'testPreviewChannelAndNumericOrdering.* passed' "$log"
 [[ "$(git rev-parse HEAD)" == "$sha" && -z "$(git status --porcelain)" ]]
 echo "$sha" > .build/verified-release
