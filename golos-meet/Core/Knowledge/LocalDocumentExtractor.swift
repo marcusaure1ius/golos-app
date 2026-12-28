@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import PDFKit
 import Vision
+import CoreML
 import os
 import ImageIO
 import CryptoKit
@@ -191,6 +192,7 @@ actor LocalDocumentExtractor {
     private nonisolated static let systemOCRCapacity = OCRCapacity(maxInFlightSystemOCRCalls)
 
     private nonisolated let ocr: OCRWork
+    private nonisolated let finalOCR: OCRWork
     private nonisolated let retryPause: Duration
     private nonisolated let attemptTimeout: Duration
     private nonisolated let systemLimit: OCRCapacity?
@@ -214,21 +216,32 @@ actor LocalDocumentExtractor {
     private nonisolated let ocrQueue = DispatchQueue(label: "com.golos.meet.document-ocr", qos: .utility, attributes: .concurrent)
 
     init(ocr: OCRWork? = nil, retryPause: Duration? = nil, attemptTimeout: Duration? = nil,
-         testCapacity: OCRCapacity? = nil) {
-        self.ocr = ocr ?? Self.systemOCR
+         testCapacity: OCRCapacity? = nil, finalOCR: OCRWork? = nil) {
+        self.ocr = ocr ?? { try Self.systemOCR($0) }
+        self.finalOCR = finalOCR ?? ocr ?? { try Self.systemOCR($0, preferCPU: true) }
         self.systemLimit = ocr == nil ? Self.systemOCRCapacity : testCapacity
         self.retryPause = retryPause ?? Self.ocrRetryPause
         self.attemptTimeout = attemptTimeout ?? Self.ocrAttemptTimeout
     }
 
-    /// The real Vision call. Runs on the extraction executor via the actor.
-    nonisolated static func systemOCR(_ image: CGImage) throws -> String {
+    /// If a compiled accelerator resource is missing, new automatic Vision
+    /// requests may keep reusing that same broken resource. On the last
+    /// bounded attempt prefer CPU wherever the request actually supports it.
+    nonisolated static func systemOCR(_ image: CGImage, preferCPU: Bool = false) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         let supported = try request.supportedRecognitionLanguages()
         request.recognitionLanguages = ["ru-RU", "en-US"].filter(supported.contains)
         request.automaticallyDetectsLanguage = true
+        if preferCPU, let stages = try? request.supportedComputeStageDevices {
+            for (stage, devices) in stages {
+                for case let .cpu(cpu) in devices {
+                    request.setComputeDevice(.cpu(cpu), for: stage)
+                    break
+                }
+            }
+        }
         try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
@@ -401,7 +414,8 @@ actor LocalDocumentExtractor {
         for attempt in 1...Self.ocrAttempts {
             do {
                 try Task.checkCancellation()
-                let text = try await boundedOCR(image, budget: &budget)
+                let work = attempt == Self.ocrAttempts ? finalOCR : ocr
+                let text = try await boundedOCR(image, budget: &budget, ocr: work)
                 try Task.checkCancellation()
                 return text
             } catch is CancellationError {
@@ -424,7 +438,7 @@ actor LocalDocumentExtractor {
     /// so its result is dropped by the gate when it eventually returns.
     /// Waiting for a free process-wide slot has a separate cumulative
     /// deadline for the whole file. It must never multiply by page count.
-    private func boundedOCR(_ image: CGImage, budget: inout FileBudget) async throws -> String {
+    private func boundedOCR(_ image: CGImage, budget: inout FileBudget, ocr: @escaping OCRWork) async throws -> String {
         let slots = budget.slots
         guard slots.tryAcquire() else { throw CapacityExhausted() }
         if let systemLimit, !systemLimit.tryAcquire() {

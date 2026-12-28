@@ -125,6 +125,14 @@ import Testing
 
     @Test(arguments: ["Project Alpha budget approved", "Решение: запуск проекта в ноябре"])
     func extractsTextFromPNGUsingLocalOCR(text: String) async throws {
+        try await checkScan(text: text, forceRetry: false)
+    }
+
+    @Test func realVisionCanReadRussianOnFinalAttemptAfterAcceleratorFailure() async throws {
+        try await checkScan(text: "Решение: запуск проекта в ноябре", forceRetry: true)
+    }
+
+    private func checkScan(text: String, forceRetry: Bool) async throws {
         try await withFolder { root in
             let url = root.appendingPathComponent("scan.png")
             let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1600, pixelsHigh: 300,
@@ -139,7 +147,14 @@ import Testing
             NSGraphicsContext.restoreGraphicsState()
             let png = try #require(bitmap.representation(using: .png, properties: [:]))
             try png.write(to: url)
-            let result = try await extractWithEvidence(from: url)
+            let result: ExtractedDocument
+            if forceRetry {
+                let extractor = LocalDocumentExtractor(ocr: { _ in throw DocumentExtractionError.ocrUnavailable },
+                    retryPause: .zero, finalOCR: { try LocalDocumentExtractor.systemOCR($0, preferCPU: true) })
+                result = try await extractor.extract(from: url)
+            } else {
+                result = try await extractWithEvidence(from: url)
+            }
             let expected = text.hasPrefix("Решение") ? "ноябре" : "budget approved"
             #expect(result.blocks.first?.text.lowercased().contains(expected) == true)
         }

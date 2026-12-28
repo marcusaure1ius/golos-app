@@ -109,6 +109,29 @@ import Testing
         try data.write(to: url)
     }
 
+    @Test func finalWorkerUsesOneExistingAttemptOnlyAfterFailures() async throws {
+        try await withFolder { root in
+            let url = root.appendingPathComponent("Скан.png")
+            try writePNG(url)
+            for fail in [false, true] {
+                let normal = OCRCallCounter()
+                let last = OCRCallCounter()
+                let extractor = LocalDocumentExtractor(ocr: { _ in
+                    normal.next()
+                    if fail { throw Self.visionError() }
+                    return "Первое чтение"
+                }, retryPause: .zero, finalOCR: { _ in
+                    last.next()
+                    return "Резервное чтение"
+                })
+                let result = try await extractor.extract(from: url)
+                #expect(result.blocks.first?.text == (fail ? "Резервное чтение" : "Первое чтение"))
+                #expect(normal.count == (fail ? LocalDocumentExtractor.ocrAttempts - 1 : 1))
+                #expect(last.count == (fail ? 1 : 0))
+            }
+        }
+    }
+
     @Test func transientOCRFailureIsRetriedAndImportSucceeds() async throws {
         try await withFolder { root in
             let url = root.appendingPathComponent("Скан.pdf")
