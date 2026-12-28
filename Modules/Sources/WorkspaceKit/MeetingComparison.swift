@@ -38,7 +38,7 @@ struct MeetingCommitment: Sendable {
     var tokens = original.map { LocalQuestion.normalize($0).trimmingCharacters(in: .punctuationCharacters) }
     let uncertain = raw.contains("?") || LocalQuestion.has(text, ["возможно", "под вопрос", "кто-нибудь", "может быть",
       "не решили", "не уверен", "не договори", "пока непонятно", "если ", "либо ", " или ", "предлагаю", "обсудим",
-      "не отмен", "не проверили", "не выполнили", "не готов", "не закрыли"])
+      "не отмен", "не выполнили", "не готов"])
     let cancel = LocalQuestion.has(text, ["отмен", "не нужно", "не надо", "не будем", "не требуется", "больше не", "не делать"])
     let explicit = LocalQuestion.has(text, ["договорил", "решили", "нужно", "надо", "поруч", "беру", "задача", "обязуюсь"])
     let index = tokens.indices.first { i in
@@ -49,14 +49,12 @@ struct MeetingCommitment: Sendable {
     let verb = tokens[i]
     let completed = verb.hasSuffix("ли") || LocalQuestion.has(text, ["уже выполнен", "уже готов", "задача закрыта"])
     var status: Outcome = uncertain ? .ambiguous : cancel ? .cancelled : completed ? .completed : .proposed
-    if status == .proposed && (tokens.contains("не") || tokens.contains("нет") || tokens.contains("могут") ||
+    if status != .cancelled && (tokens.contains("не") || tokens.contains("нет") || tokens.contains("могут") ||
        tokens.contains("попробую") || tokens.contains("подумаю") || raw.contains(";")) { status = .ambiguous }
     let firstPerson = verb.hasSuffix("ю") || verb.hasSuffix("у") || verb == "передам" || verb == "создам"
     var person = "Без исполнителя"
     if firstPerson || tokens.prefix(i).contains("я") {
-      if !["", "участники", "неизвестно", "неизвестный", "спикер", "команда"].contains(LocalQuestion.normalize(line.speaker)) {
-        person = line.speaker.clean
-      }
+      if !line.knownSpeaker.isEmpty { person = line.knownSpeaker }
     } else if i > 0, original[i-1].range(of: #"^[А-ЯЁ][а-яё]{1,25}$"#, options: .regularExpression) != nil,
               !["команда", "мы", "позже", "завтра", "сегодня", "потом", "кто", "он", "она", "отдел"].contains(tokens[i-1]) {
       person = original[i-1]
@@ -168,7 +166,7 @@ extension AgentRun {
           refs.append("[\(cite(Attachment(match)))]")
         }
         if outcome == .proposed && !truncated {
-          let note = item.evidence.map { text in text.speaker.isEmpty ? text.text : "\(text.speaker) — \(text.text)" }
+          let note = item.evidence.map(\.quote)
           let draft = TaskDraft(title: item.title, note: note.joined(separator: "\n"), assignee: item.actor,
                                 due: item.deadline, links: links)
           changes.append(AgentEdit(draft: draft, signature: item.key))

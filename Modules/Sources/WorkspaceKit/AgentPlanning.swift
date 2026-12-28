@@ -73,6 +73,7 @@ enum AgentFailure: LocalizedError, WorkspaceConnectionError, Equatable {
     case .noKey: "Добавь ключ API в настройках подключений."
     case .http(401), .http(403): "Сервер отклонил доступ. Проверь ключ в настройках подключений."
     case .http(402): "На счёте провайдера недостаточно средств."
+    case .http(400), .http(422): "Сервер отклонил параметры запроса. Проверь, поддерживает ли модель Chat Completions и JSON Schema."
     case .http(429): "Достигнут лимит запросов. Повтори позже."
     case .http(let status): "Сервер не смог подготовить план (код \(status)). Попробуй другую модель."
     }
@@ -161,6 +162,12 @@ struct AgentPlanInput: Sendable {
     }
     if AgentScope.requestsNote(query) || AgentScope.requestsUpdate(query) { return result }
     add("Найти факт в памяти проекта", .init(.searchMemory))
+    // For current project decisions, the source search reconciles superseded
+    // facts. Reading a historical quote directly would bypass corrections.
+    if !attached && query.asksProjectMemory && query.decisions && allowed.contains(.searchMemory) {
+      add("Проверить решение по материалам проекта с учётом исправлений", sources)
+      return result
+    }
     add("Состав и описание проекта", .init(.projectContext))
     add("Прочитать документ и ответить на вопрос", document)
     if attached {

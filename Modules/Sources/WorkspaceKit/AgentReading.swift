@@ -11,6 +11,12 @@ struct AgentLine: Sendable {
   let source: Attachment
   var speaker = ""
 
+  var knownSpeaker: String {
+    ["", "участники", "неизвестно", "неизвестный", "спикер", "команда"].contains(LocalQuestion.normalize(speaker)) ? "" : speaker.clean
+  }
+
+  var quote: String { knownSpeaker.isEmpty ? text : knownSpeaker + " — " + text }
+
   static func manual(_ meeting: Minutes) -> [Self] {
     LocalAnswerEngine.paragraphs(meeting.text).enumerated().map { index, raw in
       var link = Attachment(meeting)
@@ -152,8 +158,7 @@ extension AgentRun {
         emit(.output("Проверено встреч · \(transcriptPins.count) из \(latest.count)"))
       } else {
         let rows = batch.map { part in
-          let quote = part.speaker.isEmpty ? part.text : part.speaker + " — " + part.text
-          return Evidence(link: part.source, title: meeting.link.name, text: quote, selected: true)
+          Evidence(link: part.source, title: meeting.link.name, text: part.quote, selected: true)
         }
         try await appendPassages(rows)
       }
@@ -254,11 +259,14 @@ extension AgentRun {
       if !argument.isEmpty && !fact.text.localizedCaseInsensitiveContains(argument) { continue }
       if argument.isEmpty && !turn.query.wantsFact(fact) { continue }
       let links = fact.sources.compactMap(model.resolve)
-      guard links.count == fact.sources.count,
-            !snapshot.withdrawn.contains(where: { item in links.contains(where: item.covers) }) else { continue }
+      // A correction can retain the original source. Withdrawn locators
+      // suppress historical raw quotes, not the current reviewed assertion.
+      guard links.count == fact.sources.count else { continue }
       let citations = links.map { "[\(cite($0))]" }.joined(separator: " ")
       let text = ([fact.text] + fact.qualifications).map(Self.literal).joined(separator: " · ")
-      found.append("- **\(fact.kind.label)** · \(text) \(citations)")
+      let manual = fact.manual ? " · вручную" : ""
+      let caveat = fact.kind == .completionClaim ? " (статус задачи не проверен)" : ""
+      found.append("- **\(fact.kind.label)\(manual)** · \(text)\(caveat) \(citations)")
       if found.count >= (turn.query.short ? 2 : 6) { break }
     }
     sections.append(found.isEmpty ? "Нет подтверждённых записей в памяти по этому вопросу." : found.joined(separator: "\n"))

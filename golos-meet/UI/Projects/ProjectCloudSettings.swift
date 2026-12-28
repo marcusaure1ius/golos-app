@@ -26,7 +26,7 @@ struct ProjectCloudSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Доступ к OpenRouter").font(.system(size: 20, weight: .medium))
+                Text("Доступ к моделям").font(.system(size: 20, weight: .medium))
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 13, weight: .medium))
@@ -55,6 +55,8 @@ struct ProjectCloudSettings: View {
                     }.padding(11).background(p.cardSel, in: RoundedRectangle(cornerRadius: 12))
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).disabled(saving)
             }
+            Text("Эти правила действуют для всех серверов чата, включая локальный. Для фоновой обработки используется OpenRouter.")
+                .font(.system(size: 13)).foregroundStyle(p.ink.opacity(0.74)).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(ProjectCloudPolicy.allCases, id: \.self) { value in
                     let checked = value == policy && selectedID != nil

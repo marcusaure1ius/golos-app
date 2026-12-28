@@ -44,7 +44,7 @@ import XCTest
     connect()
   }
 
-  func connect(read: (@Sendable (UUID, WorkspaceDocument) async throws -> [WorkspacePassage])? = nil) {
+  func connect(corrected: Bool = false, read: (@Sendable (UUID, WorkspaceDocument) async throws -> [WorkspacePassage])? = nil) {
     let project = m.uid, doc = doc, neighbour = neighbour, other = other, notes = notes
     let hit = WorkspaceMatch(source: .document(doc),
       passage: .init(id: "p2", location: "Стр. 2", text: "Лимит заявок равен 12."), semantic: false, ownerID: project)
@@ -56,6 +56,11 @@ import XCTest
       return .init(text: hit.passage.text, location: "Стр. 2") { _, text in await notes.save(text) }
     }, read: { owner in
       guard owner == project else { throw AgentFailure.restricted }
+      if corrected {
+        return .init(current: [
+          .init(kind: .decision, text: "Лимит заявок равен 23.", sources: [hit], manual: true)
+        ], withdrawn: [.document(id: doc.id, version: doc.version, fragment: "p2")])
+      }
       return .init(current: [
         .init(kind: .decision, text: "Лимит заявок равен 12.", sources: [hit], manual: true),
         .init(kind: .decision, text: "Лимит заявок ЧУЖОЙ 89.", sources: [wrong], manual: false)

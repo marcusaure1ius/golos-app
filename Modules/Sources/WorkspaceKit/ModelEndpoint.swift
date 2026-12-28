@@ -4,6 +4,7 @@ import Foundation
 /// validation on reload. The address is also the boundary for credentials.
 public struct ModelEndpoint: Hashable, Sendable, Codable, Identifiable {
   public static let openRouter = ModelEndpoint(base: URL(string: "https://openrouter.ai/api/v1")!)
+  static let openAI = ModelEndpoint(base: URL(string: "https://api.openai.com/v1")!)
   public let base: URL
   public var id: String { base.absoluteString }
   public var completions: URL { base.appendingPathComponent("chat/completions") }
@@ -25,6 +26,7 @@ public struct ModelEndpoint: Hashable, Sendable, Codable, Identifiable {
           parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
           (1...65535).contains(parts.port ?? 443), !(parts.percentEncodedHost ?? "").contains("%"),
           !parts.percentEncodedPath.contains("%"), !parts.percentEncodedPath.contains("//"),
+          !Self.resemblesKey(parts.path),
           !parts.percentEncodedPath.hasPrefix("/."), !parts.percentEncodedPath.contains("/./"),
           !parts.percentEncodedPath.contains("/.."), !raw.hasSuffix(":")
     else { throw ModelConnectionError.address }
@@ -55,14 +57,21 @@ public struct ModelEndpoint: Hashable, Sendable, Codable, Identifiable {
   }
 
   public static func validModel(_ id: String) -> Bool {
-    (1...256).contains(id.utf8.count) && !id.unicodeScalars.contains {
+    (1...256).contains(id.utf8.count) && !resemblesKey(id) && !id.unicodeScalars.contains {
       CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
     }
+  }
+
+  private static func resemblesKey(_ value: String) -> Bool {
+    value.range(of: #"(?:^|/)sk-[A-Za-z0-9_-]{16,}"#, options: .regularExpression) != nil
   }
 
   public func bearer(_ secret: String) throws -> String? {
     let key = secret.trimmingCharacters(in: .whitespacesAndNewlines)
     if key.isEmpty && loopback { return nil }
+    guard key.isEmpty || !(key.count >= 8 ? id.contains(key) : base.pathComponents.contains(key)) else {
+      throw ModelConnectionError.address
+    }
     guard !key.isEmpty, key.utf8.count <= 4096, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
       throw ModelConnectionError.key
     }

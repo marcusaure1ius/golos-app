@@ -123,7 +123,8 @@ private struct AgentReviewCard: View {
     .font(.system(size: 13.5)).padding(15).frame(maxWidth: .infinity, alignment: .leading)
     .background(UI.paper, in: RoundedRectangle(cornerRadius: 16))
     .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(UI.line))
-    .disabled(review.saving).accessibilityIdentifier("agent.review")
+    // macOS propagates an identifier on this stack to every nested control.
+    .disabled(review.saving)
   }
 
   private var confirmLabel: String {

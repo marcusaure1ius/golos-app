@@ -3,6 +3,17 @@ import XCTest
 @testable import WorkspaceKit
 
 final class AgentProtocolTests: XCTestCase {
+  func testStreamBoundsBytesBeforeAnyLineBreak() throws {
+    var wire = AgentWire()
+    for _ in 0..<AgentWire.limit { _ = try wire.line(65) }
+    XCTAssertThrowsError(try wire.line(65)) { XCTAssertEqual($0 as? AgentFailure, .budget) }
+    var stream = AgentWire()
+    let events = try "data: Привет\r\n\n".utf8.compactMap { try stream.line($0) }
+    XCTAssertEqual(events, ["data: Привет", "", ""])
+    _ = try stream.line(255)
+    XCTAssertThrowsError(try stream.line(10))
+  }
+
   func testEndpointCannotLeakCredentialsToOtherOrigins() throws {
     for address in ["http://example.org/v1","http://localhost.example.org","http://127.0.0.1.example.org",
                     "http://127.0.0.1@wrong.invalid", "http://[::1]@wrong.invalid/v1", "https://a:b@example.org",
@@ -36,7 +47,16 @@ final class AgentProtocolTests: XCTestCase {
     let request = try OpenRouterPlanner.body(input)
     let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: request) as? [String: Any])
     XCTAssertNotNil(body["provider"])
+    XCTAssertEqual(body["max_tokens"] as? Int, OpenRouterPlanner.completionLimit)
+    let direct = try OpenRouterPlanner.body(input, server: .init("https://API.OPENAI.COM:443/v1/chat/completions"))
+    let openAI = try XCTUnwrap(try JSONSerialization.jsonObject(with: direct) as? [String: Any])
+    XCTAssertEqual(openAI["max_completion_tokens"] as? Int, OpenRouterPlanner.completionLimit)
+    for key in ["max_tokens", "temperature", "provider"] { XCTAssertNil(openAI[key]) }
     let custom = try OpenRouterPlanner.body(input, server: .init("https://example.test/v1"))
+    let compatible = try XCTUnwrap(try JSONSerialization.jsonObject(with: custom) as? [String: Any])
+    XCTAssertEqual(compatible["max_tokens"] as? Int, OpenRouterPlanner.completionLimit)
+    XCTAssertEqual(compatible["temperature"] as? Int, 0)
+    XCTAssertNil(compatible["max_completion_tokens"])
     let text = String(decoding: custom, as: UTF8.self)
     XCTAssertFalse(text.contains("provider"))
     XCTAssertFalse(text.contains("create_task"))
@@ -86,6 +106,9 @@ final class AgentProtocolTests: XCTestCase {
     var costly = AgentPlanStream()
     let expense = #"data: {"choices":[],"usage":{"cost":1}}"#
     XCTAssertThrowsError(try costly.accept(expense, elapsedMS: 10))
+    var compatible = AgentPlanStream(server: try ModelEndpoint("https://models.example.test/v1"))
+    XCTAssertNoThrow(try compatible.accept(expense, elapsedMS: 10))
+    XCTAssertThrowsError(try compatible.accept(#"data: {"choices":[],"usage":{"cost":-1}}"#, elapsedMS: 10))
     var plain = AgentPlanStream()
     let result = try plain.single(Data(#"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#.utf8))
     XCTAssertEqual(result.content, "ok")

@@ -93,7 +93,7 @@ final class MemoryNoteDraft: Identifiable {
       }
       result = try await preview.commit(kind, text.clean)
       if let agentReview, let (i, j) = m.position(of: agentReview.id) {
-        m.threads[i].messages[j].agentReviewPending = nil
+        agentReview.finishMessage(&m.threads[i].messages[j])
         m.threads[i].messages[j].detail = result == .saved ? "Запись сохранена в памяти проекта." : "Запись уже есть в памяти проекта."
         m.agentReviews[agentReview.id] = nil
       }
@@ -135,7 +135,10 @@ extension Model {
   func beginNote(_ links: [Attachment], review: AgentReview? = nil) {
     guard !modal else { return }
     let options = noteChoices(in: links)
-    guard !options.isEmpty else { return }
+    guard !options.isEmpty else {
+      review?.failed = AgentFailure.stale.errorDescription
+      return
+    }
     memoryNote = MemoryNoteDraft(projectID: uid, choices: options)
     memoryNote?.agentReview = review
   }

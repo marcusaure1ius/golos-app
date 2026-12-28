@@ -75,6 +75,9 @@ struct ChatConnectionPanel: View {
                             saved = false
                         }.buttonStyle(GhostButton()).fixedSize()
                     }
+                    Text(verbatim: server.id).textSelection(.enabled)
+                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 field("Ключ API") {
                     SecureField("Ключ API", text: edited($draft),
@@ -120,9 +123,9 @@ struct ChatConnectionPanel: View {
             Button("Удалить", role: .destructive) { remove() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text(server == settings.chatRoute.endpoint && server != .openRouter
+            Text(verbatim: server.id + "\n\n" + (server == settings.chatRoute.endpoint && server != .openRouter
                  ? "Для новых запросов будет выбран OpenRouter. Перед отправкой Голос покажет адрес и модель."
-                 : "Сохранённые чаты и материалы останутся на этом Mac.")
+                 : "Сохранённые чаты и материалы останутся на этом Mac."))
         }
     }
 
@@ -140,7 +143,7 @@ struct ChatConnectionPanel: View {
         }
         if manual || names.isEmpty {
             field("ID модели") {
-                TextField("ID модели", text: $model, prompt: Text("Идентификатор модели")).autocorrectionDisabled()
+                TextField("ID модели", text: edited($model), prompt: Text("Идентификатор модели")).autocorrectionDisabled()
             }
         } else {
             if names.count > 8 {
@@ -160,7 +163,8 @@ struct ChatConnectionPanel: View {
         } else {
             Button("Выбрать для чата и агента") {
                 do {
-                    try settings.connections.select(server, model: selection)
+                    let key = try server.storedKey()
+                    try settings.connections.select(server, model: selection, excluding: key)
                     failure = nil
                 } catch { failure = error.localizedDescription }
             }.buttonStyle(PrimaryButton())

@@ -10,12 +10,13 @@ struct WorkspaceVisualTests {
   enum Scene: String, CaseIterable {
     case task, narrow, board, list, newTask, deadline, inbox, search, project, transcript
     case appearance, blank, quick, conversation, tooltip, attachments
+    case agentConsent, agentReview, agentSaved, agentStopped
 
     var size: CGSize {
       switch self {
       case .quick: CGSize(width: 366, height: 106)
       case .conversation: CGSize(width: 366, height: 650)
-      case .board, .newTask, .narrow, .appearance: CGSize(width: 960, height: 635)
+      case .board, .newTask, .narrow, .appearance, .agentConsent, .agentStopped: CGSize(width: 960, height: 635)
       default: CGSize(width: 1360, height: 812)
       }
     }
@@ -57,6 +58,16 @@ struct WorkspaceVisualTests {
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let library = Library(location: temporary.appendingPathComponent("Workspace.json"))
     library.url = nil
+    let agent = scene.rawValue.hasPrefix("agent") ? AgentFixture() : nil
+    defer { withExtendedLifetime(agent) {} }
+    if let agent {
+      library.projects = [agent.m]
+      agent.m.host = library
+      agent.m.right = false
+      agent.m.replyMode = .agent
+      agent.stepJSON = AgentFixture.comparisonPlan
+      agent.route = ModelRoute(endpoint: try ModelEndpoint("http://127.0.0.1:8080/v1"), model: "local-model")
+    }
     let model = library.m
     model.save = nil
     model.work[0].due = "15 марта 2027"
@@ -78,6 +89,21 @@ struct WorkspaceVisualTests {
     case .inbox: model.inbox = true
     case .appearance: model.settings = true; model.preference = .appearance
     case .blank: model.newChat(); model.right = false
+    case .agentConsent, .agentReview, .agentSaved, .agentStopped:
+      let fixture = try #require(agent)
+      let approve = scene == .agentReview || scene == .agentSaved
+      try await fixture.send(AgentFixture.compare, approve: approve)
+      if approve {
+        let review = try #require(fixture.review)
+        #expect(review.canApply)
+        if scene == .agentSaved {
+          await review.apply(to: model)
+          #expect(fixture.message.agentSavedTasks == [3])
+        }
+      } else {
+        #expect(fixture.message.status == .prepared)
+        if scene == .agentStopped { model.stopReply(fixture.message.id) }
+      }
     case .quick, .conversation:
       library.quick = QuickController(library: library)
       library.quick?.progress = scene == .quick ? 0 : 1
@@ -116,7 +142,9 @@ struct WorkspaceVisualTests {
     window.contentView = view
     defer { window.contentView = nil; window.close() }
     view.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(125))
+    // The conversation restores its scroll position after the first layout.
+    // Capture the actionable bottom of a long plan and the save receipt.
+    try await Task.sleep(for: .milliseconds(agent == nil ? 125 : 460))
     view.layoutSubtreeIfNeeded()
     if scene == .search || scene == .project || scene == .transcript {
       // Open overlays after laying out the workspace, as with a user action.

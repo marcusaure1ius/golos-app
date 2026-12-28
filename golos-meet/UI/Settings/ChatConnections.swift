@@ -38,8 +38,9 @@ struct ChatConnections: Codable, Equatable {
         }
     }
 
-    mutating func select(_ endpoint: ModelEndpoint, model: String) throws {
-        guard servers.contains(endpoint), ModelEndpoint.validModel(model) else { throw ModelConnectionError.invalid }
+    mutating func select(_ endpoint: ModelEndpoint, model: String, excluding key: String = "") throws {
+        guard servers.contains(endpoint), ModelEndpoint.validModel(model),
+              key.isEmpty || !model.contains(key) else { throw ModelConnectionError.invalid }
         models[endpoint.id] = model
         selected = endpoint
         revision = UUID()

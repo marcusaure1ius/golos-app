@@ -35,7 +35,9 @@ extension Model {
     if !materialsOnly, let direct = try await directMeetingResponse(turn) { return direct }
     var notes = [String]()
     var withdrawn = Set<WorkspaceMemory.WithdrawnSource>()
-    if !materialsOnly, let brief = try await memoryAnswer(turn, notices: &notes, withdrawn: &withdrawn) { return brief }
+    // Project decisions must honour manual corrections even when an agent
+    // chose source search. Historical readings of a named attachment stay literal.
+    if let brief = try await memoryAnswer(turn, notices: &notes, withdrawn: &withdrawn) { return brief }
     let query = turn.query
     let group = turn.scope == "Все проекты" && !turn.selected
     let projects = group ? host?.projects.filter { $0.linked } ?? [self] : [self]

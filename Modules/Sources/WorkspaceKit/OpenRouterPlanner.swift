@@ -31,12 +31,20 @@ struct OpenRouterPlanner {
       "properties": ["plan": ["type": "string", "enum": codes] as [String: Any]]
     ]
     var payload: [String: Any] = [
-      "model": input.model, "stream": true, "temperature": 0, "max_tokens": completionLimit,
+      "model": input.model, "stream": true,
       "stream_options": ["include_usage": true],
       "messages": [["role": "system", "content": input.instruction], ["role": "user", "content": input.question]],
       "response_format": ["type": "json_schema",
                           "json_schema": ["name": "project_plan", "strict": true, "schema": schema] as [String: Any]] as [String: Any]
     ]
+    // Reasoning models on OpenAI reject max_tokens and may reject a
+    // non-default temperature. Keep legacy compatibility on other servers.
+    if server == .openAI {
+      payload["max_completion_tokens"] = completionLimit
+    } else {
+      payload["temperature"] = 0
+      payload["max_tokens"] = completionLimit
+    }
     if server == .openRouter {
       payload["provider"] = ["require_parameters": true, "allow_fallbacks": false,
                              "max_price": ["prompt": 2, "completion": 6, "request": 0]] as [String: Any]
@@ -68,20 +76,20 @@ struct OpenRouterPlanner {
       defer { bytes.task.cancel() }
       guard let http = response as? HTTPURLResponse else { throw AgentFailure.interrupted }
       guard http.statusCode == 200 else { throw AgentFailure.http(http.statusCode) }
-      var stream = AgentPlanStream()
+      guard http.expectedContentLength <= AgentWire.limit else { throw AgentFailure.budget }
+      var stream = AgentPlanStream(server: server)
+      var wire = AgentWire()
       if http.mimeType == "application/json" {
-        var data = Data()
         for try await byte in bytes {
-          guard data.count < 524_288 else { throw AgentFailure.budget }
-          data.append(byte)
+          try wire.append(byte)
         }
-        let result = try stream.single(data)
+        let result = try stream.single(wire.buffer)
         try await validate()
         received()
         return result
       }
-      for try await line in bytes.lines {
-        try Task.checkCancellation()
+      for try await byte in bytes {
+        guard let line = try wire.line(byte) else { continue }
         let first = stream.content.isEmpty
         let elapsed = start.duration(to: .now)
         guard elapsed < .seconds(45) else { throw AgentFailure.timeout }
@@ -106,7 +114,33 @@ extension Duration {
   var agentMS: Int { Int(components.seconds * 1000 + components.attoseconds / 1_000_000_000_000_000) }
 }
 
+/// Cap the wire bytes before decoding an SSE line. AsyncBytes.lines can
+/// accumulate an unbounded line before handing any data to the consumer.
+struct AgentWire {
+  static let limit = 524_288
+  private var count = 0
+  private(set) var buffer = Data()
+
+  mutating func append(_ byte: UInt8) throws {
+    if count.isMultiple(of: 1024) { try Task.checkCancellation() }
+    guard count < Self.limit else { throw AgentFailure.budget }
+    count += 1
+    buffer.append(byte)
+  }
+
+  mutating func line(_ byte: UInt8) throws -> String? {
+    try append(byte)
+    guard byte == 10 || byte == 13 else { return nil }
+    defer { buffer.removeAll(keepingCapacity: true) }
+    guard let value = String(data: buffer.dropLast(), encoding: .utf8) else { throw AgentFailure.interrupted }
+    return value
+  }
+}
+
 struct AgentPlanStream {
+  private let server: ModelEndpoint
+  init(server: ModelEndpoint = .openRouter) { self.server = server }
+
   private struct Frame: Decodable {
     struct Choice: Decodable {
       struct Delta: Decodable { let content: String? }
@@ -137,7 +171,7 @@ struct AgentPlanStream {
 
   mutating func accept(_ line: String, elapsedMS: Int) throws -> AgentCompletion? {
     size += line.utf8.count
-    guard size <= 524_288 else { throw AgentFailure.budget }
+    guard size <= AgentWire.limit else { throw AgentFailure.budget }
     if line.isEmpty || line.hasPrefix(":") { return nil }
     guard line.hasPrefix("data:") else { throw AgentFailure.interrupted }
     let payload = String(line.dropFirst(5)).clean
@@ -167,7 +201,8 @@ struct AgentPlanStream {
       }
     }
     if let stats = frame.usage {
-      guard (0...OpenRouterPlanner.reservationUSD).contains(stats.cost ?? 0),
+      guard (stats.cost ?? 0).isFinite, (stats.cost ?? 0) >= 0,
+            server != .openRouter || (stats.cost ?? 0) <= OpenRouterPlanner.reservationUSD,
             (0...16_000).contains(stats.prompt_tokens ?? 0),
             (0...OpenRouterPlanner.completionLimit).contains(stats.completion_tokens ?? 0)
       else { throw AgentFailure.budget }

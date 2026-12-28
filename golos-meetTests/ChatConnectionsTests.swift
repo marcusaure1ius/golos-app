@@ -64,4 +64,16 @@ import WorkspaceKit
         let invalid = Data(text.replacingOccurrences(of: "https:", with: "http:").utf8)
         #expect(ChatConnections.load(invalid).servers == [.openRouter])
     }
+
+    @Test func pastedCredentialCannotBecomePublicMetadata() throws {
+        let secret = "test-api-secret-123"
+        let address = try ModelEndpoint("https://example.test/\(secret)/v1")
+        #expect(throws: ModelConnectionError.address) { _ = try address.bearer(secret) }
+        #expect(throws: ModelConnectionError.address) { _ = try ModelEndpoint("https://unit.test/sk-not-a-real-long-key/v1") }
+        var directory = ChatConnections()
+        for name in [secret, "prefix-\(secret)", "sk-not-a-real-long-key"] {
+            #expect(throws: ModelConnectionError.invalid) { try directory.select(.openRouter, model: name, excluding: secret) }
+        }
+        #expect(directory.models.isEmpty)
+    }
 }

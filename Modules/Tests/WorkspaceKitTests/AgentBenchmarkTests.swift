@@ -303,10 +303,13 @@ private struct TrialReport: Encodable {
     var results = [TrialScore]()
     for sample in samples {
       let result = try await TrialRunner.run(sample, route: route, planner: planner)
-      results.append(result)
-      if mode == "openrouter" && (result.usage.costUSD == nil || result.usage.inputTokens == nil) {
-        break
+      if mode == "openrouter" {
+        guard let cost = result.usage.costUSD, (0...OpenRouterPlanner.reservationUSD).contains(cost),
+              result.usage.inputTokens != nil, result.usage.outputTokens != nil else {
+          throw AgentFailure.budget
+        }
       }
+      results.append(result)
     }
     let report = TrialReport(provider: mode, model: model, cases: results)
     try report.save(to: reportURL)

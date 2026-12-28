@@ -60,6 +60,34 @@ import XCTest
     }
   }
 
+  func testWorkspaceConflictRollsBackAllProposedChanges() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "Workspace.json")
+    let f = AgentFixture()
+    let owner = Library(location: url, knowledge: f.m.knowledge)
+    owner.projects = [f.m]
+    owner.wire(f.m)
+    defer { owner.pending?.cancel() }
+    try await f.send(AgentFixture.compare, cloud: false)
+    let review = try XCTUnwrap(f.review)
+    let before = f.m.work
+    let high = f.m.high
+    XCTAssertTrue(owner.persist())
+    let other = Library(location: url)
+    other.m.threads[0].draft = "Текст во втором окне"
+    XCTAssertTrue(other.persist())
+    await review.apply(to: f.m)
+    XCTAssertEqual(review.failed, AgentFailure.save.errorDescription)
+    XCTAssertEqual(f.m.work, before)
+    XCTAssertEqual(f.m.high, high)
+    XCTAssertNil(f.message.agentSavedTasks)
+    XCTAssertTrue(f.message.agentReviewPending == true)
+    let restored = Library(location: url)
+    XCTAssertEqual(restored.m.work, before)
+    XCTAssertEqual(restored.m.threads[0].draft, "Текст во втором окне")
+  }
+
   func testLinkedTasksAreNotExpandedToAllTasksByAPlanner() async throws {
     let f = AgentFixture()
     let question = "Какие открытые задачи связаны с последней встречей?"
@@ -162,6 +190,7 @@ import XCTest
       XCTAssertEqual(values.count, stale ? 0 : 1)
       if stale { XCTAssertNotNil(note.error); review.cancel(in: f.m) }
       else { XCTAssertNotNil(note.result); XCTAssertNil(f.review) }
+      if !stale { XCTAssertFalse(f.message.answer.contains(AgentReview.noteHint)) }
       f.m.dismissModal()
     }
   }
@@ -182,10 +211,68 @@ import XCTest
     01:40 Участники — Проверю вариант.
     02:31 Катя — Подготовить отчёт не отменили.
     03:12 Егор — Не проверили таблицу.
+    03:31 Ира — Не отправили договор.
+    03:52 Ира — Не согласовали релиз.
     """, date: .now)
     let rows = AgentLine.manual(minutes).compactMap(MeetingCommitment.extract)
-    XCTAssertEqual(rows.map(\.outcome), [.proposed, .ambiguous, .ambiguous])
+    XCTAssertEqual(rows.map(\.outcome), [.proposed, .ambiguous, .ambiguous, .ambiguous, .ambiguous])
     XCTAssertEqual(rows.first?.actor, "Без исполнителя")
+    XCTAssertEqual(rows.first?.evidence.first?.quote, "Проверю вариант.")
+  }
+
+  func testCorrectionsOverrideHistoricalQuotesAndDeletedSourceInvalidatesNote() async throws {
+    let f = AgentFixture()
+    f.connect(corrected: true)
+    let request = AgentPlanInput(question: "Что решили по проекту?", model: "synthetic",
+                                 allowed: [.readDocument, .searchMemory, .readTranscript, .listMeetings, .searchSources],
+                                 attached: false)
+    XCTAssertEqual(Set(request.options.map(\.code)), ["search_sources","search_memory"])
+    XCTAssertThrowsError(try request.decode(#"{"plan":"list_meetings.1+read_transcript"}"#))
+    for tool in ["search_sources", "search_memory"] {
+      f.stepJSON = #"{"plan":"\#(tool)"}"#
+      try await f.send("Что решили по проекту?")
+      XCTAssertTrue(f.message.answer.contains("23"), f.message.answer)
+      XCTAssertFalse(f.message.answer.contains("12"), f.message.answer)
+      XCTAssertEqual(f.message.citations.first?.segmentKey, "p2")
+      try await f.send("Что решили про лимит заявок 12?")
+      XCTAssertFalse(f.message.answer.contains("равен 12"), f.message.answer)
+      XCTAssertTrue(f.message.citations.isEmpty)
+    }
+    f.stepJSON = #"{"plan":"read_document"}"#
+    try await f.send("Какой лимит заявок?", selected: [Attachment(f.doc)])
+    XCTAssertTrue(f.message.answer.contains("12"), f.message.answer)
+    try await f.send("Запомни лимит заявок", selected: [Attachment(f.doc)], cloud: false)
+    let review = try XCTUnwrap(f.review)
+    f.m.availableDocuments = []
+    f.m.beginNote(review.memoryLinks, review: review)
+    XCTAssertNil(f.m.memoryNote)
+    XCTAssertEqual(review.failed, AgentFailure.stale.errorDescription)
+  }
+
+  func testDeadlineReleasesChatBeforeUncooperativeReaderOrPlannerReturns() async throws {
+    for stuckPlanner in [true, false] {
+      let f = AgentFixture()
+      let delay = DelayedService()
+      f.connect { _, _ in
+        if !stuckPlanner { await delay.pause() }
+        return [.init(id: "p2", location: "Стр. 2", text: "Лимит заявок равен 12.")]
+      }
+      f.planner = { _, _, _ in
+        if stuckPlanner { await delay.pause() }
+        return .init(content: #"{"plan":"read_document+save_memory"}"#)
+      }
+      let run = try await f.run("Запомни лимит заявок", selected: [Attachment(f.doc)], deadline: .milliseconds(100))
+      do {
+        _ = try await run.runCloud(approved: [f.m.uid])
+        XCTFail("Нельзя завершить зависший план")
+      } catch { XCTAssertEqual(error as? AgentFailure, .timeout) }
+      let wasWaiting = await delay.release()
+      XCTAssertTrue(wasWaiting, "Истёкший запрос дождался зависшего сервиса")
+      for _ in 0..<5 { await Task.yield() }
+      XCTAssertTrue(f.m.agentReviews.isEmpty)
+      XCTAssertTrue(run.memoryLinks.isEmpty)
+      f.planner = nil
+    }
   }
 
   func testTimeoutCancellationAndProjectChangeStopProgress() async throws {
@@ -212,5 +299,24 @@ import XCTest
       XCTAssertTrue(run.started.duration(to: .now) < .seconds(2))
       f.planner = nil
     }
+  }
+}
+
+private actor DelayedService {
+  private var pending: CheckedContinuation<Void, Never>?
+  func pause() async {
+    await withCheckedContinuation { continuation in
+      pending = continuation
+      Task {
+        try? await Task.sleep(for: .seconds(2))
+        _ = self.release()
+      }
+    }
+  }
+  func release() -> Bool {
+    guard let pending else { return false }
+    self.pending = nil
+    pending.resume()
+    return true
   }
 }

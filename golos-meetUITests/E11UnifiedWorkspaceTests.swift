@@ -314,6 +314,43 @@ final class E11UnifiedWorkspaceTests: GolosUITestCase {
         XCTAssertFalse(contains(app.staticTexts, "западный причал").exists)
     }
 
+    func testAgentPlanRequiresConfirmationAndCannotDuplicateTasksAfterRelaunch() {
+        let app = start(seed: "workspace-agent")
+        expect(app.buttons, "Атлас").click()
+        let prompt = expect(app.textFields, "Спроси Голос о проекте")
+        func compare() {
+            prompt.click()
+            prompt.typeText("Сверь задачи с договорённостями за последние три встречи и предложи план")
+            prompt.typeKey(.return, modifierFlags: [])
+        }
+        compare()
+        let apply = expect(app.buttons, "agent.apply")
+        expect(app.buttons, "Задачи проекта, Открыто 0")
+        XCTAssertEqual(apply.label, "Создать задачи · 3")
+        XCTAssertTrue(apply.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(apply.frame))
+        capture(app, "Три поручения до подтверждения")
+        expect(app.buttons, "Отмена").click()
+        XCTAssertTrue(apply.waitForNonExistence(timeout: 5))
+        expect(app.buttons, "Задачи проекта, Открыто 0")
+        compare()
+        let again = expect(app.buttons, "agent.apply")
+        XCTAssertTrue(again.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        again.click()
+        expect(app.buttons, "Задачи проекта, Открыто 3")
+        XCTAssertTrue(apply.waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        expect(app.buttons, "Атлас").click()
+        expect(app.buttons, "Задачи проекта, Открыто 3")
+        compare()
+        XCTAssertTrue(contains(app.staticTexts, "Уже в задачах").waitForExistence(timeout: 12))
+        XCTAssertFalse(apply.exists)
+        expect(app.buttons, "Берег").click()
+        expect(app.buttons, "Задачи проекта, Открыто 0")
+        XCTAssertFalse(contains(app.buttons, "Проверить данные").exists)
+    }
+
     func testSourceSearchQuotesCurrentTextAndDoesNotMatchAPreviousVersion() {
         let app = start()
         expect(app.buttons, "Атлас").click()

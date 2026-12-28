@@ -34,6 +34,7 @@ enum AgentEvent {
   private(set) var started = ContinuousClock.now
   let limit: Duration
   private var cancelled = false
+  private let deadline = AgentDeadline<LocalAnswer>()
   private var seen = Set<AgentTool>()
   var turn: Turn { scope.turn }
   var latest: [AgentMeeting] = []
@@ -60,7 +61,10 @@ enum AgentEvent {
     self.limit = limit
   }
 
-  func cancel() { cancelled = true }
+  func cancel() {
+    cancelled = true
+    deadline.cancel()
+  }
 
   func emit(_ event: AgentEvent) {
     guard !cancelled, !Task.isCancelled, model.responding == turn.id else { return }
@@ -86,32 +90,41 @@ enum AgentEvent {
 
   func runCloud(approved: Set<UUID>) async throws -> LocalAnswer {
     try permit.consume(approved)
+    return try await bounded { [self] in
+      try await planAndExecute()
+    }
+  }
+
+  func execute(_ plan: [AgentStep]) async throws -> LocalAnswer {
+    try await bounded { [self] in try await perform(plan) }
+  }
+
+  private func bounded(_ operation: @escaping @MainActor () async throws -> LocalAnswer) async throws -> LocalAnswer {
     started = .now
+    let result = try await deadline.run(for: limit, operation: operation)
+    try check()
+    if !changes.isEmpty || !memoryLinks.isEmpty {
+      model.agentReviews[turn.id] = AgentReview(run: self)
+    }
+    return result
+  }
+
+  private func planAndExecute() async throws -> LocalAnswer {
     guard let service = permit.service, let modelName = permit.modelName else { throw AgentFailure.restricted }
     try await validate()
     emit(.planning)
     let input = scope.planInput(model: modelName)
-    let result = try await withThrowingTaskGroup(of: AgentCompletion.self) { group in
-      defer { group.cancelAll() }
-      group.addTask { @MainActor [self] in
-        try await service.plan(input, { [self] in try await validate() }, { [self] in emit(.receiving) })
-      }
-      let deadline = started.advanced(by: limit)
-      group.addTask {
-        try await Task.sleep(until: deadline, clock: .continuous)
-        throw AgentFailure.timeout
-      }
-      guard let result = try await group.next() else { throw AgentFailure.interrupted }
-      return result
-    }
+    let result = try await service.plan(input, { [self] in try await validate() }, { [self] in emit(.receiving) })
     try await validate()
-    guard (0...OpenRouterPlanner.reservationUSD).contains(result.usage.costUSD ?? 0) else { throw AgentFailure.budget }
+    let cost = result.usage.costUSD ?? 0
+    guard cost.isFinite, cost >= 0, permit.route?.endpoint != .openRouter || cost <= OpenRouterPlanner.reservationUSD
+    else { throw AgentFailure.budget }
     emit(.usage(result.usage))
     let steps = try input.decode(result.content)
-    return try await execute(steps)
+    return try await perform(steps)
   }
 
-  func execute(_ plan: [AgentStep]) async throws -> LocalAnswer {
+  private func perform(_ plan: [AgentStep]) async throws -> LocalAnswer {
     try scope.planInput(model: "").validate(plan)
     if let count = scope.meetingCount {
       guard plan.last?.tool == .compareTasks, plan.first?.argument == String(count) else {
@@ -142,9 +155,6 @@ enum AgentEvent {
       if !sections.isEmpty { emit(.output(sections.joined(separator: "\n\n"))) }
     }
     guard !sections.isEmpty else { throw AgentFailure.invalidPlan }
-    if !changes.isEmpty || !memoryLinks.isEmpty {
-      model.agentReviews[turn.id] = AgentReview(run: self)
-    }
     return LocalAnswer(text: sections.joined(separator: "\n\n"), sources: references,
                        note: notes.isEmpty ? nil : notes.joined(separator: " "))
   }
@@ -167,7 +177,9 @@ extension Model {
     let scope = try AgentScope(turn, model: self)
     guard let plan = scope.localPlan else { throw AgentFailure.invalidPlan }
     agentProgress[turn.id] = AgentProgress(label: "Проверяю доступ")
-    let permit = try await AgentPermit(scope, model: self, cloud: false)
+    let permit = try await AgentDeadline<AgentPermit>().run(for: .seconds(15)) { [self] in
+      try await AgentPermit(scope, model: self, cloud: false)
+    }
     let run = AgentRun(scope: scope, permit: permit, model: self)
     return try await run.execute(plan)
   }
@@ -175,7 +187,9 @@ extension Model {
   func prepareAgent(_ turn: Turn) async throws -> WorkspaceGeneration.Preview {
     let scope = try AgentScope(turn, model: self)
     guard !scope.planInput(model: "").options.isEmpty else { throw AgentFailure.restricted }
-    let permit = try await AgentPermit(scope, model: self, cloud: true)
+    let permit = try await AgentDeadline<AgentPermit>().run(for: .seconds(15)) { [self] in
+      try await AgentPermit(scope, model: self, cloud: true)
+    }
     guard let access = permit.access, let route = permit.route else { throw GenerationIssue.disabled }
     let run = AgentRun(scope: scope, permit: permit, model: self)
     return .init(id: UUID(), owners: access.owners, provider: route.label, snippets: [],

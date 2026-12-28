@@ -42,6 +42,21 @@ struct AgentEdit: Identifiable {
   var edits: [AgentEdit]
   var saving = false
   var failed: String?
+  static let noteHint = "Проверь фрагмент и отредактируй запись перед сохранением."
+
+  func finishMessage(_ message: inout Conversation.Exchange) {
+    message.agentReviewPending = nil
+    if !memoryLinks.isEmpty, message.answer.hasSuffix(Self.noteHint) {
+      let clean = String(message.answer.dropLast(Self.noteHint.count)).clean
+      message.answer = clean.isEmpty ? "Источник для памяти проекта." : clean
+    } else if let change = edits.first, edits.count == 1 {
+      if let task = change.before, message.answer == "Проверь изменения в **\(task.code)**." {
+        message.answer = "Изменения для **\(task.code)**."
+      } else if message.answer == "Проверь новую задачу перед сохранением." {
+        message.answer = "Новая задача."
+      }
+    }
+  }
 
   init(run: AgentRun) {
     id = run.turn.id
@@ -80,6 +95,11 @@ struct AgentEdit: Identifiable {
   }
 
   func validate(_ model: Model) async throws {
+    try await AgentDeadline<Void>().run(for: .seconds(15)) { [self] in try await verify(model) }
+    try check(model)
+  }
+
+  private func verify(_ model: Model) async throws {
     try check(model)
     if let library = model.knowledge {
       let docs = Set(sources.compactMap(\.document))
@@ -137,7 +157,7 @@ struct AgentEdit: Identifiable {
         }
       }
       model.threads[i].messages[j].agentSavedTasks = ids
-      model.threads[i].messages[j].agentReviewPending = nil
+      finishMessage(&model.threads[i].messages[j])
       guard model.host?.persist() != false else {
         model.threads = original
         model.work = before
@@ -152,7 +172,7 @@ struct AgentEdit: Identifiable {
 
   func cancel(in model: Model) {
     guard !saving, model.agentReviews[id] === self, let (i,j) = model.position(of: id) else { return }
-    model.threads[i].messages[j].agentReviewPending = nil
+    finishMessage(&model.threads[i].messages[j])
     model.threads[i].messages[j].detail = "Отменено. Изменений нет."
     model.agentReviews[id] = nil
   }
@@ -213,6 +233,6 @@ extension AgentRun {
       return
     }
     memoryLinks = references
-    sections.append("Проверь фрагмент и отредактируй запись перед сохранением.")
+    sections.append(AgentReview.noteHint)
   }
 }

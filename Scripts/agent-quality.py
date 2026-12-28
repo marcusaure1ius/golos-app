@@ -50,9 +50,14 @@ def validate(report, baseline, samples, offline):
     require([row["id"] for row in rows] == [item["id"] for item in samples], "Пропущен или подменён сценарий.")
     failed = []
     for row, sample in zip(rows, samples):
+        if report.get("provider") == "openrouter":
+            usage = row.get("usage", {})
+            require(all(type(usage.get(k)) is int and usage[k] >= 0 for k in ("inputTokens", "outputTokens"))
+                    and type(usage.get("costUSD")) in (int, float) and 0 <= usage["costUSD"] <= 0.04,
+                    "Платный запрос без подтверждённой стоимости и токенов или превышен резерв.")
         refs = sample["evidence"]
         times = sum("@" in ref and ":" in ref for ref in refs)
-        if not (row["passed"] and row["correctFacts"] and row["exact"] and row["exactTools"]
+        if not (all(row[key] is True for key in ("passed", "correctFacts", "exact", "exactTools"))
                 and row["unsupported"] == 0 and row["hit"] == row["found"] == row["wanted"] == len(refs)
                 and row["timecodes"] == row["timecodesExpected"] == times
                 and row.get("action") is (True if "action" in sample else None)
@@ -68,6 +73,45 @@ def validate(report, baseline, samples, offline):
     return metrics(rows)
 
 
+def check_regressions(report, baseline, samples):
+    """Fail CI if the gate ever trusts a plausible but inconsistent report."""
+    from copy import deepcopy
+    mutations = [
+        ("missing case", lambda rows: rows.pop()),
+        ("duplicate case", lambda rows: rows.append(rows[0])),
+        ("wrong references", lambda rows: rows[0].update(hit=0, found=0, wanted=0)),
+        ("fabricated facts", lambda rows: rows[0].update(unsupported=1)),
+        ("wrong tool", lambda rows: rows[0].update(exactTools=False)),
+        ("invalid flag", lambda rows: rows[0].update(passed="false")),
+        ("wrong timestamp", lambda rows: next(r for r in rows if r["timecodes"]).update(timecodes=0)),
+        ("missing action", lambda rows: next(r for r in rows if r.get("action")).pop("action")),
+        ("negative duration", lambda rows: rows[0].update(elapsedMS=-1)),
+    ]
+    for name, mutate in mutations:
+        wrong = deepcopy(report)
+        mutate(wrong["cases"])
+        try:
+            validate(wrong, baseline, samples, offline=True)
+        except SystemExit:
+            continue
+        raise SystemExit(f"Проверка пропустила регрессию {name}.")
+
+    # One incomplete or over-budget result at the end invalidates the run.
+    paid = deepcopy(report)
+    paid.update(provider="openrouter", model="synthetic")
+    for row in paid["cases"]:
+        row["usage"] = dict(costUSD=.01, inputTokens=15, outputTokens=10)
+    validate(paid, baseline, samples, offline=False)
+    for cost in (None, .041):
+        paid["cases"][-1]["usage"]["costUSD"] = cost
+        try:
+            validate(paid, baseline, samples, offline=False)
+        except SystemExit:
+            continue
+        raise SystemExit("Проверка пропустила ошибку расчёта стоимости.")
+    print(f"Проверено отклонение некорректных отчётов · {len(mutations) + 2}.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true")
@@ -77,9 +121,12 @@ def main():
     path = DATA / (base["dataset"] + ".json")
     require(hashlib.sha256(path.read_bytes()).hexdigest() == base["sha256"],
             "Состав или ожидаемые ответы набора изменились. Проверьте версию и базу сравнения.")
+    samples = read(path)
     for path_report in args.reports:
         report = read(path_report)
-        observed = validate(report, base, read(path), args.offline)
+        observed = validate(report, base, samples, args.offline)
+        if args.offline:
+            check_regressions(report, base, samples)
         summary = (f"### Агент · {base['dataset']} · {report['model']}\n\n"
                    f"Пройдено {report['passed']} из {len(report['cases'])}. "
                    f"Точность {report['precision']:.1%}, полнота {report['recall']:.1%}. "
