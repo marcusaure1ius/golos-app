@@ -29,7 +29,8 @@ enum LocalCommand {
 
     @discardableResult
     static func run(_ path: String, _ arguments: [String], limit: Int = 128 * 1024,
-                    timeout: TimeInterval = 20, idleTimeout: TimeInterval? = nil, failure: String,
+                    timeout: TimeInterval = 20, idleTimeout: TimeInterval? = nil,
+                    retryPrefix: [UInt8]? = nil, failure: String,
                     received: (Int) -> Void = { _ in }) throws -> Data {
         try Task.checkCancellation()
         let process = Process()
@@ -75,7 +76,7 @@ enum LocalCommand {
             }
         }
         guard process.terminationStatus == 0 else {
-            if idleTimeout != nil && !data.isEmpty && data.count < limit { throw InterruptedTransfer() }
+            if let retryPrefix, data.count < limit, data.starts(with: retryPrefix) { throw InterruptedTransfer() }
             throw UpdateFailure(failure)
         }
         return data
@@ -83,6 +84,9 @@ enum LocalCommand {
 }
 
 public enum GitHubUpdates {
+    // gh can write a JSON error body to stdout. Retry only a partial ZIP from our packager.
+    static let zipHeader: [UInt8] = [0x50, 0x4b, 0x03, 0x04]
+
     private static func api(_ asset: Release.Asset? = nil,
                             received: (Int) -> Void = { _ in }) throws -> Data {
         let paths = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
@@ -100,6 +104,7 @@ public enum GitHubUpdates {
         let archive = asset.name == Release.archive
         return try LocalCommand.run(gh, args, limit: asset.size, timeout: archive ? 1800 : 120,
                                     idleTimeout: archive ? 120 : nil,
+                                    retryPrefix: archive ? zipHeader : nil,
                                     failure: archive ? "Не удалось загрузить архив обновления. Повторите попытку."
                                                      : "Не удалось загрузить подпись обновления. Повторите попытку.",
                                     received: received)
@@ -119,7 +124,9 @@ public enum GitHubUpdates {
             try Task.checkCancellation()
             do {
                 let data = try read()
-                if !data.isEmpty && data.count < asset.size { throw LocalCommand.InterruptedTransfer() }
+                if asset.name == Release.archive, data.count < asset.size, data.starts(with: zipHeader) {
+                    throw LocalCommand.InterruptedTransfer()
+                }
                 try asset.verify(data)
                 return data
             } catch is LocalCommand.InterruptedTransfer {

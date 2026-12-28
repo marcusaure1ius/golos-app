@@ -86,12 +86,15 @@ final class UpdateTests: XCTestCase {
     }
 
     func testInterruptedArchiveRetriesOnceFromZero() throws {
-        let payload = Data([1, 2, 3])
+        let payload = Data([0x50, 0x4b, 3, 4, 1, 2, 3])
         let archive = try XCTUnwrap(Release.newer(in: entry("v1.0.0", zip: payload), than: current)).zip
         var reads = 0, resets = [Int]()
         let result = try GitHubUpdates.download(archive, received: { resets.append($0) }) {
             reads += 1
-            if reads == 1 { throw LocalCommand.InterruptedTransfer() }
+            if reads == 1 {
+                return try LocalCommand.run("/usr/bin/awk", [#"BEGIN { printf "PK%c%c", 3, 4; exit 1 }"#],
+                                            limit: payload.count, retryPrefix: GitHubUpdates.zipHeader, failure: "failed")
+            }
             return payload
         }
         XCTAssertEqual(result, payload)
@@ -100,9 +103,20 @@ final class UpdateTests: XCTestCase {
         reads = 0
         XCTAssertThrowsError(try GitHubUpdates.download(archive, received: { _ in }) {
             reads += 1
-            return payload.prefix(2)
+            return payload.prefix(5)
         })
         XCTAssertEqual(reads, 2)
+    }
+
+    func testErrorBodyOnStandardOutputDoesNotTriggerArchiveRetry() throws {
+        let archive = try XCTUnwrap(Release.newer(in: entry("v1.0.0", zip: Data(count: 128)), than: current)).zip
+        var reads = 0
+        XCTAssertThrowsError(try GitHubUpdates.download(archive, received: { _ in XCTFail() }) {
+            reads += 1
+            return try LocalCommand.run("/usr/bin/awk", [#"BEGIN { print "{\"message\":\"Forbidden\"}"; exit 1 }"#],
+                                        limit: archive.size, retryPrefix: GitHubUpdates.zipHeader, failure: "denied")
+        }) { XCTAssertEqual($0.localizedDescription, "denied") }
+        XCTAssertEqual(reads, 1)
     }
 
     func testNoRetryForInvalidDigestCancellationOrAccessError() throws {
