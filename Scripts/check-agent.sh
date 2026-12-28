@@ -1,0 +1,38 @@
+#!/bin/bash
+# A filtered run must fail if tests are renamed, skipped, or no report is produced.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .build
+export GOLOS_AGENT_EVAL_REPORT="$PWD/.build/agent-quality.json"
+: > "$GOLOS_AGENT_EVAL_REPORT"
+args=()
+case "${1:-}" in
+  "") args=(--filter 'AgentQualityTests|AgentExecutionTests') ;;
+  --all) ;;
+  *) exit 2 ;;
+esac
+rc=0
+swift test --package-path Modules ${args[@]+"${args[@]}"} || rc=$?
+python3 - <<'PY'
+import json, os
+from pathlib import Path
+p = Path(os.environ["GOLOS_AGENT_EVAL_REPORT"])
+if not p.stat().st_size:
+    raise SystemExit("Нет отчёта о качестве агента.")
+r = json.loads(p.read_text())
+cases = r["cases"]
+failures = [case["id"] for case in cases if not case["passed"]]
+summary = (f"### Агент · {r['dataset']}\n\n"
+           f"Пройдено {r['passed']} из {len(cases)}. "
+           f"Точность выбора задач {r['precision']:.1%}, полнота {r['recall']:.1%}. "
+           f"Точные наборы ссылок в {r['exactCitations']} из {len(cases)} сценариев.\n")
+if failures:
+    summary += "\nОшибки в сценариях " + ", ".join(failures) + "\n"
+print(summary)
+if os.environ.get("GITHUB_STEP_SUMMARY"):
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+        output.write(summary)
+if failures or not cases or r["passed"] != len(cases) or r["exactCitations"] != len(cases) or min(r["precision"],r["recall"]) < 1:
+    raise SystemExit(1)
+PY
+exit "$rc"

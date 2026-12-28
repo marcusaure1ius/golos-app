@@ -1,0 +1,16 @@
+[
+  {"id":"open","question":"Какие открытые задачи связаны с последней встречей?","meeting":"recent","tasks":[1,3]},
+  {"id":"all","question":"Покажи все задачи по последней встрече","meeting":"recent","tasks":[1,2,3]},
+  {"id":"closed","question":"Какие задачи с последней встречи уже закрыты?","meeting":"recent","tasks":[2]},
+  {"id":"open-tail","question":"Какие задачи с последней встречи ещё открыты?","meeting":"recent","tasks":[1,3]},
+  {"id":"open-negative","question":"Какие задачи по последней встрече не закрыты?","meeting":"recent","tasks":[1,3]},
+  {"id":"attached-links","question":"Покажи незавершённые задачи по последней встрече","meeting":"recent","tasks":[1,3]},
+  {"id":"manual","fixture":"manual","question":"Какие задачи привязаны к последней встрече?","meeting":"manual","tasks":[4]},
+  {"id":"unlinked","fixture":"unlinked","question":"Задачи по последней встрече","meeting":"unlinked","tasks":[],"contains":"не привязано"},
+  {"id":"absent","fixture":"empty","question":"Найди открытые задачи с последней встречи","tasks":[],"contains":"нет встреч"},
+  {"id":"ambiguous","fixture":"tie","question":"Какие задачи связаны с последней встречей?","tasks":[],"contains":"Несколько встреч"},
+  {"id":"tasks-only","scope":"Только задачи","question":"Покажи задачи по последней встрече","tasks":[],"contains":"выбери «Весь проект»"},
+  {"id":"meeting-only","scope":"Только встреча","question":"Какие открытые задачи связаны с последней встречей?","tasks":[],"contains":"выбери «Весь проект»"},
+  {"id":"all-projects","scope":"Все проекты","question":"Какие задачи привязаны к последней встрече?","tasks":[],"contains":"выбери «Весь проект»"},
+  {"id":"explicit-file","fixture":"attachment","question":"Какие задачи с последней встречи ещё открыты?","tasks":[],"contains":"убери вложения"}
+]

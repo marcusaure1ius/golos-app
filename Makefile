@@ -36,6 +36,10 @@ test:
 check: test
 	cd Modules && swift test
 
+.PHONY: check-agent
+check-agent:
+	bash Scripts/check-agent.sh
+
 check-ui:
 	bash Modules/test-local.sh ui
 

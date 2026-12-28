@@ -24,7 +24,7 @@ jobs:
       - name: Build updater and test modules
         run: |
           swift build --package-path Modules -c release --product GolosUpdater
-          swift test --package-path Modules
+          bash Scripts/check-agent.sh --all
       - name: Build macOS app and run unit tests
         # The signing Mac runs these suites with real Vision and Russian NLP
         # resources, plus the entire suite again, before draft or publication.

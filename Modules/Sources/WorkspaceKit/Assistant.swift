@@ -226,6 +226,7 @@ extension Model {
 
   private func immediate(_ turn: Turn) -> LocalAnswer? {
     let query = turn.query
+    if let answer = localAgentAnswer(turn) { return answer }
     if let answer = taskResponse(turn) { return answer }
     if turn.scope == "Все проекты" && !turn.selected { return nil }
     if let sample = sampleResponse(turn) { return sample }
