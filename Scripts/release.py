@@ -66,6 +66,9 @@ def release(tag, action):
     sha = run("git", "rev-parse", "HEAD")
     require(not run("git", "status", "--porcelain") and (folder / "commit.txt").read_text().strip() == sha,
             "Проверьте чистоту дерева и коммит подготовленной сборки.")
+    receipt = ROOT / ".build/verified-release"
+    require(receipt.is_file() and receipt.read_text().strip() == sha,
+            "Запустите bash Scripts/check-release.sh на Mac для текущего коммита.")
     changelog = ROOT / "Docs/Releases" / (tag + ".md")
     notes = changelog.read_text().strip()
     require(0 < len(notes) <= 1200, "Сократите описание до 1200 символов.")

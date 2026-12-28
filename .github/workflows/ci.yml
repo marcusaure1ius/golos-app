@@ -26,4 +26,13 @@ jobs:
           swift build --package-path Modules -c release --product GolosUpdater
           swift test --package-path Modules
       - name: Build macOS app and run unit tests
-        run: make test XCODE_PACKAGE_FLAGS="-disableAutomaticPackageResolution -parallel-testing-enabled NO"
+        # The signing Mac runs these suites with real Vision and Russian NLP
+        # resources, plus the entire suite again, before draft or publication.
+        run: |
+          set -o pipefail
+          make test XCODE_PACKAGE_FLAGS="-disableAutomaticPackageResolution -parallel-testing-enabled NO \
+            -skip-testing:golos-meetTests/DocumentFormatImportTests \
+            -skip-testing:golos-meetTests/LocalDocumentExtractorTests \
+            -skip-testing:golos-meetTests/MeetingAssignmentRuntimeTests \
+            -skip-testing:golos-meetTests/MeetingAssignmentTests" 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          grep -Eq 'Test run with [1-9][0-9]* tests in .* passed' "$RUNNER_TEMP/tests.log"
