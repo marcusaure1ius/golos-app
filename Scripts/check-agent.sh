@@ -37,6 +37,7 @@ required = {
         "testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview",
         "testSelectedDocumentIsolationPreviewAndStaleVersion",
         "testMemorySourceApprovalAndRevalidation",
+        "testMemoryFromChangingFolderExplainsHowToPinWithoutSilentlySaving",
         "testMissingNoteAndAmbiguousAssignments",
         "testCorrectionsOverrideHistoricalQuotesAndDeletedSourceInvalidatesNote",
         "testExplicitComparisonDistinguishesManualFactFromOriginalEvidence",

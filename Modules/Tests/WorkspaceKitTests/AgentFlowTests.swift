@@ -195,6 +195,21 @@ import XCTest
     }
   }
 
+  func testMemoryFromChangingFolderExplainsHowToPinWithoutSilentlySaving() async throws {
+    let f = AgentFixture()
+    let file = LocalDoc(url: URL(fileURLWithPath: "/test/watch/Регламент.txt"),
+                        text: "Лимит заявок равен 17.", status: "В индексе", managed: true)
+    f.m.docs = [file]
+    try await f.send("Запомни лимит заявок", selected: [Attachment(file)], cloud: false)
+    XCTAssertTrue(f.message.answer.contains("17"), f.message.answer)
+    XCTAssertTrue(f.message.answer.contains("Добавить файлы"), f.message.answer)
+    XCTAssertEqual(f.message.citations.first?.localRevision, file.revision)
+    XCTAssertFalse(f.message.answer.contains("12"))
+    XCTAssertNil(f.review)
+    let values = await f.notes.values
+    XCTAssertTrue(values.isEmpty)
+  }
+
   func testMissingNoteAndAmbiguousAssignments() async throws {
     let f = AgentFixture()
     try await f.send("Запомни номер рейса 99276", selected: [Attachment(f.doc)], cloud: false)

@@ -229,7 +229,11 @@ extension AgentRun {
       else if turn.selected && turn.targets.allSatisfy({ $0.recordingID != nil }) { try await readTranscripts() }
     }
     guard !model.noteChoices(in: references).isEmpty else {
-      sections.append("Для записи в память выбери документ или запись с расшифровкой из библиотеки проекта.")
+      if references.contains(where: \.fromIndex) {
+        sections.append("Для памяти нужна постоянная версия файла. В «Источниках» нажми «Добавить файлы», выбери этот файл и прикрепи сохранённый документ к повторному запросу.")
+      } else {
+        sections.append("Для записи в память выбери документ или запись с расшифровкой из библиотеки проекта.")
+      }
       return
     }
     memoryLinks = references

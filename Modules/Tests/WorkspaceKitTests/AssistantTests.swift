@@ -527,4 +527,20 @@ actor ControlledReader {
     let access = await log.calls
     XCTAssertEqual(access, ["two.docx"])
   }
+
+  func testExplicitSnapshotOfWatchedFileDoesNotReplaceLiveSource() async throws {
+    let log = AccessLog()
+    let m = model(log)
+    let file = URL(fileURLWithPath: "/test/watch/Регламент.txt")
+    let live = LocalDoc(url: file, text: "Текущая версия", status: "В индексе", managed: true)
+    m.docs = [live]
+    m.receive([file], index: true, importSnapshot: true)
+    for _ in 0..<100 where m.importing { try await Task.sleep(for: .milliseconds(10)) }
+    let access = await log.calls
+    XCTAssertEqual(access, ["Регламент.txt"])
+    XCTAssertEqual(m.docs.count, 1)
+    XCTAssertEqual(m.docs.first?.revision, live.revision)
+    XCTAssertEqual(m.docs.first?.managed, true)
+    XCTAssertEqual(m.docs.first?.text, live.text)
+  }
 }

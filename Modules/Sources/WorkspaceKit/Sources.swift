@@ -184,7 +184,9 @@ extension Model {
         : "Файлы из папки будут приложены только к этому сообщению. Новые файлы не добавятся автоматически."
     } else {
       panel.message = index
-        ? "В проекте останется локальная копия. Исходный файл не изменится."
+        ? (linked && knowledge != nil
+           ? "В проекте сохранится отдельная копия документа для ссылок и памяти. Изменения исходного файла в неё не попадут."
+           : "В проекте останется локальная копия. Исходный файл не изменится.")
         : "Файл будет доступен только в этом сообщении. Распознавание текста выполняется на этом Mac."
     }
     let project = uid
@@ -196,10 +198,10 @@ extension Model {
         return
       }
       if revealSources { self.revealProjectSources() }
-      self.receive(panel.urls, index: index)
+      self.receive(panel.urls, index: index, importSnapshot: index && !folder)
     }
   }
-  func receive(_ urls: [URL], index: Bool) {
+  func receive(_ urls: [URL], index: Bool, importSnapshot: Bool = false) {
     guard !importing else {
       warning = "Дождись окончания импорта."
       return
@@ -218,8 +220,10 @@ extension Model {
       connect(dirs)
       if singles.isEmpty { return }
     }
+    // Explicit file import can pin a version for memory. A drop or a refresh
+    // of a watched file must never silently create a permanent second copy.
     let newFiles = index && linked && knowledge != nil
-      ? singles.filter { input in !docs.contains(where: { $0.url == input }) } : []
+      ? singles.filter { input in importSnapshot || !docs.contains(where: { $0.url == input }) } : []
     let localFiles = singles.filter { !newFiles.contains($0) }
     importing = true
     let indexed = Set(docs.map(\.url))
