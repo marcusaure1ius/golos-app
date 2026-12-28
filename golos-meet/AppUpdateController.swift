@@ -77,10 +77,10 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
         let includePreviews = previews
         Task {
             do {
-                available = try await Task.detached(priority: .utility) {
+                let release = try await Task.detached(priority: .utility) {
                     try GitHubUpdates.check(current: current, previews: includePreviews)
                 }.value
-                checking = false
+                finishCheck(with: release)
                 UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "updates.checked")
                 if background && automatic && available != nil && window?.isVisible != true {
                     pendingOffer = true
@@ -88,6 +88,11 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
                 }
             } catch { checking = false; self.error = error.localizedDescription }
         }
+    }
+
+    func finishCheck(with release: Release?) {
+        available = release
+        checking = false
     }
 
     private var blocker: String? {
@@ -155,20 +160,23 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
         return true
     }
 
+    func makeWindow() -> NSWindow {
+        let host = NSHostingView(rootView: UpdatePanel(controller: self))
+        let panel = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        panel.title = "Обновления Голоса"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isReleasedWhenClosed = false
+        panel.isMovableByWindowBackground = true
+        panel.delegate = self
+        panel.contentView = host
+        panel.center()
+        return panel
+    }
+
     private func present() {
-        if window == nil {
-            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 312),
-                                 styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            panel.title = "Обновления Голоса"
-            panel.titleVisibility = .hidden
-            panel.titlebarAppearsTransparent = true
-            panel.isReleasedWhenClosed = false
-            panel.isMovableByWindowBackground = true
-            panel.delegate = self
-            panel.contentView = NSHostingView(rootView: UpdatePanel(controller: self))
-            panel.center()
-            window = panel
-        }
+        if window == nil { window = makeWindow() }
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -178,6 +186,7 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
 
 private struct UpdatePanel: View {
     @Bindable var controller: AppUpdateController
+    private let notesLimit: CGFloat = 246
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -195,17 +204,23 @@ private struct UpdatePanel: View {
                 }
             }
             if let release = controller.available {
-                ScrollView {
-                    Text(verbatim: release.notes).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
+                let notes = Text(verbatim: release.notes).lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                ViewThatFits(in: .vertical) {
+                    notes
+                    ScrollView { notes.padding(.trailing, 14) }
+                        .frame(height: notesLimit)
+                        .scrollIndicatorsFlash(onAppear: true)
+                        .id(release.version.description)
+                }.frame(maxHeight: notesLimit)
             } else if controller.checking {
                 HStack { ProgressView().controlSize(.small); Text("Проверяем обновления…") }
             } else if controller.error == nil {
                 Text("У вас последняя версия «Голоса».")
             }
             if let error = controller.error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
-            Spacer(minLength: 0)
             Divider()
             HStack(spacing: 16) {
                 Toggle("Проверять автоматически", isOn: $controller.automatic)
@@ -231,7 +246,9 @@ private struct UpdatePanel: View {
                     }
                 }
             }.buttonStyle(UpdateButton(primary: false))
-        }.font(.system(size: 13)).padding(24).padding(.top, 10).frame(width: 510, height: 330)
+        }.font(.system(size: 13)).padding([.horizontal, .bottom], 24).padding(.top, 14)
+            .frame(width: 530).fixedSize(horizontal: false, vertical: true)
+            .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
