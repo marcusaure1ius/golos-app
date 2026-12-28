@@ -69,6 +69,55 @@ final class UpdateTests: XCTestCase {
         XCTAssertTrue(zip(sizes, sizes.dropFirst()).allSatisfy { $0 < $1 })
     }
 
+    func testSlowProgressExtendsOnlyIdleDeadline() throws {
+        var stream = TransferDeadline(start: 10, timeout: 1800, idle: 120)
+        for t in stride(from: 110.0, through: 1710.0, by: 100) {
+            try stream.check(at: t)
+            stream.advanced(at: t)
+        }
+        XCTAssertThrowsError(try stream.check(at: 1810))
+        var stalled = TransferDeadline(start: 0, timeout: 1800, idle: 120)
+        stalled.advanced(at: 30)
+        try stalled.check(at: 149)
+        XCTAssertThrowsError(try stalled.check(at: 150))
+        var fixed = TransferDeadline(start: 0, timeout: 20, idle: nil)
+        fixed.advanced(at: 19)
+        XCTAssertThrowsError(try fixed.check(at: 20))
+    }
+
+    func testInterruptedArchiveRetriesOnceFromZero() throws {
+        let payload = Data([1, 2, 3])
+        let archive = try XCTUnwrap(Release.newer(in: entry("v1.0.0", zip: payload), than: current)).zip
+        var reads = 0, resets = [Int]()
+        let result = try GitHubUpdates.download(archive, received: { resets.append($0) }) {
+            reads += 1
+            if reads == 1 { throw LocalCommand.InterruptedTransfer() }
+            return payload
+        }
+        XCTAssertEqual(result, payload)
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(resets, [0])
+        reads = 0
+        XCTAssertThrowsError(try GitHubUpdates.download(archive, received: { _ in }) {
+            reads += 1
+            return payload.prefix(2)
+        })
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testNoRetryForInvalidDigestCancellationOrAccessError() throws {
+        let archive = try XCTUnwrap(Release.newer(in: entry("v1.0.0"), than: current)).zip
+        for error: Error? in [nil, CancellationError(), UpdateFailure("access")] {
+            var reads = 0
+            XCTAssertThrowsError(try GitHubUpdates.download(archive, received: { _ in XCTFail() }) {
+                reads += 1
+                if let error { throw error }
+                return Data([9])
+            })
+            XCTAssertEqual(reads, 1)
+        }
+    }
+
     func testOneInstanceDuringUpdateAndAfterRollback() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

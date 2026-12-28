@@ -1,11 +1,35 @@
 import Foundation
 import Darwin
 
+/// A slow stream may take longer than the idle limit. Progress never extends the hard cap.
+struct TransferDeadline {
+    private let end: TimeInterval
+    private let idle: TimeInterval?
+    private var lastByte: TimeInterval
+
+    init(start: TimeInterval, timeout: TimeInterval, idle: TimeInterval?) {
+        end = start + timeout
+        self.idle = idle
+        lastByte = start
+    }
+
+    mutating func advanced(at now: TimeInterval) { lastByte = now }
+
+    func check(at now: TimeInterval) throws {
+        guard now < end else { throw UpdateFailure("Время ожидания истекло. Попробуйте ещё раз.") }
+        if let idle, now - lastByte >= idle {
+            throw UpdateFailure("Загрузка остановилась. Проверьте соединение и повторите попытку.")
+        }
+    }
+}
+
 /// Runs off the UI thread. Never invoke a shell, expose stderr, inherit a token or accept a URL from a release.
 enum LocalCommand {
+    struct InterruptedTransfer: Error {}
+
     @discardableResult
     static func run(_ path: String, _ arguments: [String], limit: Int = 128 * 1024,
-                    timeout: TimeInterval = 20, failure: String,
+                    timeout: TimeInterval = 20, idleTimeout: TimeInterval? = nil, failure: String,
                     received: (Int) -> Void = { _ in }) throws -> Data {
         try Task.checkCancellation()
         let process = Process()
@@ -29,18 +53,18 @@ enum LocalCommand {
         defer { try? handle.close() }
         do { try process.run() } catch { throw UpdateFailure(failure) }
         defer { if process.isRunning { process.terminate() } }
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var deadline = TransferDeadline(start: ProcessInfo.processInfo.systemUptime, timeout: timeout, idle: idleTimeout)
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 32 * 1024)
         while true {
             try Task.checkCancellation()
-            guard ProcessInfo.processInfo.systemUptime < deadline else {
-                throw UpdateFailure("Время ожидания истекло. Попробуйте ещё раз.")
-            }
+            let now = ProcessInfo.processInfo.systemUptime
+            try deadline.check(at: now)
             let count = Darwin.read(fd, &buffer, buffer.count)
             if count > 0 {
                 guard count <= limit - data.count else { throw UpdateFailure(failure) }
                 data.append(contentsOf: buffer.prefix(count))
+                deadline.advanced(at: now)
                 received(data.count)
             } else if count == 0 && !process.isRunning {
                 break
@@ -50,32 +74,60 @@ enum LocalCommand {
                 Thread.sleep(forTimeInterval: 0.016)
             }
         }
-        guard process.terminationStatus == 0 else { throw UpdateFailure(failure) }
+        guard process.terminationStatus == 0 else {
+            if idleTimeout != nil && !data.isEmpty && data.count < limit { throw InterruptedTransfer() }
+            throw UpdateFailure(failure)
+        }
         return data
     }
 }
 
 public enum GitHubUpdates {
-    private static func api(_ resource: String, limit: Int, asset: Bool,
+    private static func api(_ asset: Release.Asset? = nil,
                             received: (Int) -> Void = { _ in }) throws -> Data {
         let paths = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
         guard let gh = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw UpdateFailure("Для доступа к приватным релизам установите GitHub CLI и войдите через gh auth login.")
         }
-        let media = asset ? "application/octet-stream" : "application/vnd.github+json"
+        let media = asset != nil ? "application/octet-stream" : "application/vnd.github+json"
+        let resource = asset.map { "/assets/\($0.id)" } ?? "?per_page=100"
         let args = ["api", "--hostname", "github.com", "--method", "GET", "-H", "Accept: \(media)",
                     "repos/\(Release.repository)/releases\(resource)"]
-        return try LocalCommand.run(gh, args, limit: limit, timeout: asset ? 120 : 20,
-                                    failure: "Нет доступа к релизам golos-app. Проверьте интернет и вход в GitHub CLI.",
+        guard let asset else {
+            return try LocalCommand.run(gh, args, limit: 4 * 1024 * 1024,
+                                        failure: "Не удалось проверить обновления. Проверьте интернет и вход в GitHub CLI.")
+        }
+        let archive = asset.name == Release.archive
+        return try LocalCommand.run(gh, args, limit: asset.size, timeout: archive ? 1800 : 120,
+                                    idleTimeout: archive ? 120 : nil,
+                                    failure: archive ? "Не удалось загрузить архив обновления. Повторите попытку."
+                                                     : "Не удалось загрузить подпись обновления. Повторите попытку.",
                                     received: received)
     }
     public static func check(current: ReleaseVersion, previews: Bool = false) throws -> Release? {
-        let response = try api("?per_page=100", limit: 4 * 1024 * 1024, asset: false)
+        let response = try api()
         return try Release.latest(in: response, than: current, previews: previews)
     }
     static func fetch(_ asset: Release.Asset, received: (Int) -> Void = { _ in }) throws -> Data {
-        let data = try api("/assets/\(asset.id)", limit: asset.size, asset: true, received: received)
-        try asset.verify(data)
-        return data
+        try download(asset, received: received) {
+            try api(asset, received: received)
+        }
+    }
+
+    static func download(_ asset: Release.Asset, received: (Int) -> Void, read: () throws -> Data) throws -> Data {
+        for attempt in 0...1 {
+            try Task.checkCancellation()
+            do {
+                let data = try read()
+                if !data.isEmpty && data.count < asset.size { throw LocalCommand.InterruptedTransfer() }
+                try asset.verify(data)
+                return data
+            } catch is LocalCommand.InterruptedTransfer {
+                if attempt == 1 { break }
+                try Task.checkCancellation()
+                received(0)
+            }
+        }
+        throw UpdateFailure("Соединение прервалось при загрузке обновления. Повторите попытку.")
     }
 }
