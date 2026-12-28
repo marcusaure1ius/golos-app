@@ -590,14 +590,10 @@
 /* End XCConfigurationList section */
 /* Begin XCLocalSwiftPackageReference section */
         A01400000000000000000022 /* GolosModules */ = {isa = XCLocalSwiftPackageReference; relativePath = Modules; };
+        A01300000000000000000021 /* ONNX Runtime */ = {isa = XCLocalSwiftPackageReference; relativePath = "Vendor/onnxruntime-swift-package-manager"; };
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-        A01300000000000000000021 /* ONNX Runtime */ = {
-            isa = XCRemoteSwiftPackageReference;
-            repositoryURL = "https://github.com/microsoft/onnxruntime-swift-package-manager";
-            requirement = { kind = exactVersion; version = 1.24.2; };
-        };
         A01300000000000000000022 /* Swift Transformers */ = {
             isa = XCRemoteSwiftPackageReference;
             repositoryURL = "https://github.com/huggingface/swift-transformers";

@@ -10,11 +10,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Check release tooling
         run: |
+          shasum -a 256 -c Vendor/SHA256SUMS
           for script in Scripts/*.sh; do bash -n "$script"; done
           python3 -m py_compile Scripts/release.py
       - name: Build updater and test modules
@@ -22,4 +23,4 @@ jobs:
           swift build --package-path Modules -c release --product GolosUpdater
           swift test --package-path Modules
       - name: Build macOS app and run unit tests
-        run: make test XCODE_PACKAGE_FLAGS=-disableAutomaticPackageResolution
+        run: make test XCODE_PACKAGE_FLAGS="-disableAutomaticPackageResolution -parallel-testing-enabled NO"
