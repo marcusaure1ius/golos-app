@@ -1,0 +1,150 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import WorkspaceKit
+
+/// Render only our own view tree. No screen recording, desktop activation,
+/// UI automation access, user workspace or connected data are required.
+@MainActor
+struct WorkspaceVisualTests {
+  enum Scene: String, CaseIterable {
+    case task, narrow, board, list, newTask, deadline, inbox, search, project, transcript
+    case appearance, blank, quick, conversation, tooltip, attachments
+
+    var size: CGSize {
+      switch self {
+      case .quick: CGSize(width: 366, height: 106)
+      case .conversation: CGSize(width: 366, height: 650)
+      case .board, .newTask, .narrow, .appearance: CGSize(width: 960, height: 635)
+      default: CGSize(width: 1360, height: 812)
+      }
+    }
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["GOLOS_WORKSPACE_RENDER"] != nil))
+  func workspaceScreens() async throws {
+    let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["GOLOS_WORKSPACE_RENDER"]))
+    _ = NSApplication.shared
+    // The command-line runner has no .app resources. Use the exact same
+    // artwork and the same status-action affordance as the shipped host.
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let brand = try #require(NSImage(contentsOf: root.appendingPathComponent("golos-meet/Brand.png")))
+    let prior = WorkspaceStatus.actions
+    WorkspaceStatus.actions = {}
+    defer { WorkspaceStatus.actions = prior }
+    for scene in Scene.allCases {
+      for dark in [false, true] {
+        let data = try await render(scene, brand: brand, dark: dark)
+        let name = scene.rawValue + (dark ? "-dark.png" : "-light.png")
+        try data.write(to: folder.appendingPathComponent(name), options: .atomic)
+      }
+    }
+    if let directory = ProcessInfo.processInfo.environment["GOLOS_COMPOSER_RENDER"] {
+      let compact = URL(fileURLWithPath: directory, isDirectory: true)
+      try FileManager.default.createDirectory(at: compact, withIntermediateDirectories: true)
+      for dark in [false, true] {
+        let data = try await render(.attachments, brand: brand, dark: dark, crowded: true)
+        try data.write(to: compact.appendingPathComponent(dark ? "dark.png" : "light.png"), options: .atomic)
+        let alert = try await render(.attachments, brand: brand, dark: dark, crowded: true, alert: true)
+        try alert.write(to: compact.appendingPathComponent(dark ? "notice-dark.png" : "notice-light.png"), options: .atomic)
+      }
+    }
+  }
+
+  private func render(_ scene: Scene, brand: NSImage, dark: Bool, crowded: Bool = false, alert: Bool = false) async throws -> Data {
+    let size = crowded ? CGSize(width: 960, height: 635) : scene.size
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let library = Library(location: temporary.appendingPathComponent("Workspace.json"))
+    library.url = nil
+    let model = library.m
+    model.save = nil
+    model.work[0].due = "15 марта 2027"
+    model.work[1].due = "18 марта 2027"
+    // Use a local civil date. March 10 is today and March 15 is selected.
+    // Both marks must be deterministic even when the system date rolls over.
+    library.updateDay(try #require(TaskDeadline.calendar.date(from: DateComponents(year: 2027, month: 3, day: 10))))
+    model.appearance = dark ? "Тёмная" : "Светлая"
+    let panel = scene == .quick || scene == .conversation
+    switch scene {
+    case .task, .narrow, .tooltip, .attachments, .search: model.open(.task)
+    case .board, .list:
+      model.open(.tasks)
+      model.board = scene == .board
+      model.expanded = scene == .board
+    case .newTask: model.newTask()
+    case .deadline: model.dateEditor = .existing(model.work[0].id)
+    case .project, .transcript: break
+    case .inbox: model.inbox = true
+    case .appearance: model.settings = true; model.preference = .appearance
+    case .blank: model.newChat(); model.right = false
+    case .quick, .conversation:
+      library.quick = QuickController(library: library)
+      library.quick?.progress = scene == .quick ? 0 : 1
+    }
+    if crowded {
+      model.attach(Attachment(.meeting))
+      model.attach(Attachment(.doc))
+      model.attach(Attachment(model.work[0]))
+      if alert {
+        model.threads[model.current].alertText = "ML-24 · Обновить схему расчёта признаков. Проверь срок и договорённость о проверке выборки."
+      }
+      model.threads[model.current].draft = """
+        Сопоставь схему с расшифровкой.
+        Найди разницу в порядке расчёта.
+        Что нужно уточнить?
+        Кто отвечает за проверку?
+        Какие сроки называли?
+        Приведи цитаты.
+        """
+    }
+    let layers = Layers()
+    let content = Group {
+      if panel { QuickPanel().background(dark ? Color.black : Color.white) }
+      else { Root() }
+    }.environment(model).environment(library).environment(layers)
+      .environment(\.workspaceBrand, brand)
+      .environment(\.colorScheme, dark ? .dark : .light)
+      .environment(\.locale, Locale(identifier: "ru_RU"))
+      .transaction { $0.disablesAnimations = true }
+      .frame(width: size.width, height: size.height)
+    let rect = CGRect(origin: .zero, size: size)
+    let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    let view = NSHostingView(rootView: content)
+    window.contentView = view
+    defer { window.contentView = nil; window.close() }
+    view.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(125))
+    view.layoutSubtreeIfNeeded()
+    if scene == .search || scene == .project || scene == .transcript {
+      // Open overlays after laying out the workspace, as with a user action.
+      // Otherwise the AppKit editors can compete for their initial sizing.
+      if scene == .search { model.search = true }
+      else if scene == .project { library.creating = true }
+      else { model.meetingForm = true }
+      view.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(280))
+      view.layoutSubtreeIfNeeded()
+    }
+    // These are in-process gallery states, not a hardware pointer test.
+    if scene == .attachments || scene == .tooltip {
+      let menu = scene == .attachments
+      NotificationCenter.default.post(name: .init(menu ? "TestPopup" : "TestHover"),
+        object: menu ? "Прикрепить к сообщению" : "Поиск   ⌘K", userInfo: ["layers": layers])
+      try await Task.sleep(for: .milliseconds(menu ? 160 : 550))
+      view.layoutSubtreeIfNeeded()
+      if menu {
+        #expect(layers.menu != nil)
+        #expect(!layers.anchor.isEmpty)
+      } else {
+        #expect(layers.hint == "Поиск   ⌘K")
+        #expect(!layers.tipRect.isEmpty)
+      }
+    }
+    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: rect))
+    view.cacheDisplay(in: rect, to: bitmap)
+    return try #require(bitmap.representation(using: .png, properties: [:]))
+  }
+}
