@@ -300,6 +300,24 @@ struct Chat: View {
       }.foregroundStyle(UI.blue)
     }
   }
+  // FocusState may lag behind the actual AppKit first responder on a paste.
+  // Inspect the field editor after SwiftUI has applied the new draft and size.
+  private func revealCaret() {
+    guard let editor = library.window?.firstResponder as? NSTextView, editor.isFieldEditor else { return }
+    DispatchQueue.main.async { [weak editor, weak field = editor.delegate] in
+      guard let editor, let field, editor.delegate === field,
+            editor.window?.firstResponder === editor, !editor.hasMarkedText(),
+            editor.string == m.threads[m.current].draft else { return }
+      let selection = editor.selectedRange()
+      guard selection.length == 0 else { return }
+      editor.window?.contentView?.layoutSubtreeIfNeeded()
+      editor.scrollRangeToVisible(selection)
+      if selection.location == editor.string.utf16.count, editor.isFlipped {
+        editor.scrollToVisible(NSRect(x: editor.bounds.minX, y: editor.bounds.maxY - 1, width: 1, height: 1))
+      }
+    }
+  }
+
   var composer: some View {
     @Bindable var m = m
     let t = m.threads[m.current]
@@ -339,26 +357,8 @@ struct Chat: View {
         .frame(minHeight: t.draft.isEmpty ? 36 : (rows > 2 ? CGFloat(rows) * 19 + 3 : 0),
                maxHeight: t.draft.isEmpty ? 36 : 117, alignment: t.draft.isEmpty ? .top : .center)
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
-          // A paste can grow the field after AppKit already scrolled its editor.
-          // Reveal the caret only after layout, without moving focus or selection.
-          guard writing, let editor = library.window?.firstResponder as? NSTextView,
-                editor.isFieldEditor, editor.string == m.threads[m.current].draft, !editor.hasMarkedText() else { return }
-          DispatchQueue.main.async { [weak editor, weak field = editor.delegate] in
-            guard let editor, let field, editor.delegate === field,
-                  editor.window?.firstResponder === editor, !editor.hasMarkedText() else { return }
-            let selection = editor.selectedRange()
-            guard selection.length == 0 else { return }
-            editor.scrollRangeToVisible(selection)
-            // On macOS 26 the field editor sometimes scrolls to the old line
-            // fragment. At the end of a paste also reveal the new bottom edge.
-            if selection.location == editor.string.utf16.count, editor.isFlipped {
-              editor.layoutSubtreeIfNeeded()
-              editor.scrollToVisible(NSRect(x: editor.bounds.minX, y: editor.bounds.maxY - 1,
-                                             width: 1, height: 1))
-            }
-          }
-        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in revealCaret() }
+        .onChange(of: t.draft) { _, _ in revealCaret() }
         .focused($writing).padding(
           .horizontal, 5
         ).padding(.top, 5)

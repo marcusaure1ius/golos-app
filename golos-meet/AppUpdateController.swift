@@ -13,7 +13,7 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
     private(set) var error: String?
     private(set) var installing = false
     private var transfer: Task<Installation, Error>?
-    private var pendingQuit = false
+    private var pendingQuit: (() -> Void)?
     private var window: NSWindow?
     private var timer: Timer?
     private var pendingOffer = false
@@ -140,18 +140,17 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
                 transfer = nil
                 installing = false
                 self.error = download.isCancelled ? nil : error.localizedDescription
-                if pendingQuit {
-                    pendingQuit = false
-                    NSApp.reply(toApplicationShouldTerminate: true)
-                }
+                let quit = pendingQuit
+                pendingQuit = nil
+                quit?()
             }
         }
     }
 
     func cancel() { transfer?.cancel() }
-    func deferQuit() -> Bool {
+    func deferQuit(_ resume: @escaping () -> Void) -> Bool {
         guard let transfer else { return false }
-        pendingQuit = true
+        pendingQuit = resume
         transfer.cancel()
         return true
     }

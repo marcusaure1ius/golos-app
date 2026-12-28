@@ -7,6 +7,7 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "marcusaure1ius/golos-app"
@@ -78,6 +79,15 @@ def release(tag, action):
     run("/usr/bin/codesign", "--verify", "--strict", "--detached", str(folder / (ZIP+".sig")),
         "-R=identifier \"" + APP + ".update." + tag[1:] + "\" and anchor apple generic", str(folder / ZIP))
 
+    # ditto decodes the macOS filename of the app just like the installer.
+    with tempfile.TemporaryDirectory() as tmp:
+        run("/usr/bin/ditto", "-x", "-k", str(folder / ZIP), tmp)
+        app = Path(tmp) / "Голос.app"
+        run("/usr/bin/codesign", "--verify", "--strict", "--deep", str(app))
+        inside = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        require(inside == info and inside.get("GolosCommit") == sha,
+                "Архив не соответствует сборке или коммиту.")
+
     private()
     commit = run("gh", "api", f"repos/{REPO}/commits/{sha}", "--jq", ".sha")
     require(commit == sha, "Отправьте коммит в приватный репозиторий.")
@@ -87,6 +97,12 @@ def release(tag, action):
     releases = json.loads(run("gh", "api", f"repos/{REPO}/releases?per_page=100"))
     require(all(version(r["tag_name"]) < expected for r in releases if not r["draft"]),
             "Номер релиза уже использован или устарел.")
+    published = [r for r in releases if not r["draft"]]
+    if published:
+        previous = max(published, key=lambda r: version(r["tag_name"]))["tag_name"]
+        last = json.loads(run("gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                              f"repos/{REPO}/contents/Release.json?ref={previous}"))
+        require(spec["build"] > last["build"], "Увеличьте номер сборки в Release.json.")
     # Never reuse an existing tag, including a previously withdrawn release.
     ref = "refs/tags/" + tag
     tags = json.loads(run("gh", "api", f"repos/{REPO}/git/matching-refs/tags/{tag}"))

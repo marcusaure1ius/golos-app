@@ -325,7 +325,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// отпускаем всё равно: недописанную запись спасёт StartupRescue при следующем запуске.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if UnifiedRuntime.enabled, !WorkspaceAction.mayQuit() { return .terminateCancel }
-        if UnifiedRuntime.enabled, AppUpdateController.shared.deferQuit() { return .terminateLater }
+        if UnifiedRuntime.enabled, AppUpdateController.shared.deferQuit({
+            if self.finishQuit(sender) == .terminateNow {
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+        }) { return .terminateLater }
+        return finishQuit(sender)
+    }
+
+    private func finishQuit(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !AppRuntime.isTestHost else { return .terminateNow }
         guard AppRuntime.profileFailure == nil else { return .terminateNow }
         ProductionMemoryQueue.shared?.stop()
