@@ -204,6 +204,7 @@
         "reopeningAReplacedDraftRequiresAComparisonAndKeepsOnlyReviewedFields",
         "sharedMeetingKeepsIndependentProjectDraftsAndChecksTheFileBeforeRestoring",
         "runningPanelPersistsTwoDateChangesOnceIncludingRemovedDecision",
+        "transferringOneDeadlineBoundaryCannotUndoAnIndependentChangeToTheOther",
         "unchangedEditCannotCreateAnotherVersionOrManualPriority",
         "manualPreviewCASRejectsJournalChangeInsteadOfOverwritingIt",
         "previewBackKeepsInputButSwitchingProjectOrClosingDropsIt",
@@ -463,6 +464,7 @@
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testRestoringALateMarkerCannotClaimAnAlreadyImportedRemoteIDTwice",
         "testDeletingAnExcludedUnknownTaskUnblocksImportsAndKeepsItsLateReceipt",
         "testTwoLostRepliesCanExplicitlyExcludeOneUnrelatedCardAfterFreshReview",
         "testUnrelatedCardCanBeImportedWithoutRetryingAnIndeterminatePost",
@@ -508,6 +510,8 @@
         "testRemovingOneConflictSourceReleasesOnlyTheNoticeAndCanSendOrDiscussAgain",
         "testDiscussAfterSendingReturnsToTheOriginalMessageWithoutReplacingAnotherDraft",
         "testChangedMeetingRevocationAndWriteConflictBlockCreation",
+        "testMemoryWithdrawalDuringReadInvalidatesTheOldQuoteAndDoesNotMarkItRead",
+        "testFirstClickDuringSlowMemoryRefreshChecksTheExactLiveQuote",
         "testReopeningInboxAfterAnotherProjectEditedMemoryRevalidatesBeforeFirstClick",
         "testRevokedMemoryCannotBeDiscussedOrSentFromExistingDraft",
         "testSameNamesCrossProjectCountExcerptsAndDiscussRetainsBothOriginalSources",

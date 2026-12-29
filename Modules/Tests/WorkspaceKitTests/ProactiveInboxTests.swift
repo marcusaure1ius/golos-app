@@ -284,6 +284,78 @@ import XCTest
     XCTAssertFalse(l.inboxEntries.contains { $0.insight?.id == row.id })
   }
 
+  func testFirstClickDuringSlowMemoryRefreshChecksTheExactLiveQuote() async throws {
+    actor Stamp {
+      var value = "before"
+      var paused = false
+      var waiting: CheckedContinuation<Void, Never>?
+      func pause() { value = "after"; paused = true }
+      func release() { waiting?.resume(); waiting = nil }
+      func read() async -> String {
+        if paused {
+          paused = false
+          await withCheckedContinuation { waiting = $0 }
+        }
+        return value
+      }
+    }
+    let l = workspace(), clock = Stamp()
+    defer { l.pending?.cancel() }
+    let b = l.projects[1]
+    seed(b)
+    b.linked = true
+    b.knowledge = .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) }, extract: { _ in [] },
+      memory: .init(currentRevision: { await clock.read() }, read: { _ in .init(current: [], revision: await clock.value) }),
+      enqueue: { _,_ in })
+    await l.refreshInsights(at: now, force: true)
+    let row = try missing(l), link = try XCTUnwrap(row.links.first)
+    let id = InboxID.insight(project: row.project, key: row.id)
+    await clock.pause()
+    l.m.inbox = true
+    let scan = Task { await l.refreshInsights(at: now.addingTimeInterval(1)) }
+    for _ in 0..<400 where await clock.waiting == nil { try await Task.sleep(for: .milliseconds(3)) }
+    let suspended = await clock.waiting != nil
+    XCTAssertTrue(suspended, "Первое чтение ревизии должно быть приостановлено")
+    // Even if background validation is still blocked, the action may
+    // perform its own full read and match the exact live source.
+    do { try await l.openInsightSource(link, for: row) }
+    catch { XCTFail("Первый переход к неизменённой реплике отклонён: \(error)") }
+    await clock.release()
+    await scan.value
+    XCTAssertTrue(l.m === b)
+    XCTAssertFalse(b.inbox)
+    XCTAssertEqual(b.viewedMeeting, link.meetingID)
+    XCTAssertTrue(l.inboxSettings.read.contains(id))
+  }
+
+  func testMemoryWithdrawalDuringReadInvalidatesTheOldQuoteAndDoesNotMarkItRead() async throws {
+    actor Journal {
+      var retired = Set<WorkspaceMemory.WithdrawnSource>()
+      var version: String { retired.isEmpty ? "current" : "retired" }
+      func retract(_ value: WorkspaceMemory.WithdrawnSource) { retired.insert(value) }
+      func read() -> WorkspaceMemory.Snapshot { .init(current: [], withdrawn: retired, revision: version) }
+    }
+    let l = workspace(), log = Journal()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    let call = WorkspaceRecording(id: "pilot", name: "Итоги", date: now)
+    let line = WorkspaceLine(time: "01:10", speaker: "Лена", text: "Проверю сборку.", key: "70.0#0")
+    m.recordingSource = .init(list: { _ in [call] }, transcript: { _,_ in [line] })
+    m.linked = true
+    m.knowledge = .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) }, extract: { _ in [] },
+      memory: .init(currentRevision: { await log.version }, read: { _ in await log.read() }), enqueue: { _,_ in })
+    await l.refreshInsights(force: true)
+    let row = try missing(l), link = try XCTUnwrap(row.links.first)
+    l.m.inbox = true
+    await log.retract(.recording(id: call.id, start: 70, digest: WorkspaceMemory.lineDigest(line.text)))
+    do { try await l.openInsightSource(link, for: row); XCTFail("Из входящих открыли отозванный фрагмент") }
+    catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    XCTAssertTrue(l.m.inbox)
+    XCTAssertFalse(l.inboxSettings.read.contains(.insight(project: row.project, key: row.id)))
+    XCTAssertTrue(l.inboxEntries.allSatisfy { $0.insight == nil })
+    XCTAssertTrue(m.work.isEmpty)
+  }
+
   func testRevokedMemoryCannotBeDiscussedOrSentFromExistingDraft() async throws {
     actor Revision {
       var value = "first"

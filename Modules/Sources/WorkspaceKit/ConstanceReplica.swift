@@ -182,6 +182,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     let byID = Dictionary(uniqueKeysWithValues: board.tasks.map { ($0.id, $0) })
     let byMarker = Dictionary(uniqueKeysWithValues: board.tasks.compactMap { item in item.metadata.marker.map { ($0, item) } })
     let local = Dictionary(uniqueKeysWithValues: work.indices.map { (work[$0].id, $0) })
+    let boundIDs = Set(records.values.compactMap(\.remoteID))
     var associated = Set<UUID>()
     var next = records
     for (id, var item) in records {
@@ -190,6 +191,16 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       var peer = item.remoteID.flatMap { byID[$0] }
       let marker = item.intent?.expected == nil ? item.intent?.id ?? item.unconfirmedMarker : nil
       if let marker, let ack = byMarker[marker] {
+        // A collaborator may remove the marker, then restore it after
+        // this card has already been imported by its immutable server ID.
+        // Only retire a deleted and excluded tombstone. Never discard a
+        // live edit, a pending approval or a conflicting pair of peers.
+        if ignored.contains(id), local[id] == nil, item.intent == nil,
+           item.unconfirmedMarker == marker, peer == nil, boundIDs.contains(ack.id) {
+          next[id] = nil
+          ignored.remove(id)
+          continue
+        }
         guard peer == nil || peer?.id == ack.id else { throw ConstanceProblem.duplicate }
         item.unconfirmedMarker = nil
         item.unconfirmedReceipt = nil

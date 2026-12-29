@@ -491,6 +491,48 @@ import Testing
         await f.cleanup()
     }
 
+    @Test func transferringOneDeadlineBoundaryCannotUndoAnIndependentChangeToTheOther() async throws {
+        for changingStart in [true, false] {
+            let f = try MemoryPanelFixture(), p = try await f.base.project()
+            _ = try await f.base.document(owners: [p])
+            await f.worker.start(); await f.worker.waitUntilIdle()
+            try await f.open(p)
+            let before = try #require(f.model.heads.first?.entry.event)
+            let from = f.base.day("2026-12-04"), to = f.base.day("2026-12-08")
+            let shiftedStart = f.base.day("2026-12-05"), shiftedEnd = f.base.day("2026-12-12")
+            func replace(_ event: MemoryEvent, start: Date, end: Date) async throws {
+                let lease = try await f.base.history.beginCorrection(eventID: event.id, intentID: UUID())
+                let draft = MemoryDraft(statement: .init(subject: event.statement.subject, kind: .deadline,
+                    conditions: event.statement.conditions, text: "Проверка оплаты",
+                    deadline: .init(earliest: start, latest: end)), evidenceChunkIDs: Set(event.evidenceChunkIDs))
+                _ = try await f.base.history.publish([draft], lease: lease)
+            }
+            try await replace(before, start: from, end: to)
+            f.model.reload(); try await f.settle()
+            let old = try #require(f.model.heads.first?.entry.event)
+            let drafts = MemoryEditDrafts()
+            f.model.drafts = drafts
+            f.model.edit(old, retract: false)
+            if changingStart { f.model.editForm?.earliest = shiftedStart }
+            else { f.model.editForm?.latest = shiftedEnd }
+            f.model.close()
+            try await replace(old, start: changingStart ? from : shiftedStart, end: changingStart ? shiftedEnd : to)
+            f.model.start(); try await f.settle()
+            #expect(!f.model.canReviewEdit && f.model.replacement != nil)
+            f.model.applyToReplacement()
+            #expect(f.model.editForm?.earliest == shiftedStart)
+            #expect(f.model.editForm?.latest == shiftedEnd)
+            #expect(f.model.correction == nil)
+            f.model.reviewEdit()
+            try await f.settle()
+            let preview = try #require(f.model.correction)
+            #expect(preview.draft.statement.deadline?.earliest == shiftedStart)
+            #expect(preview.draft.statement.deadline?.latest == shiftedEnd)
+            #expect(try await f.base.history.history(projectID: p).entries.count == 3)
+            await f.cleanup()
+        }
+    }
+
     @Test func reopeningAReplacedDraftRequiresAComparisonAndKeepsOnlyReviewedFields() async throws {
         let f = try MemoryPanelFixture(), p = try await f.base.project()
         _ = try await f.base.document(owners: [p])

@@ -37,14 +37,18 @@ nonisolated struct MemoryEditForm {
     var changedDecision: Bool {
         (hasDecisionDate ? Self.utc.startOfDay(for: decisionDate) : nil) != event.decisionDate.map(Self.utc.startOfDay(for:))
     }
-    var changedDeadline: Bool {
+    var changedStart: Bool {
         guard let range = event.statement.deadline else { return false }
-        return !Self.utc.isDate(earliest, inSameDayAs: range.earliest) || !Self.utc.isDate(latest, inSameDayAs: range.latest)
+        return !Self.utc.isDate(earliest, inSameDayAs: range.earliest)
+    }
+    var changedEnd: Bool {
+        guard let range = event.statement.deadline else { return false }
+        return !Self.utc.isDate(latest, inSameDayAs: range.latest)
     }
     var invalidRange: Bool {
         !retracting && event.statement.kind == .deadline && Self.utc.startOfDay(for: earliest) > Self.utc.startOfDay(for: latest)
     }
-    var hasChanges: Bool { changedText || (!retracting && (changedDecision || changedDeadline)) }
+    var hasChanges: Bool { changedText || (!retracting && (changedDecision || changedStart || changedEnd)) }
     var valid: Bool { hasChanges && !cleanText.isEmpty && !invalidRange }
 }
 
@@ -484,10 +488,8 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
         guard let old = editForm, let next = replacement, !busy, !loading, !stale else { return }
         edit(next, retract: old.retracting)
         if old.changedText { editForm?.text = old.text }
-        if old.changedDeadline {
-            editForm?.earliest = old.earliest
-            editForm?.latest = old.latest
-        }
+        if old.changedStart { editForm?.earliest = old.earliest }
+        if old.changedEnd { editForm?.latest = old.latest }
         if old.changedDecision {
             editForm?.hasDecisionDate = old.hasDecisionDate
             editForm?.decisionDate = old.decisionDate

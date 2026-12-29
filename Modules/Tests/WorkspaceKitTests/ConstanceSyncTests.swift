@@ -317,6 +317,54 @@ import XCTest
     XCTAssertEqual(board.actions, ["create"])
   }
 
+  func testRestoringALateMarkerCannotClaimAnAlreadyImportedRemoteIDTwice() async throws {
+    // Clearing the description can also remove the assignee. In that
+    // case restoring it is a real remote edit, not just a metadata change.
+    for assignee in ["Не назначен", "Я"] {
+      let board = TestBoard(), m = try board.connected()
+      let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let url = root.appending(path: "Workspace.json")
+      let l = Library(location: url, knowledge: board.knowledge)
+      defer { l.pending?.cancel() }
+      l.projects = [m]
+      l.wire(m)
+      m.work.append(.init(id: 2, name: "Финальный счёт", who: assignee))
+      m.high = 2
+      try m.approveBoardChange(review(m, 2))
+      board.failAfterWrite = true
+      await failure(.uncertain) { try await m.syncBoard(using: board) }
+      let late = try XCTUnwrap(board.rows.last)
+      XCTAssertNotNil(late.metadata.marker)
+      try m.resolveBoardChange(review(m, 2), keepingLocal: true)
+      board.rows[1].description = nil
+      try await m.syncBoard(using: board, sendApproved: false)
+      m.eraseTask(2)
+      try await m.syncBoard(using: board, sendApproved: false)
+      XCTAssertEqual(m.constance?.records[3]?.remoteID, late.id)
+      m.work[1].name = "Локальная правка"
+      XCTAssertTrue(l.persist())
+      let restarted = Library(location: url, knowledge: board.knowledge)
+      defer { restarted.pending?.cancel() }
+      board.rows[1] = late
+      do { for _ in 0..<2 { try await restarted.m.syncBoard(using: board) } }
+      catch { return XCTFail("Возврат метки не должен блокировать сверку: \(error)") }
+      let records = try XCTUnwrap(restarted.m.constance?.records)
+      XCTAssertEqual(records.filter { $0.value.remoteID == late.id }.map(\.key), [3])
+      XCTAssertNil(records[2])
+      XCTAssertEqual(restarted.m.work.map(\.name), ["Смета", "Локальная правка"])
+      XCTAssertEqual(board.actions, ["create"])
+      let result = try review(restarted.m, 3)
+      XCTAssertEqual(result.record?.base?.assignee, "Не назначен")
+      XCTAssertEqual(result.peer?.assignee, assignee)
+      XCTAssertEqual(result.reason, assignee == "Я" ? .conflict : .modified)
+      board.rows[1].title = "Новая версия на доске"
+      try await restarted.m.syncBoard(using: board)
+      XCTAssertEqual(try review(restarted.m, 3).reason, .conflict)
+      XCTAssertEqual(board.actions, ["create"])
+    }
+  }
+
   func testTwoLostRepliesCanExplicitlyExcludeOneUnrelatedCardAfterFreshReview() async throws {
     let board = TestBoard(), m = try board.connected()
     board.uncertainBeforeCreate = true

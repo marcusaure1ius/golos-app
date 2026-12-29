@@ -18,6 +18,13 @@ ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
 # One deliberate defect, one independent observable consequence, one test.
 DEFECTS = [
+    ("InboxActivity", "fresh.rows.contains(row), owner.canCite(row.links)", "owner.canCite(row.links)",
+     "ProactiveInboxTests.testMemoryWithdrawalDuringReadInvalidatesTheOldQuoteAndDoesNotMarkItRead"),
+    ("InboxActivity", "(offer == nil || snapshot.memoryRevision == fresh.memoryRevision)",
+     "snapshot.memoryRevision == fresh.memoryRevision",
+     "ProactiveInboxTests.testFirstClickDuringSlowMemoryRefreshChecksTheExactLiveQuote"),
+    ("ConstanceReplica", "peer == nil, boundIDs.contains(ack.id)", "peer == nil, !boundIDs.contains(ack.id)",
+     "ConstanceSyncTests.testRestoringALateMarkerCannotClaimAnAlreadyImportedRemoteIDTwice"),
     ("InsightScan", "guard host?.m.inbox == true, linked, let snapshot = insights,",
      "guard host?.m.inbox == false, linked, let snapshot = insights,",
      "ProactiveInboxTests.testReopeningInboxAfterAnotherProjectEditedMemoryRevalidatesBeforeFirstClick"),

@@ -258,7 +258,13 @@ extension Library {
     let fresh = try await owner.analyzeProject(including: snapshot.inputs.event, while: current)
     try Task.checkCancellation()
     guard current(), fresh.matches(owner) else { throw InsightProblem.stale }
-    guard snapshot.memoryRevision == fresh.memoryRevision, snapshot.accessRevision == fresh.accessRevision,
+    // Reading a source from the inbox is not accepting a proposal. A
+    // concurrent correction in another project may advance the global
+    // memory stamp. Only open the exact same row (including every excerpt
+    // and its version) from a fully revalidated, still permitted scan.
+    // Run offers and all writes remain bound to their original stamp.
+    guard (offer == nil || snapshot.memoryRevision == fresh.memoryRevision),
+          snapshot.accessRevision == fresh.accessRevision,
           fresh.rows.contains(row), owner.canCite(row.links) else {
       owner.insights = fresh
       throw InsightProblem.stale
@@ -266,6 +272,7 @@ extension Library {
     if let offer {
       showRunDestination(source, from: owner, run: offer.run)
     } else {
+      if snapshot.memoryRevision != fresh.memoryRevision { owner.insights = fresh }
       inboxSettings.read.insert(.insight(project: row.project, key: row.id))
       visit(owner) { owner.view(source) }
     }
