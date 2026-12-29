@@ -25,6 +25,12 @@ jobs:
         run: |
           swift build --package-path Modules -c release --product GolosUpdater
           bash Scripts/check-agent.sh --all
+      - name: Render and validate the workspace in both themes
+        run: |
+          set -euo pipefail
+          make check-ui | tee "$RUNNER_TEMP/visual.log"
+          grep -Fxq 'UI_REVIEW checked=82 flagged=0 compared=false' "$RUNNER_TEMP/visual.log"
+          grep -Fxq 'UI_COMPOSER checked=4 visibleLines=6' "$RUNNER_TEMP/visual.log"
       - name: Build macOS app and run unit tests
         # The signing Mac runs these suites with real Vision and Russian NLP
         # resources, plus the entire suite again, before draft or publication.
@@ -36,6 +42,11 @@ jobs:
             -skip-testing:golos-meetTests/MeetingAssignmentRuntimeTests \
             -skip-testing:golos-meetTests/MeetingAssignmentTests" 2>&1 | tee "$RUNNER_TEMP/tests.log"
           python3 Scripts/verify-tests.py ci-host "$RUNNER_TEMP/tests.log"
+      - name: Compile the UI scenarios
+        run: |
+          xcodebuild build-for-testing -scheme golos-meet -destination 'platform=macOS' \
+            -disableAutomaticPackageResolution -only-testing:golos-meetUITests \
+            -derivedDataPath .build/xcode CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual GOLOS_XCUI_SUFFIX=.ci
       - name: Verify real regressions in an isolated copy
         run: python3 Scripts/test-mutations.py
       - name: Preserve synthetic evidence
@@ -43,8 +54,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: agent-evidence-${{ github.sha }}
+          include-hidden-files: true
           path: |
             .build/agent-quality.json
             .build/agent-project.json
+            .build/check-local.*/review.html
+            .build/check-local.*/revision.txt
+            .build/check-local.*/ui.log
+            .build/check-local.*/workspace/*.png
+            .build/check-local.*/pills/*.png
+            .build/check-local.*/compact/*.png
           if-no-files-found: error
           retention-days: 14

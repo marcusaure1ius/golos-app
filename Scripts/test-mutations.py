@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+from test_log_checks import interrupted
+
 ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
 # One deliberate defect, one independent observable consequence, one test.
@@ -39,6 +41,11 @@ DEFECTS = [
      "CommitmentRegressionTests.testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit"),
     ("InsightActions", "inboxSettings.snoozed?[id] = date", "inboxSettings.snoozed?[id] = nil",
      "ProactiveInboxTests.testSnoozeDeclineReindexAndRestartDoNotResurfaceDismissedAdvice"),
+    ("State", r"oldValue.rules.map(\.version) != automation.rules.map(\.version)", "false",
+     "AutomationFlowTests.testDisableInvalidatesSuspendedEnableAndStalePreview"),
+    ("MeetingComparison", "      stripDeadline()\n    } else if cancel || completed",
+     "      // Leave the date in the task name\n    } else if cancel || completed",
+     "CommitmentRegressionTests.testDatedClosureMatchesTaskBeforeOrAfterPredicateAndPreservesOtherWork"),
     ("AutomationEngine", "book.rules[i].mode = mode", "book.rules[i].mode = .active",
      "AutomationFlowTests.testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary"),
 ]
@@ -49,25 +56,61 @@ def matches_result(log, code, tests, expect_failure):
     # before the guard noticed the filesystem change.
     if code != (1 if expect_failure else 0) or not log.rstrip().endswith(f"GOLOS_TEST_HOME_GUARD_OK exit={code}"):
         return False
+    if interrupted(log) or log.count("GOLOS_TEST_HOME_GUARD_OK") != 1:
+        return False
+    # Match the XCTest target and its enclosing run, including exit counts.
+    # A failed test case on its own can precede a crash in teardown.
+    suite = r"(?m)^Test Suite 'WorkspaceKitTests\.xctest' (passed|failed) at .+\n\s*Executed (\d+) tests?, with (\d+) failures? \(0 unexpected\)"
+    summaries = re.findall(suite, log)
+    if len(summaries) != 1:
+        return False
+    state, count, failures = summaries[0]
+    if (int(count) != len(tests) or (int(failures) > 0) != expect_failure or
+            state != ("failed" if expect_failure else "passed")):
+        return False
+    started = "Test Suite 'WorkspaceKitTests.xctest' started at "
+    ended = "Test Suite 'WorkspaceKitTests.xctest' " + state + " at "
+    if log.count(started) != 1 or log.count(ended) != 1 or log.index(started) >= log.index(ended):
+        return False
+    before, after = log.split(ended)
+    if "Test Suite 'Selected tests' " + state + " at " not in after or "Test Case '" in after:
+        return False
     observed = re.findall(r"(?m)^Test Case '(-\[[^\]]+\])' (failed|passed|skipped) \(", log)
     expected = {(f"-[WorkspaceKitTests.{suite} {name}]", "failed" if expect_failure else "passed")
                 for suite, name in (test.split(".") for test in tests)}
     if set(observed) != expected or len(observed) != len(tests):
         return False
+    body = before.split(started)[1]
+    for ident, status in expected:
+        opening, closing = f"Test Case '{ident}' started.", f"Test Case '{ident}' {status} ("
+        if body.count(opening) != 1 or closing not in body or body.index(opening) >= body.index(closing):
+            return False
     return not expect_failure or all(
         any(ident in line and "error:" in line and re.search(r"\bXCT(Assert\w*|Fail|Unwrap)\b|\] : failed - ", line)
-            for line in log.splitlines()) for ident, _ in expected
+            for line in body.split(f"Test Case '{ident}' started.")[1].split(f"Test Case '{ident}' failed (")[0].splitlines())
+        for ident, _ in expected
     )
 
 
 def verify_detector():
     probe = ["ExampleTests.testExample"]
-    failure = ("error: -[WorkspaceKitTests.ExampleTests testExample] : XCTAssertEqual failed\n"
+    failure = ("Test Suite 'WorkspaceKitTests.xctest' started at 10:00.\n"
+               "Test Case '-[WorkspaceKitTests.ExampleTests testExample]' started.\n"
+               "error: -[WorkspaceKitTests.ExampleTests testExample] : XCTAssertEqual failed\n"
                "Test Case '-[WorkspaceKitTests.ExampleTests testExample]' failed (0.01 seconds).\n")
-    complete = failure + "GOLOS_TEST_HOME_GUARD_OK exit=1\n"
+    summary = ("Test Suite 'WorkspaceKitTests.xctest' failed at 10:01.\n"
+               "  Executed 1 test, with 1 failure (0 unexpected) in 0.01 seconds\n"
+               "Test Suite 'Selected tests' failed at 10:01.\n")
+    guard = "GOLOS_TEST_HOME_GUARD_OK exit=1\n"
+    complete = failure + summary + guard
     if not matches_result(complete, 1, probe, True):
         raise SystemExit("Проверка не распознала падение контрольного теста.")
     for log, code in [(failure, 1), (failure + "Ошибка изоляции\n", 1), (complete, 74),
+                      (failure + guard, 1),
+                      (failure + summary + "error: Exited with unexpected signal code 6\n" + guard, 1),
+                      (failure + "*** Signal 11: crash ***\n" + summary + guard, 1),
+                      (complete.replace("0 unexpected", "1 unexpected"), 1),
+                      (complete.replace("Executed 1 test", "Executed 0 tests"), 1),
                       (complete.replace("XCTAssertEqual", "build"), 1),
                       (complete.replace(" failed (", " skipped ("), 1),
                       (complete + "Ошибка изоляции\n", 1)]:

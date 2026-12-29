@@ -93,8 +93,9 @@ private actor AssignmentFixtureEncoder: LocalPassageEmbedding {
             ])
             try TranscriptMerger.renderJSON(next).write(to: folder.appendingPathComponent("transcript.json"))
             let client = MeetingSummaryConsentTests.Client()
-            let generator = try #require(MeetingSummaryConsent.automatic(folder: folder, store: f.store,
-                client: client, enabled: { true }, configured: { "test" }))
+            let candidate = MeetingSummaryConsent.automatic(folder: folder, store: f.store,
+                client: client, enabled: { true }, configured: { "test" })
+            let generator = try #require(candidate)
             await #expect(throws: MeetingSummaryIssue.blocked) {
                 try await generator.generate(from: next, meetingId: "target")
             }

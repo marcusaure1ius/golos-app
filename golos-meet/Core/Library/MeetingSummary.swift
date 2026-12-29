@@ -2,7 +2,7 @@ import Foundation
 
 /// Статус встречи для отображения в UI. В отличие от `MeetingStatus`,
 /// учитывает реальное наличие файлов на диске (старые записи без поля `status`).
-enum EffectiveStatus: Equatable {
+nonisolated enum EffectiveStatus: Equatable, Sendable {
     case recording
     case processing
     case summarizing

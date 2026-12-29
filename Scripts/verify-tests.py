@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from test_log_checks import interrupted
+
 REQUIRED = json.loads(Path(__file__).with_name("required-tests.json").read_text())
 
 
@@ -16,7 +18,7 @@ def require(condition, reason):
 def verified(profile, raw):
     manifest = REQUIRED["modules" if profile == "modules" else "host"]
     log = re.sub(r"\x1b\[[0-9;]*m", "", raw).replace("\u200b", "")
-    require(not re.search(r"(?m)^(?:✘ (?:Test|Suite)|Restarting after unexpected exit|\*\* TEST FAILED)", log),
+    require(not interrupted(log) and not re.search(r"(?m)^(?:✘ (?:Test|Suite)|\*\* TEST FAILED)", log),
             "Обнаружен сбой или перезапуск тестов.")
     check = r"(?m)^[✔━] Test (\w+)\(.*? passed after "
     skipped = set(re.findall(r"(?m)^➜ Test (\w+)\(", log))
@@ -81,6 +83,7 @@ def main():
               else "memoryAnswerValidatesCurrentHeadsRevisionsAndOwnershipBeforeReturningEvidence")
     for broken in ["✔ Test run with 1 test in 1 suite passed after 0.01 seconds.\n** TEST SUCCEEDED **",
                    log.replace(target, "unexpectedReplacement"),
+                   log + "\nerror: Exited with unexpected signal code 6\n",
                    log + "\n➜ Test newlyDisabled() skipped.\n** TEST SUCCEEDED **" if is_module else
                    log.replace("** TEST SUCCEEDED **", "➜ Test newlyDisabled() skipped.\n** TEST SUCCEEDED **")]:
         try:

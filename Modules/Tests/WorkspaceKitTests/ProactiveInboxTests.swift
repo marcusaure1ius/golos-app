@@ -165,7 +165,11 @@ import XCTest
       XCTAssertEqual(reopened.unread, t >= 600 ? 1 : 0)
       XCTAssertEqual(reopened.inboxSettings.declined?.count, 2)
     }
-    XCTAssertEqual(try missing(reopened).id, row.id)
+    let visible = reopened.inboxEntries.compactMap(\.insight).filter {
+      if case .missing = $0.kind { return true }
+      return false
+    }
+    XCTAssertEqual(visible.map(\.id), [row.id])
     reopened.decline(id)
     await rejected(reopened, row)
     reopened.returnEntry(id)
