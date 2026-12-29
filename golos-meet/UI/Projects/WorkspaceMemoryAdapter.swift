@@ -143,21 +143,10 @@ extension WorkspaceKnowledgeAdapter {
             let observed = try await store.observeEmbeddingSource(key)
             let located = try await transcripts.readLocated(meetingID: id)
             let snapshot = located.snapshot
-            let candidates = located.lines.indices.filter { index in
-                let line = located.lines[index]
-                guard let time = line.location.startSeconds, abs(time - start) < 0.0001 else { return false }
-                return WorkspaceMemory.lineDigest(line.text) == digest
-            }
-            guard candidates.count == 1, let index = candidates.first else { throw KnowledgeSearchError.sourceChanged }
-            let parts = snapshot.chunks.filter { located.lineIndices[$0.ordinal] == index }
-            if let fragment {
-                guard let exact = parts.first(where: { $0.id == fragment }) else { throw KnowledgeSearchError.sourceChanged }
-                chunk = exact
-            } else {
-                guard let first = parts.first else { throw KnowledgeSearchError.sourceChanged }
-                chunk = first
-                if parts.count > 1 { fragments = parts.map(\.id) }
-            }
+            let parts = try located.pinnedChunks(start: start, digest: digest, fragment: fragment)
+            guard let first = parts.first else { throw KnowledgeSearchError.sourceChanged }
+            chunk = first
+            if parts.count > 1 { fragments = parts.map(\.id) }
             // A ready transcript may arrive before the local indexing worker.
             // Register just that verified transcript, with no model download.
             if observed.revision != snapshot.revision {

@@ -116,6 +116,58 @@ import Testing
         #expect(f.spy.calls == 0)
     }
 
+    @Test func pinnedLineAndParagraphLimitBothPreviewAndActualPayload() async throws {
+        let f = try QuestionFixture(); defer { f.cleanup() }
+        let a = try await f.project()
+        let text = "Релиз в ноябре. " + String(repeating: "Пояснения к плану. ", count: 104)
+          + "\nРелиз в августе, код ЗАПРЕТНЫЙ-ФАЙЛ."
+        let docID = try await f.document(text, owners: [a.id])
+        let entries = try await f.store.knowledgeSearchCatalog(scope: .project(a.id))
+        let item = try #require(entries.sources.first { $0.document?.documentID == docID })
+        let version = try #require(item.document?.id)
+        let file = WorkspaceDocument(id: docID, version: version, title: "План", filename: "plan.txt")
+        let parts = try await f.store.selectedQuestionChunks(item, projectID: a.id)
+        let first = try #require(parts.first)
+        #expect(!first.text.contains("ЗАПРЕТНЫЙ") && parts.contains { $0.text.contains("ЗАПРЕТНЫЙ-ФАЙЛ") })
+
+        let line = "Релиз согласован в ноябре."
+        let folder = f.root.appendingPathComponent("meetings/ops")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let bytes = try JSONSerialization.data(withJSONObject: ["meetingId": "ops", "segments": [
+            ["start": 5, "end": 10, "text": "Релиз в июле, код ЗАПРЕТНЫЙ-ЗВОНОК."],
+            ["start": 5, "end": 10, "text": line]]])
+        try bytes.write(to: folder.appendingPathComponent("transcript.json"))
+        try await f.store.assignMeeting("ops", to: [a.id])
+        func turn(_ pins: [WorkspaceMemory.Source]) -> WorkspaceGeneration.Request {
+            WorkspaceGeneration.Request(question: "Когда релиз?", retrieval: "релиз", project: a.id, projects: nil,
+                sources: [.document(file), .recording("ops")], direct: false, short: false,
+                summarize: true, passages: pins, validate: {})
+        }
+        let ref = WorkspaceMemory.Source.recording(id: "ops", start: 5, lineDigest: WorkspaceMemory.lineDigest(line))
+        let doc = WorkspaceMemory.Source.document(file, fragment: first.id)
+        // Control: both of the tempting but forbidden snippets really do match.
+        let all = try await WorkspaceQuestionAdapter.prepare(turn([]), service: f.service, model: "test")
+        let whole = all.snippets.map(\.body).joined()
+        #expect(whole.contains("ЗАПРЕТНЫЙ-ЗВОНОК") && whole.contains("ЗАПРЕТНЫЙ-ФАЙЛ"))
+        all.cancel()
+        let card = try await WorkspaceQuestionAdapter.prepare(turn([doc, ref]), service: f.service, model: "test")
+        let shown = card.snippets.map(\.body).joined()
+        #expect(card.snippets.count == 2 && shown.contains(line) && shown.contains("Релиз в ноябре"))
+        #expect(!shown.contains("ЗАПРЕТНЫЙ"))
+        _ = try await card.send([a.id])
+        let sent = try #require(f.spy.messages.last?.content)
+        #expect(sent.contains(line) && sent.contains("Релиз в ноябре") && !sent.contains("ЗАПРЕТНЫЙ"))
+        for stale: WorkspaceMemory.Source in [
+            .document(file, fragment: "absent"), .recording(id: "ops", start: 5, lineDigest: "stale"),
+            .recording(id: "ops", start: 5, lineDigest: WorkspaceMemory.lineDigest(line), fragment: first.id)
+        ] {
+            await #expect(throws: KnowledgeSearchError.sourceChanged) {
+                try await WorkspaceQuestionAdapter.prepare(turn([stale]), service: f.service, model: "test")
+            }
+        }
+        #expect(f.spy.calls == 1)
+    }
+
     @Test func chatPreviewValidatesForeignOwnerAndConsumesPermitOnlyOnce() async throws {
         let f = try QuestionFixture(); defer { f.cleanup() }
         let a = try await f.project("A"), b = try await f.project("B")

@@ -57,7 +57,15 @@ import WorkspaceKit
             case .document(let doc): .document(id: doc.id, version: doc.version)
             }
         }
-        let options = KnowledgeQuestionOptions(selected: selected, libraryProjects: turn.projects,
+        var passages: [KnowledgeQuestionOptions.Source: WorkspaceMemory.Source] = [:]
+        for pin in turn.passages {
+            let source: KnowledgeQuestionOptions.Source = switch pin {
+            case .recording(let id, _, _, _): .recording(id)
+            case .document(let doc, _): .document(id: doc.id, version: doc.version)
+            }
+            guard passages.updateValue(pin, forKey: source) == nil else { throw KnowledgeAnswerError.foreignContext }
+        }
+        let options = KnowledgeQuestionOptions(selected: selected, passages: passages, libraryProjects: turn.projects,
             direct: turn.direct, brief: turn.short, summarizeSelection: turn.summarize, literal: turn.literal,
             kind: turn.material?.sourceKind, focus: turn.evidenceFocus)
         let request = try await service.prepare(question: turn.question, projectID: turn.project,

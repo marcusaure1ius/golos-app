@@ -43,7 +43,7 @@
       "KnowledgeAnswerGeneratorTests": 5,
       "KnowledgeFoundationTests": 9,
       "KnowledgeQuestionModelTests": 7,
-      "KnowledgeQuestionServiceTests": 34,
+      "KnowledgeQuestionServiceTests": 35,
       "KnowledgeSearchNativeTests": 0,
       "KnowledgeSearchTests": 13,
       "LocalDocumentExtractorOCRRetryTests": 19,
@@ -133,6 +133,7 @@
       "MeetingAssignmentTests"
     ],
     "required": {
+      "KnowledgeQuestionServiceTests": ["pinnedLineAndParagraphLimitBothPreviewAndActualPayload"],
       "TestHostIsolationTests": ["acceptanceCopyRequiresItsOwnValidatedIdentifier"],
       "UpdatePanelTests": [
         "updaterReadsAndWritesOnlyTheHostTestDomain",
@@ -324,6 +325,10 @@
       "openingPreferencesDoesNotActivateTheMicrophoneOrTheGlobalShortcut"
     ],
     "required": {
+      "WorkspaceKitTests.GenerationTests": [
+        "testServerQuestionRetainsSelectedDocumentAndTranscriptPassage",
+        "testAmbiguousLegacyPinCannotBecomeAnUnrestrictedServerRequest"
+      ],
       "UpdateTests.UpdateTests": [
         "testAtomicSwapAndRollbackPreserveSiblings",
         "testBoundedProcess",

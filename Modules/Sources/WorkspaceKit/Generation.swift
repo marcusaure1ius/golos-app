@@ -19,6 +19,8 @@ public struct WorkspaceGeneration {
     public let project: UUID
     public let projects: Set<UUID>?
     public let sources: [Source]
+    /// A source with a pin must never silently fall back to whole-file retrieval.
+    public let passages: [WorkspaceMemory.Source]
     public let direct: Bool
     public let short: Bool
     public let summarize: Bool
@@ -27,7 +29,8 @@ public struct WorkspaceGeneration {
 
     public init(question: String, retrieval: String?, project: UUID, projects: Set<UUID>?,
                 sources: [Source], direct: Bool, short: Bool, summarize: Bool = false, literal: String? = nil,
-                evidenceFocus: WorkspaceEvidenceFocus? = nil, validate: @escaping @MainActor () throws -> Void) {
+                evidenceFocus: WorkspaceEvidenceFocus? = nil, passages: [WorkspaceMemory.Source] = [],
+                validate: @escaping @MainActor () throws -> Void) {
       self.question = question
       self.retrieval = retrieval
       if let evidenceFocus {
@@ -40,6 +43,7 @@ public struct WorkspaceGeneration {
       self.project = project
       self.projects = projects
       self.sources = sources
+      self.passages = passages
       self.direct = direct
       self.short = short
       self.summarize = summarize
@@ -150,6 +154,22 @@ public protocol WorkspaceConnectionError: Error {
 
 extension Attachment {
   var isLibrarySource: Bool { document != nil || recordingID != nil }
+
+  var hasPassage: Bool {
+    segmentKey != nil || recordingDigest != nil || recordingFragment != nil ||
+      (recordingID != nil && stamp != nil) || documentHighlight != nil
+  }
+
+  /// Reuse the same immutable passage identity for notes and for model requests.
+  var pinnedSource: WorkspaceMemory.Source? {
+    guard let key = segmentKey, !key.isEmpty else { return nil }
+    if let file = document { return .document(file, fragment: key) }
+    guard let id = recordingID, let digest = recordingDigest, !digest.isEmpty else { return nil }
+    let parts = key.split(separator: "#", omittingEmptySubsequences: false)
+    guard parts.count == 2, let start = Double(parts[0]), start.isFinite, start >= 0,
+          let ordinal = Int(parts[1]), ordinal >= 0 else { return nil }
+    return .recording(id: id, start: start, lineDigest: digest, fragment: recordingFragment)
+  }
 }
 
 enum GenerationIssue: LocalizedError {
@@ -267,6 +287,10 @@ extension Model {
       if let event = ref.recordingID { return .recording(event) }
       throw GenerationIssue.localOnly
     }
+    let passages = try targets.filter(\.hasPassage).map { ref in
+      guard let pin = ref.pinnedSource else { throw GenerationIssue.cancelled }
+      return pin
+    }
     let generation = host?.membershipRevision
     let pins = targets
     let focus = turn.query.focused(on: pins)
@@ -274,7 +298,7 @@ extension Model {
     let request = WorkspaceGeneration.Request(
       question: turn.query.text, retrieval: focus.lookupText ?? String(focus.text.prefix(240)),
       project: uid, projects: group, sources: sources, direct: direct, short: turn.query.short,
-      summarize: summarizesFile, literal: focus.literal, evidenceFocus: focus.evidenceFocus,
+      summarize: summarizesFile, literal: focus.literal, evidenceFocus: focus.evidenceFocus, passages: passages,
       validate: { [weak self] in
         try Task.checkCancellation()
         guard let self, self.linked, self.position(of: turn.id) != nil,

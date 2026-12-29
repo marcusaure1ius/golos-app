@@ -22,6 +22,8 @@ DEFECTS = [
      "WorkspaceDurabilityTests.testImplicitWorkspaceNeverLoadsOrSavesAnyProfile"),
     ("ProjectBrief", "rows.first(where: { link.includesPassage($0.source) })", "rows.first",
      "ProjectBriefTests.testBriefHonorsOnlyThePinnedTranscriptLineAndLocalFileParagraph"),
+    ("Generation", "passages: passages,", "passages: [],",
+     "GenerationTests.testServerQuestionRetainsSelectedDocumentAndTranscriptPassage"),
     ("ProjectBrief", "next.count <= 12", "next.count <= 13",
      "ProjectBriefTests.testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict"),
     ("ConstanceMCP", '"create_task", args', '"create_task_bad", args',

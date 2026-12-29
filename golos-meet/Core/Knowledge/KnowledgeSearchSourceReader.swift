@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import WorkspaceKit
 import Darwin
 
 actor KnowledgeSearchSourceReader {
@@ -15,6 +16,23 @@ actor KnowledgeSearchSourceReader {
         self.documentsRoot = documentsRoot
         meetings = MeetingEmbeddingSnapshotReader(root: meetingsRoot)
         documents = DocumentImporter(store: store, root: documentsRoot)
+    }
+
+    /// Match passage IDs against the local snapshot before relevance scoring.
+    /// No adjacent line becomes eligible just because it has a stronger match.
+    func pinnedIDs(_ pin: WorkspaceMemory.Source, in source: KnowledgeSearchSource) async throws -> Set<String> {
+        switch pin {
+        case let .document(doc, fragment):
+            guard source.document?.documentID == doc.id, source.document?.id == doc.version, !fragment.isEmpty
+            else { throw KnowledgeSearchError.sourceChanged }
+            return [fragment]
+        case let .recording(id, start, digest, fragment):
+            guard source.key.kind == .meeting, source.key.externalID == id else { throw KnowledgeSearchError.sourceChanged }
+            let located = try await meetings.readLocated(meetingID: id)
+            guard located.snapshot.revision == source.observation.revision else { throw KnowledgeSearchError.sourceChanged }
+            let parts = try located.pinnedChunks(start: start, digest: digest, fragment: fragment)
+            return Set(parts.map(\.id))
+        }
     }
 
     /// Read speakers from the exact cited revision, never from model output.

@@ -112,21 +112,15 @@ extension Model {
     var unique = Set<WorkspaceMemory.Source>()
     var recordingIDs: Set<String>?
     return links.compactMap { link in
-      guard link.ownerID == nil || link.ownerID == uid,
-            let key = link.segmentKey, !key.isEmpty else { return nil }
-      let source: WorkspaceMemory.Source
-      if let file = link.document {
+      guard link.ownerID == nil || link.ownerID == uid, let source = link.pinnedSource else { return nil }
+      switch source {
+      case .document(let file, _):
         guard availableDocuments.contains(where: { $0.id == file.id && $0.version == file.version })
         else { return nil }
-        source = .document(file, fragment: key)
-      } else if let recording = link.recordingID, let digest = link.recordingDigest, !digest.isEmpty {
-        let parts = key.split(separator: "#", omittingEmptySubsequences: false)
-        guard parts.count == 2, let start = Double(parts[0]), start.isFinite, start >= 0,
-              let ordinal = Int(parts[1]), ordinal >= 0 else { return nil }
+      case .recording(let recording, _, _, _):
         if recordingIDs == nil { recordingIDs = Set(recordingSource.list(uid).map(\.id)) }
         guard recordingIDs?.contains(recording) == true else { return nil }
-        source = .recording(id: recording, start: start, lineDigest: digest, fragment: link.recordingFragment)
-      } else { return nil }
+      }
       guard unique.insert(source).inserted else { return nil }
       return .init(source: source, label: link.name)
     }

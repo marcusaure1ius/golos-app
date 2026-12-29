@@ -61,6 +61,37 @@ import XCTest
     }
   }
 
+  func testServerQuestionRetainsSelectedDocumentAndTranscriptPassage() async throws {
+    let x = Scenario(); defer { x.clean() }
+    x.a.scope = "Весь проект"
+    x.a.availableDocuments = [x.file]
+    let event = WorkspaceRecording(id: "stops", name: "Расписание", date: .now)
+    x.a.recordingSource = .init(list: { _ in [event] })
+    var ref = Attachment(event, stamp: "00:17", key: "17.1#3")
+    ref.recordingDigest = WorkspaceMemory.lineDigest("Здесь остановка.")
+    ref.recordingFragment = "call-3"
+    x.a.attach(Attachment(x.file, passage: x.body))
+    x.a.attach(ref)
+    _ = try await x.ask(.sources)
+    let request = try XCTUnwrap(x.requests.first)
+    XCTAssertEqual(request.sources, [.document(x.file), .recording(event.id)])
+    XCTAssertEqual(request.passages, [
+      .document(x.file, fragment: "C9"),
+      .recording(id: event.id, start: 17.1, lineDigest: WorkspaceMemory.lineDigest("Здесь остановка."), fragment: "call-3")
+    ])
+    XCTAssertEqual(x.sent, 0)
+  }
+
+  func testAmbiguousLegacyPinCannotBecomeAnUnrestrictedServerRequest() async throws {
+    let x = Scenario(); defer { x.clean() }
+    let event = WorkspaceRecording(id: "m", name: "Расписание", date: .now)
+    x.a.recordingSource = .init(list: { _ in [event] })
+    x.a.attach(Attachment(event, stamp: "00:17", key: "17.1#3"))
+    _ = try await x.ask(.sources)
+    XCTAssertTrue(x.requests.isEmpty)
+    XCTAssertEqual(x.sent, 0)
+  }
+
   func testTitleDoesNotTurnTheRequestedDocumentsIntoASourceFilter() async throws {
     let x = Scenario(); defer { x.clean() }
     x.a.scope = "Весь проект"

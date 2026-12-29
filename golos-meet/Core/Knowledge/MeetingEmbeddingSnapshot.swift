@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import WorkspaceKit
 
 /// Reads transcript.json only. Audio and insights are never opened. The caller
 /// supplies a root explicitly; production wiring is kept outside this reader.
@@ -18,6 +19,23 @@ actor MeetingEmbeddingSnapshotReader {
         let lines: [ExtractedTextBlock]
         let participants: [String?]
         let lineIndices: [Int]
+        /// The timestamp alone may be shared by several speakers. Bind the whole
+        /// line first, then narrow it to a particular chunk for long utterances.
+        func pinnedChunks(start: Double, digest: String, fragment: String?) throws -> [KnowledgeChunk] {
+            guard start.isFinite, start >= 0, !digest.isEmpty else { throw KnowledgeSearchError.sourceChanged }
+            let candidates = lines.indices.filter { index in
+                let line = lines[index]
+                guard let time = line.location.startSeconds, abs(time - start) < 0.0001 else { return false }
+                return WorkspaceMemory.lineDigest(line.text) == digest
+            }
+            guard candidates.count == 1, let index = candidates.first else { throw KnowledgeSearchError.sourceChanged }
+            let parts = snapshot.chunks.filter { chunk in
+                lineIndices[chunk.ordinal] == index && (fragment == nil || chunk.id == fragment)
+            }
+            guard !parts.isEmpty else { throw KnowledgeSearchError.sourceChanged }
+            return parts
+        }
+
         func line(for chunk: KnowledgeChunk) -> Int? {
             guard lineIndices.indices.contains(chunk.ordinal),
                   snapshot.chunks[chunk.ordinal] == chunk else { return nil }

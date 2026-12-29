@@ -19,6 +19,7 @@ nonisolated struct KnowledgeQuestionOptions: Sendable {
         }
     }
     var selected: [Source] = []
+    var passages: [Source: WorkspaceMemory.Source] = [:]
     var libraryProjects: Set<UUID>?
     var direct = false
     var brief = false
@@ -118,13 +119,15 @@ nonisolated enum KnowledgeQuestionError: Error, LocalizedError, Equatable {
         try requireCurrent(id)
         let selector = QuestionExcerpt(question: question, query: retrievalQuery ?? question, literal: options.literal,
                                        summarize: options.summarizeSelection, focus: options.focus)
+        guard Set(options.passages.keys).isSubset(of: options.selected) else { throw KnowledgeAnswerError.foreignContext }
         let response: KnowledgeSearchResponse
         if options.direct {
             guard options.selected.isEmpty, options.libraryProjects == nil else { throw KnowledgeAnswerError.foreignContext }
             response = .init(hits: [], semanticMessage: nil, comparedWindows: 0, pendingSources: 0, failedSources: 0, limited: false)
         } else if !options.selected.isEmpty {
             if let projects = options.libraryProjects, !projects.contains(projectID) { throw KnowledgeAnswerError.foreignContext }
-            response = try await selectedHits(options.selected, projectID: projectID, libraryProjects: options.libraryProjects,
+            response = try await selectedHits(options.selected, passages: options.passages,
+                                              projectID: projectID, libraryProjects: options.libraryProjects,
                                               selector: selector, requestID: id, summarize: selector.broad)
         } else {
             let scope = options.libraryProjects.map(KnowledgeSearchScope.projects) ?? .project(projectID)
@@ -165,7 +168,8 @@ nonisolated enum KnowledgeQuestionError: Error, LocalizedError, Equatable {
         return request
     }
 
-    private func selectedHits(_ selections: [KnowledgeQuestionOptions.Source], projectID: UUID,
+    private func selectedHits(_ selections: [KnowledgeQuestionOptions.Source],
+                              passages: [KnowledgeQuestionOptions.Source: WorkspaceMemory.Source], projectID: UUID,
                               libraryProjects: Set<UUID>?, selector: QuestionExcerpt, requestID: UUID, summarize: Bool) async throws -> KnowledgeSearchResponse {
         guard selections.count <= 12, Set(selections).count == selections.count else {
             throw KnowledgeAnswerError.contextTooLarge
@@ -190,6 +194,12 @@ nonisolated enum KnowledgeQuestionError: Error, LocalizedError, Equatable {
             entry.title = await reader.title(entry)
             guard let owner = entry.owners.intersection(libraryProjects ?? [projectID]).first else { throw KnowledgeAnswerError.foreignContext }
             let chunks = try await store.selectedQuestionChunks(entry, projectID: owner)
+            let allowed: Set<String>?
+            if let pin = passages[selection] {
+                let ids = try await reader.pinnedIDs(pin, in: entry)
+                guard !ids.isEmpty, ids.isSubset(of: chunks.map(\.id)) else { throw KnowledgeSearchError.sourceChanged }
+                allowed = ids
+            } else { allowed = nil }
             guard !chunks.isEmpty else { throw KnowledgeAnswerError.noContext }
             let stamp = try await reader.identity(entry)
             let captioned = entry, model = catalogue.model
@@ -198,6 +208,7 @@ nonisolated enum KnowledgeQuestionError: Error, LocalizedError, Equatable {
                 var scored: [(Int, KnowledgeChunk)] = []
                 for chunk in chunks {
                     try Task.checkCancellation()
+                    if let allowed, !allowed.contains(chunk.id) { continue }
                     let score = summarize ? 1 : selector.score((pages[chunk.id] ?? chunk).text)
                     if score > 0 { scored.append((score, chunk)) }
                 }
