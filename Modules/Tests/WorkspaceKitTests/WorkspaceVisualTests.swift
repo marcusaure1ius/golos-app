@@ -11,12 +11,15 @@ struct WorkspaceVisualTests {
     case task, narrow, board, list, newTask, deadline, inbox, search, project, transcript
     case appearance, blank, quick, conversation, tooltip, attachments
     case agentConsent, agentReview, agentSaved, agentStopped
+    case agentBrief, boardConnect, boardConflict, suggestions, notificationOptions
+    case rules, ruleHistory, ruleResult
 
     var size: CGSize {
       switch self {
       case .quick: CGSize(width: 366, height: 106)
       case .conversation: CGSize(width: 366, height: 650)
-      case .board, .newTask, .narrow, .appearance, .agentConsent, .agentStopped: CGSize(width: 960, height: 635)
+      case .board, .newTask, .narrow, .appearance, .agentConsent, .agentStopped,
+           .boardConnect, .rules, .notificationOptions: CGSize(width: 960, height: 635)
       default: CGSize(width: 1360, height: 812)
       }
     }
@@ -56,7 +59,10 @@ struct WorkspaceVisualTests {
   private func render(_ scene: Scene, brand: NSImage, dark: Bool, crowded: Bool = false, alert: Bool = false) async throws -> Data {
     let size = crowded ? CGSize(width: 960, height: 635) : scene.size
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let library = Library(location: temporary.appendingPathComponent("Workspace.json"))
+    let board = TestBoard()
+    defer { withExtendedLifetime(board) {} }
+    let library = Library(location: temporary.appendingPathComponent("Workspace.json"), knowledge: board.knowledge)
+    defer { library.pending?.cancel() }
     library.url = nil
     let agent = scene.rawValue.hasPrefix("agent") ? AgentFixture() : nil
     defer { withExtendedLifetime(agent) {} }
@@ -67,6 +73,13 @@ struct WorkspaceVisualTests {
       agent.m.replyMode = .agent
       agent.stepJSON = AgentFixture.comparisonPlan
       agent.route = ModelRoute(endpoint: try ModelEndpoint("http://127.0.0.1:8080/v1"), model: "local-model")
+    }
+    if [.rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict].contains(scene) {
+      let project = Model.empty(name: "Запуск сервиса")
+      project.work = [.init(id: 1, name: "Обновить прототип", stage: .doing),
+                      .init(id: 2, name: "Утвердить состав группы", stage: .done)]
+      library.projects = [project]
+      library.wire(project)
     }
     let model = library.m
     model.save = nil
@@ -89,6 +102,40 @@ struct WorkspaceVisualTests {
     case .inbox: model.inbox = true
     case .appearance: model.settings = true; model.preference = .appearance
     case .blank: model.newChat(); model.right = false
+    case .agentBrief:
+      let fixture = try #require(agent)
+      try await fixture.send("Дай сводку по проекту", cloud: false)
+      #expect(fixture.message.citations.contains { $0.taskID != nil })
+    case .notificationOptions: model.browse(.preferences(.notifications))
+    case .boardConnect, .boardConflict:
+      if scene == .boardConflict {
+        model.work = []
+        try model.connectBoard(board.config(model), board: board.snapshot, key: "test-only")
+        model.work[0].name = "Согласовать смету на запуск"
+        board.rows[0].title = "Пересчитать смету на июль"
+        try await model.syncBoard(using: board)
+        #expect(try model.constance?.reviews(for: model.work).count == 1)
+      }
+      model.openConstance()
+    case .rules, .ruleHistory, .ruleResult, .suggestions:
+      let now = Date(timeIntervalSince1970: 1_797_800_000)
+      model.meetings = [.init(name: "Подготовка к запуску",
+        text: "01:15 Лев — Подготовлю смету.\n01:32 Мария — Согласую протокол.", date: now)]
+      if scene == .suggestions {
+        await model.refreshInsights(at: now, force: true)
+        #expect(model.insights?.rows.count == 2)
+        model.inbox = true
+      } else {
+        model.browse(.preferences(.automations))
+        if scene != .rules {
+          let preview = try await model.previewAutomation(.meeting, now: now)
+          try await model.enableAutomation(preview, at: now)
+          try await model.runAutomationNow(.meeting, now: now)
+          let run = try #require(model.automation.runs.first)
+          #expect(run.report?.missing == 2)
+          model.selectedRun = scene == .ruleResult ? run.id : nil
+        }
+      }
     case .agentConsent, .agentReview, .agentSaved, .agentStopped:
       let fixture = try #require(agent)
       let approve = scene == .agentReview || scene == .agentSaved

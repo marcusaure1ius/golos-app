@@ -34,6 +34,14 @@ let scenes: [Scenario] = [
     .init("agentReview", "Агент · сверка и черновик"),
     .init("agentSaved", "Агент · сохранённая задача"),
     .init("agentStopped", "Агент · остановка", 960, 635),
+    .init("agentBrief", "Контекст проекта"),
+    .init("boardConnect", "Подключение Constance", 960, 635),
+    .init("boardConflict", "Две версии задачи"),
+    .init("suggestions", "Входящие · поручения без задач"),
+    .init("notificationOptions", "Уведомления", 960, 635),
+    .init("rules", "Автоматизации", 960, 635),
+    .init("ruleHistory", "После встречи · журнал"),
+    .init("ruleResult", "После встречи · результат"),
     .init("quick", "Быстрый вопрос", 366, 106), .init("conversation", "Развёрнутая панель", 366, 650),
     .pill("hold", "Диктовка при удержании"), .pill("toggle", "Непрерывная диктовка"),
     .pill("busy", "Распознавание"), .pill("microphone", "Ошибка микрофона"),
@@ -190,6 +198,11 @@ func review(_ folder: URL, reference: URL?) throws {
         }
     }
     var items = [String](), failed = 0, passed = 0
+    // The approved 1.1.0 reference predates these routes. Still require
+    // both current frames, dimensions and theme contrast for every route.
+    let previous = reference.flatMap { try? String(contentsOf: $0.appendingPathComponent("revision.txt"), encoding: .utf8) }
+    let legacy = previous?.trimmingCharacters(in: .whitespacesAndNewlines) == "d120359870bc8e548df64877c11dc178c5c6f1ad"
+    let added = ["agentBrief","boardConnect","boardConflict","suggestions","notificationOptions","rules","ruleHistory","ruleResult"]
     for scene in scenes {
         var light: Frame?
         for dark in [false, true] {
@@ -207,7 +220,9 @@ func review(_ folder: URL, reference: URL?) throws {
                     let plain = try Frame(folder.appendingPathComponent("workspace/task-" + (dark ? "dark" : "light") + ".png"), scene)
                     guard picture.changes(from: plain).significant else { throw CheckError("Нет отличий от окна без всплывающего элемента") }
                 }
-                if let reference {
+                if legacy && added.contains(scene.id) {
+                    status = "Новый экран с версии 1.1.0 · проверить вручную"
+                } else if let reference {
                     let oldFile = reference.appendingPathComponent(relative)
                     let prior = try Frame(oldFile, scene)
                     let delta = picture.changes(from: prior)
