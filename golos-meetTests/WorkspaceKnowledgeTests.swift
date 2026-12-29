@@ -351,6 +351,39 @@ import WorkspaceKit
         #expect(!updated.current.contains(where: { $0.text == duplicate.text }))
     }
 
+    @Test func correctingOneDecisionDoesNotHideAnotherDecisionInTheSamePassage() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = try await Fixture(root: dir)
+        let history = f.adapter.journal
+        _ = try await f.add("Событие,Решения\nПилот,Бюджет на пилот равен 12. Поставка во вторник.", owner: f.a)
+        let matches = try await f.adapter.search.search("Пилот", scope: .project(f.a))
+        let hit = try #require(matches.hits.first)
+        let budget = MemoryStatement(subject: "Бюджет", kind: .decision, conditions: [:], text: "Бюджет на пилот равен 12.")
+        let delivery = MemoryStatement(subject: "Поставка", kind: .decision, conditions: [:], text: "Поставка во вторник.")
+        func draft(_ statement: MemoryStatement) -> MemoryDraft {
+            MemoryDraft(statement: statement, evidenceChunkIDs: [hit.id])
+        }
+        let lease = try await history.begin(projectID: f.a, producerKey: "pair", hits: [hit])
+        let receipt = try await history.publish([draft(budget),draft(delivery)], lease: lease)
+        let id = try #require(receipt.eventIDs.first)
+        let edit = try await history.beginCorrection(eventID: id, intentID: UUID())
+        let amended = MemoryStatement(subject: budget.subject, kind: .decision, conditions: [:], text: "Бюджет на пилот равен 45.")
+        _ = try await history.publish([draft(amended)], lease: edit)
+        let expected = Set([amended.text, delivery.text])
+        #expect(Set(try await f.adapter.overview(f.a).current.map(\.text)) == expected)
+        // A new producer may choose a different subject and punctuation.
+        let again = try await history.begin(projectID: f.a, producerKey: "pair-v2", hits: [hit])
+        let resurrected = MemoryStatement(subject: "Размер бюджета", kind: .decision, conditions: [:],
+                                          text: "БЮДЖЕТ на пилот равен 12!")
+        _ = try await history.publish([draft(resurrected), draft(delivery)], lease: again)
+        let refreshed = try await f.adapter.overview(f.a)
+        #expect(Set(refreshed.current.map(\.text)) == expected)
+        #expect(refreshed.conflicts.isEmpty)
+        #expect(try await history.heads(projectID: f.a).heads.count == 2)
+        #expect(try await history.history(projectID: f.a).entries.count == 5)
+    }
+
     @Test func manualRisksAndPromisesRemainScopedAndEditable() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

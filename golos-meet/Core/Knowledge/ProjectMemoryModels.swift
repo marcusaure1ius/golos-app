@@ -119,6 +119,7 @@ nonisolated struct MemoryEvent: Codable, Equatable, Identifiable, Sendable {
     let decisionDate: Date?
     let extractedAt: Date
     var participants: [String]? = nil
+    var claimKey: String? = nil
 }
 nonisolated struct MemoryHistoryEntry: Sendable {
     let sequence: Int64
@@ -180,6 +181,12 @@ nonisolated enum MemoryEncoding {
     static func hash(_ value: String) -> String { SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() }
     static func noteSubject(_ chunkID: String, _ text: String) -> String {
         "note:" + hash(chunkID + "\u{0}" + text)
+    }
+    /// Preserve punctuation/case-insensitive identity if a newer extractor
+    /// invents a different subject label for a previously withdrawn quote.
+    static func claim(_ statement: MemoryStatement) -> String {
+        let tokens = statement.text.lowercased().split { $0.isWhitespace || $0.isPunctuation }
+        return hash(tokens.joined(separator: " "))
     }
     static func slot(_ statement: MemoryStatement) throws -> String {
         struct Identity: Encodable { let subject: String; let kind: MemoryFactKind; let conditions: [String: String] }

@@ -125,7 +125,8 @@ extension ProjectStore {
                     statement: draft.statement, evidenceChunkIDs: draft.evidenceChunkIDs.sorted(),
                     parentEventIDs: lease.parents.map(\.id), sources: lease.sources,
                     ownerProjectIDs: lease.ownerProjectIDs, decisionDate: draft.decisionDate, extractedAt: extractedAt,
-                    participants: Array(Set(draft.evidenceChunkIDs.compactMap { participants[$0] })).sorted())
+                    participants: Array(Set(draft.evidenceChunkIDs.compactMap { participants[$0] })).sorted(),
+                    claimKey: MemoryEncoding.claim(draft.statement))
                 try db.execute("INSERT INTO memory_events(id, project_id, slot, body) VALUES (?, ?, ?, ?)",
                     bindings: [event.id.uuidString, lease.projectID.uuidString, slot, try MemoryEncoding.encode(event)])
                 for parent in lease.parents { try MemorySQL.link(event.id, parent.id, .derivedFrom, db: db) }
@@ -133,8 +134,9 @@ extension ProjectStore {
                 // An extractor upgrade may pick a different subject. Keep
                 // the history, but never let an automatic use of the same
                 // reviewed evidence replace a manual correction/retraction.
-                let retiredQuote = try lease.origin == .model && MemorySQL.reviewedEvidence(
-                    project: lease.projectID, kind: draft.statement.kind, chunkIDs: draft.evidenceChunkIDs, db: db)
+                let retiredQuote = try lease.origin == .model && !db.rows(
+                    "SELECT 1 FROM memory_events e WHERE e.id=? AND NOT " + MemorySQL.eligible,
+                    bindings: [event.id.uuidString]).isEmpty
                 if draft.action == .assertion && !retiredQuote {
                     for row in active {
                         let old = try MemoryEncoding.decode(MemoryEvent.self, row[0])
@@ -221,8 +223,9 @@ extension ProjectStore {
 
 /// No connection escapes these synchronous store transactions.
 nonisolated enum MemorySQL {
-    // A manual decision also excludes later automatic rewordings of the same
-    // evidence. Keep those rows in history, outside heads and both conflict ends.
+    // Correction of a single statement cannot retire every other decision
+    // in the same passage. Match the exact topic or the withdrawn assertion,
+    // even if re-indexing changed its topic. Old rows have no claimKey.
     static let eligible = """
     (json_extract(e.body, '$.origin') <> 'model' OR NOT EXISTS (
         SELECT 1 FROM memory_events m, json_each(m.body, '$.evidenceChunkIDs') reviewed
@@ -230,19 +233,14 @@ nonisolated enum MemorySQL {
           AND json_array_length(m.body, '$.parentEventIDs')>0
           AND json_extract(m.body,'$.statement.kind')=json_extract(e.body,'$.statement.kind')
           AND reviewed.value IN (SELECT value FROM json_each(e.body, '$.evidenceChunkIDs'))
+          AND (m.slot=e.slot OR EXISTS (
+              SELECT 1 FROM json_each(m.body,'$.parentEventIDs') parent
+              JOIN memory_events p ON p.id=parent.value
+              WHERE json_extract(p.body,'$.statement.text')=json_extract(e.body,'$.statement.text')
+                 OR json_extract(p.body,'$.claimKey')=json_extract(e.body,'$.claimKey')
+          ))
     ))
     """
-
-    static func reviewedEvidence(project: UUID, kind: MemoryFactKind, chunkIDs: Set<String>, db: ProjectDatabase) throws -> Bool {
-        guard !chunkIDs.isEmpty else { return false }
-        let sql = """
-        SELECT 1 FROM memory_events e, json_each(e.body,'$.evidenceChunkIDs') c
-        WHERE e.project_id=? AND json_extract(e.body,'$.origin')='manual'
-          AND json_array_length(e.body,'$.parentEventIDs')>0 AND json_extract(e.body,'$.statement.kind')=?
-          AND c.value IN (SELECT value FROM json_each(?)) LIMIT 1
-        """
-        return try !db.rows(sql, bindings: [project.uuidString, kind.rawValue, MemoryEncoding.encode(chunkIDs.sorted())]).isEmpty
-    }
 
     static func readStatus(_ events: [MemoryEvent], db: ProjectDatabase) throws -> [(state: MemoryEvidenceState, superseded: [UUID], conflicts: [UUID])] {
             try events.map { event in

@@ -7,9 +7,10 @@ extension WorkspaceKnowledgeAdapter {
     nonisolated func overview(_ project: UUID) async throws -> WorkspaceMemory.Snapshot {
         let stamp = try await store.memoryPanelStamp()
         let page = try await journal.heads(projectID: project, limit: 50)
-        var candidates = [(MemoryEvent, WorkspaceMemory.Fact)]()
+        // The store applies one shared reviewed-evidence rule to both the
+        // heads and their peers. Keep separate claims from the same chunk.
+        var facts = [WorkspaceMemory.Fact]()
         var conflicts = [WorkspaceMemory.Conflict]()
-        var corrected = Set<String>()
         var withdrawn = Set<WorkspaceMemory.WithdrawnSource>()
         var meetingEvidence = [String: [KnowledgeChunk]]()
         var omitted = false
@@ -22,7 +23,6 @@ extension WorkspaceKnowledgeAdapter {
                 let evidence = event.sources.filter { event.evidenceChunkIDs.contains($0.chunk.id) }
                 if evidence.isEmpty || evidence.count != event.evidenceChunkIDs.count { omitted = true }
                 for ref in evidence where ref.ownerProjectIDs.contains(project) {
-                    corrected.insert(event.statement.kind.rawValue + "/" + ref.identity)
                     switch ref.key.kind {
                     case .document:
                         guard let file = ref.document else { omitted = true; continue }
@@ -42,7 +42,7 @@ extension WorkspaceKnowledgeAdapter {
                 continue
             }
             if head.conflictingEventIDs.isEmpty {
-                candidates.append((event, primary))
+                facts.append(primary)
             } else {
                 for peerID in head.conflictingEventIDs.prefix(4) {
                     try Task.checkCancellation()
@@ -75,14 +75,6 @@ extension WorkspaceKnowledgeAdapter {
             }
         }
         guard stamp == (try await store.memoryPanelStamp()) else { throw ProjectMemoryError.stale }
-        // A later model run may choose a different subject for the same
-        // corrected evidence. A different slot cannot restore a revoked quote.
-        let facts = candidates.compactMap { event, fact -> WorkspaceMemory.Fact? in
-            if event.origin == .model && event.sources.contains(where: {
-                event.evidenceChunkIDs.contains($0.chunk.id) && corrected.contains(event.statement.kind.rawValue + "/" + $0.identity)
-            }) { return nil }
-            return fact
-        }
         return .init(current: facts, omitted: omitted, limited: page.limited, withdrawn: withdrawn,
                      conflicts: conflicts, revision: stamp)
     }

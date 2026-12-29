@@ -124,7 +124,7 @@
       "WavWriterTests": 1,
       "WindowMonitorTests": 3,
       "WorkspaceAnswerQualityTests": 1,
-      "WorkspaceKnowledgeTests": 14
+      "WorkspaceKnowledgeTests": 15
     },
     "nativeSuites": [
       "DocumentFormatImportTests",
@@ -136,6 +136,7 @@
       "WorkspaceKnowledgeTests": [
         "changingOnlyMeetingTitleCannotRepublishRetractedManualNote",
         "correctedIndexedChunkCoversItsWholeUtteranceButNotTheAdjacentSpeaker",
+        "correctingOneDecisionDoesNotHideAnotherDecisionInTheSamePassage",
         "importingOldCopyInNewProjectDoesNotExposeSubsequentRevision",
         "manualNotePinsTheSelectedVersionAndKeepsOneEntryAfterDuplicateOrRetraction",
         "manualRisksAndPromisesRemainScopedAndEditable",
