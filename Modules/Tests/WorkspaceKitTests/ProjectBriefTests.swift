@@ -128,7 +128,7 @@ import XCTest
     try await f.send("А кто проверит данные?", cloud: false)
     XCTAssertEqual(f.message.selectedSources, [pin])
     XCTAssertFalse(f.message.answer.contains("Проверю данные"), f.message.answer)
-    XCTAssertFalse(f.message.citations.contains { $0.segmentKey == "text#0" })
+    XCTAssertFalse(f.message.citations.contains { $0.segmentKey == "text#0" }, "Пустой ответ не должен расширять область следующего вопроса")
   }
 
   func testDirectPhraseLookupCannotQuoteTheRecordingLineNextToThePin() async throws {
@@ -143,7 +143,7 @@ import XCTest
     try await f.send("Найди по фразе «Смету утвердили»", selected: [pin], cloud: false)
     XCTAssertEqual(f.message.files, [pin])
     XCTAssertFalse(f.message.answer.contains("> Смету утвердили"), f.message.answer)
-    XCTAssertFalse(f.message.citations.contains { $0.segmentKey == "9.0#1" })
+    XCTAssertFalse(f.message.citations.contains { $0.segmentKey == "9.0#1" }, "Нельзя цитировать соседнюю реплику вне выделения")
     XCTAssertTrue(f.message.answer.contains("не нашёл"), f.message.answer)
     try await f.send("Найди по фразе «Обсудили график»", selected: [pin], cloud: false)
     XCTAssertTrue(f.message.answer.contains("Обсудили график"), f.message.answer)
@@ -200,7 +200,7 @@ import XCTest
     for query in ["Дай сводку по проекту", "Найди по фразе «Можно входить»", "Найди «Можно входить»"] {
       try await f.send(query, selected: [restored], cloud: false)
       XCTAssertTrue(f.message.answer.contains("Можно входить."), f.message.answer)
-      XCTAssertFalse(f.message.answer.contains("Секция семь"), f.message.answer)
+      XCTAssertFalse(f.message.answer.contains("Секция семь"), "Фрагмент за пределами выделения попал в сводку" + " · " + f.message.answer)
       XCTAssertFalse(f.message.answer.contains("Код 511"), f.message.answer)
       XCTAssertTrue(f.message.citations.allSatisfy { $0.recordingFragment == "quote" })
       XCTAssertEqual(f.message.selectedSources, [restored])
@@ -271,7 +271,7 @@ import XCTest
     part.segmentKey = "text#1"
     try await f.send("Дай сводку по проекту", selected: [line, part], cloud: false)
     XCTAssertNil(f.message.status)
-    XCTAssertEqual(f.message.citations.map(\.segmentKey), ["text#1", "text#1"])
+    XCTAssertEqual(f.message.citations.map(\.segmentKey), ["text#1", "text#1"], "Обе ссылки должны вести к выбранным фрагментам")
     XCTAssertEqual(f.message.citations.first?.stamp, "03:09")
     XCTAssertEqual(f.message.citations.last?.localRevision, doc.revision)
     XCTAssertTrue(f.message.answer.contains("Обновлю баннер"))
@@ -305,7 +305,7 @@ import XCTest
     XCTAssertEqual(brief.refs.count, 11)
     brief.row("Сравнение", "Нужны обе ссылки", [links[11], links[12]])
     XCTAssertEqual(brief.lines.count, 11)
-    XCTAssertEqual(brief.refs, Array(links.prefix(11)))
+    XCTAssertEqual(brief.refs, Array(links.prefix(11)), "Пара ссылок не должна выходить за общий лимит")
     XCTAssertTrue(brief.limited)
     brief.row("Последний", "Совпадающая и новая ссылка", [links[0], links[11]])
     XCTAssertEqual(brief.refs, Array(links.prefix(12)))
@@ -349,6 +349,9 @@ import XCTest
       _ = try await run.runCloud(approved: [f.m.uid])
       XCTFail("Один и тот же запрос был отправлен повторно")
     } catch { XCTAssertEqual(error as? AgentFailure, .restricted) }
+    XCTAssertThrowsError(try run.permit.consume([f.m.uid]), "Разрешение на отправку можно использовать только один раз") {
+      XCTAssertEqual($0 as? AgentFailure, .restricted)
+    }
     XCTAssertEqual(f.calls, 1)
   }
 }

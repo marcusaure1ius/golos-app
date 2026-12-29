@@ -14,7 +14,7 @@ import XCTest
     try await f.send(AgentFixture.compare, cloud: false)
     let drafts = try XCTUnwrap(f.review?.edits.map(\.draft), f.message.answer)
     XCTAssertEqual(Set(drafts.map(\.title)), ["Подготовить релиз 2.1", "Подготовить релиз 2.2",
-      "Обновить схему 3.4", "Согласовать бюджет 2.05"])
+      "Обновить схему 3.4", "Согласовать бюджет 2.05"], "Номер версии нельзя интерпретировать как срок или отбросить")
     XCTAssertEqual(drafts.filter { $0.due != TaskDeadline.none }.map(\.title), ["Обновить схему 3.4"])
     XCTAssertEqual(drafts.first(where: { $0.title == "Обновить схему 3.4" })?.due,
                    TaskDeadline.string(try XCTUnwrap(TaskDeadline.date("2028-02-02"))))
@@ -75,7 +75,7 @@ import XCTest
         let text = "Подготовлю договор " + due + ".\nЗадача подготовить договор " + outcome + "."
         f.m.meetings = [.init(name: "Договор", text: text)]
         let scan = try await f.m.analyzeProject()
-        XCTAssertTrue(scan.rows.isEmpty, text)
+        XCTAssertTrue(scan.rows.isEmpty, "Закрытое поручение с датой не должно возвращаться во входящие" + " · " + text)
         try await f.send(AgentFixture.compare, cloud: false)
         XCTAssertNil(f.review, text + "\n" + f.message.answer)
         let other = AgentFixture()
@@ -149,7 +149,7 @@ import XCTest
       f.m.meetings = [Minutes(name: "Длинная", text: transcript.joined(separator: "\n"))]
       try await f.send(AgentFixture.compare, cloud: false)
       XCTAssertNil(f.message.status, f.message.answer)
-      XCTAssertEqual(f.review?.edits.count ?? 0, count == 3_000 ? 1 : 0, f.message.answer)
+      XCTAssertEqual(f.review?.edits.count ?? 0, count == 3_000 ? 1 : 0, "Последняя строка отменяет поручение за границей окна чтения" + " · " + f.message.answer)
       if count == 3_001 { XCTAssertTrue(f.message.detail?.contains("частично") == true) }
     }
   }

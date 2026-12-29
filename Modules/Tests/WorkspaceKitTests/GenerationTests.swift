@@ -78,7 +78,7 @@ import XCTest
     XCTAssertEqual(request.passages, [
       .document(x.file, fragment: "C9"),
       .recording(id: event.id, start: 17.1, lineDigest: WorkspaceMemory.lineDigest("Здесь остановка."), fragment: "call-3")
-    ])
+    ], "В запрос к модели должны попасть только указанные фрагменты")
     XCTAssertEqual(x.sent, 0)
   }
 

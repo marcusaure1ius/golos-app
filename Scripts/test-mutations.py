@@ -16,70 +16,98 @@ from test_log_checks import interrupted
 
 ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
-# One deliberate defect, one independent observable consequence, one test.
+# Defect, test, and the expected XCTest diagnostic for that specific contract.
 DEFECTS = [
     ("InboxActivity", "fresh.rows.contains(row), owner.canCite(row.links)", "owner.canCite(row.links)",
-     "ProactiveInboxTests.testMemoryWithdrawalDuringReadInvalidatesTheOldQuoteAndDoesNotMarkItRead"),
+     "ProactiveInboxTests.testMemoryWithdrawalDuringReadInvalidatesTheOldQuoteAndDoesNotMarkItRead",
+     "Из входящих открыли отозванный фрагмент"),
     ("InboxActivity", "(offer == nil || snapshot.memoryRevision == fresh.memoryRevision)",
      "snapshot.memoryRevision == fresh.memoryRevision",
-     "ProactiveInboxTests.testFirstClickDuringSlowMemoryRefreshChecksTheExactLiveQuote"),
+     "ProactiveInboxTests.testFirstClickDuringSlowMemoryRefreshChecksTheExactLiveQuote",
+     "Первый переход к неизменённой реплике отклонён"),
     ("ConstanceReplica", "peer == nil, boundIDs.contains(ack.id)", "peer == nil, !boundIDs.contains(ack.id)",
-     "ConstanceSyncTests.testRestoringALateMarkerCannotClaimAnAlreadyImportedRemoteIDTwice"),
+     "ConstanceSyncTests.testRestoringALateMarkerCannotClaimAnAlreadyImportedRemoteIDTwice",
+     "Возврат метки не должен блокировать сверку"),
     ("InsightScan", "guard host?.m.inbox == true, linked, let snapshot = insights,",
      "guard host?.m.inbox == false, linked, let snapshot = insights,",
-     "ProactiveInboxTests.testReopeningInboxAfterAnotherProjectEditedMemoryRevalidatesBeforeFirstClick"),
+     "ProactiveInboxTests.testReopeningInboxAfterAnotherProjectEditedMemoryRevalidatesBeforeFirstClick",
+     "После перехода во входящие нужна актуальная версия памяти"),
     ("Library", "    url = location\n    #if UITEST", "    url = location ?? WorkspaceStorage.defaultFile\n    #if UITEST",
-     "WorkspaceDurabilityTests.testImplicitWorkspaceNeverLoadsOrSavesAnyProfile"),
+     "WorkspaceDurabilityTests.testImplicitWorkspaceNeverLoadsOrSavesAnyProfile",
+     "An implicit workspace opened a disk profile"),
     ("ProjectBrief", "rows.first(where: { link.includesPassage($0.source) })", "rows.first",
-     "ProjectBriefTests.testBriefHonorsOnlyThePinnedTranscriptLineAndLocalFileParagraph"),
+     "ProjectBriefTests.testBriefHonorsOnlyThePinnedTranscriptLineAndLocalFileParagraph",
+     "Обе ссылки должны вести к выбранным фрагментам"),
     ("Generation", "passages: passages,", "passages: [],",
-     "GenerationTests.testServerQuestionRetainsSelectedDocumentAndTranscriptPassage"),
+     "GenerationTests.testServerQuestionRetainsSelectedDocumentAndTranscriptPassage",
+     "В запрос к модели должны попасть только указанные фрагменты"),
     ("Recordings", "required: topic, selected: turn.targets.first", "required: topic, selected: nil",
-     "ProjectBriefTests.testDirectPhraseLookupCannotQuoteTheRecordingLineNextToThePin"),
+     "ProjectBriefTests.testDirectPhraseLookupCannotQuoteTheRecordingLineNextToThePin",
+     "Нельзя цитировать соседнюю реплику вне выделения"),
     ("Assistant", "previous.citations.isEmpty ? previousScope : previous.citations", "previous.citations.isEmpty ? previous.files : previous.citations",
-     "ProjectBriefTests.testEmptySecondAnswerCannotWidenTheNextFollowUp"),
+     "ProjectBriefTests.testEmptySecondAnswerCannotWidenTheNextFollowUp",
+     "Пустой ответ не должен расширять область следующего вопроса"),
     ("TranscriptMatches", "text: excerpt ?? line.text", "text: line.text",
-     "ProjectBriefTests.testOnlyTheSelectedSubrangeCanReachTheBriefSearchAndAgent"),
+     "ProjectBriefTests.testOnlyTheSelectedSubrangeCanReachTheBriefSearchAndAgent",
+     "Фрагмент за пределами выделения попал в сводку"),
     ("ProjectBrief", "next.count <= 12", "next.count <= 13",
-     "ProjectBriefTests.testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict"),
+     "ProjectBriefTests.testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict",
+     "Пара ссылок не должна выходить за общий лимит"),
     ("ConstanceMCP", '"create_task", args', '"create_task_bad", args',
-     "ConstanceTransportTests.testBoardCreateUpdateMoveAndDeleteFollowTheSixToolContract"),
+     "ConstanceTransportTests.testBoardCreateUpdateMoveAndDeleteFollowTheSixToolContract",
+     "Неверная команда Constance при создании задачи"),
     ("ConstanceMCP", 'response["id"] as? String == id', 'response["id"] is String',
-     "ConstanceTransportTests.testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"),
+     "ConstanceTransportTests.testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload",
+     "Accepted stale"),
     ("AnalysisCheckpoint", "try inputs.digest(access: permission, memory: revision) == run.inputDigest",
      "run.inputDigest != nil",
-     "AutomationFlowTests.testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce"),
+     "AutomationFlowTests.testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce",
+     "Результат устаревшего шага опубликован"),
     ("AgentScope", "guard !used, let access,", "guard let access,",
-     "ProjectBriefTests.testPermitRejectsExtraMissingAndReplayedConsent"),
+     "ProjectBriefTests.testPermitRejectsExtraMissingAndReplayedConsent",
+     "Разрешение на отправку можно использовать только один раз"),
     ("AgentChanges", "try recent?.check(model)", "// Ignore newer cancellations",
-     "AgentFlowTests.testReviewRequiresTheSameRecentMeetingWindow"),
+     "AgentFlowTests.testReviewRequiresTheSameRecentMeetingWindow",
+     "Изменился набор последних встреч, задачи должны остаться прежними"),
     ("AgentChanges", "model.work == before, let (i,j)", "let (i,j)",
-     "AgentFlowTests.testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview"),
+     "AgentFlowTests.testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview",
+     "Нельзя менять статус карточки, отредактированной после просмотра"),
     ("ConstanceGrant", "!rows.contains(where: { $0.policy == .denied })", "true",
-     "ConstanceSyncTests.testQuotedCardRequiresAllSourceOwnersOnPreviewAndAgainBeforeEveryWrite"),
+     "ConstanceSyncTests.testQuotedCardRequiresAllSourceOwnersOnPreviewAndAgainBeforeEveryWrite",
+     "Запрет второго владельца должен блокировать предпросмотр отправки"),
     ("ConstanceSync", "keyOwner?.reserveCatalogWrite() != false", "true",
-     "ConstanceTransportTests.testStaleWindowCannotRestoreOrEvenBrieflyRewriteARevokedCredential"),
+     "ConstanceTransportTests.testStaleWindowCannotRestoreOrEvenBrieflyRewriteARevokedCredential",
+     "Устаревшее окно записало ключ после отзыва"),
     ("ConstanceReplica", "row.needsIdentification && (present || !ignored.contains(id))", "row.needsIdentification",
-     "ConstanceSyncTests.testDeletingAnExcludedUnknownTaskUnblocksImportsAndKeepsItsLateReceipt"),
+     "ConstanceSyncTests.testDeletingAnExcludedUnknownTaskUnblocksImportsAndKeepsItsLateReceipt",
+     "Удалённая задача заблокировала получение новых карточек"),
     ("ConstanceReplica", "if let marker, let ack = byMarker[marker]", "if marker == nil, let marker, let ack = byMarker[marker]",
-     "ConstanceSyncTests.testOfflineApprovalAndLostCreateSurviveDiskRestartExactlyOnce"),
+     "ConstanceSyncTests.testOfflineApprovalAndLostCreateSurviveDiskRestartExactlyOnce",
+     "Ответ на потерянное создание должен привязаться к исходной задаче"),
     ("MeetingComparison", "!TaskDeadline.bareDecimal(tail)", "true",
-     "CommitmentRegressionTests.testReleaseNumbersRemainSeparateFromEachOtherAndFromExplicitDeadlines"),
+     "CommitmentRegressionTests.testReleaseNumbersRemainSeparateFromEachOtherAndFromExplicitDeadlines",
+     "Номер версии нельзя интерпретировать как срок или отбросить"),
     ("MeetingComparison", "outcome == .proposed && !truncated", "outcome == .proposed",
-     "CommitmentRegressionTests.testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit"),
+     "CommitmentRegressionTests.testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit",
+     "Последняя строка отменяет поручение за границей окна чтения"),
     ("InsightActions", "inboxSettings.snoozed?[id] = date", "inboxSettings.snoozed?[id] = nil",
-     "ProactiveInboxTests.testSnoozeDeclineReindexAndRestartDoNotResurfaceDismissedAdvice"),
+     "ProactiveInboxTests.testSnoozeDeclineReindexAndRestartDoNotResurfaceDismissedAdvice",
+     "Отложенное уведомление вернулось раньше срока после перезапуска"),
     ("State", r"oldValue.rules.map(\.version) != automation.rules.map(\.version)", "false",
-     "AutomationFlowTests.testDisableInvalidatesSuspendedEnableAndStalePreview"),
+     "AutomationFlowTests.testDisableInvalidatesSuspendedEnableAndStalePreview",
+     "Старое согласие повторно включило правило"),
     ("MeetingComparison", "      stripDeadline()\n    } else if cancel || completed",
      "      // Leave the date in the task name\n    } else if cancel || completed",
-     "CommitmentRegressionTests.testDatedClosureMatchesTaskBeforeOrAfterPredicateAndPreservesOtherWork"),
+     "CommitmentRegressionTests.testDatedClosureMatchesTaskBeforeOrAfterPredicateAndPreservesOtherWork",
+     "Закрытое поручение с датой не должно возвращаться во входящие"),
     ("AutomationEngine", "book.rules[i].mode = mode", "book.rules[i].mode = .active",
-     "AutomationFlowTests.testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary"),
+     "AutomationFlowTests.testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary",
+     "Во время паузы встреча не должна запускать сценарий"),
 ]
 
 
-def matches_result(log, code, tests, expect_failure):
+def matches_result(log, code, tests, reason=None):
+    expect_failure = reason is not None
     # A watchdog error is a failed experiment, even if an assertion fired
     # before the guard noticed the filesystem change.
     if code != (1 if expect_failure else 0) or not log.rstrip().endswith(f"GOLOS_TEST_HOME_GUARD_OK exit={code}"):
@@ -113,25 +141,32 @@ def matches_result(log, code, tests, expect_failure):
         opening, closing = f"Test Case '{ident}' started.", f"Test Case '{ident}' {status} ("
         if body.count(opening) != 1 or closing not in body or body.index(opening) >= body.index(closing):
             return False
-    return not expect_failure or all(
-        any(ident in line and "error:" in line and re.search(r"\bXCT(Assert\w*|Fail|Unwrap)\b|\] : failed - ", line)
-            for line in body.split(f"Test Case '{ident}' started.")[1].split(f"Test Case '{ident}' failed (")[0].splitlines())
-        for ident, _ in expected
-    )
+    if not expect_failure:
+        return True
+    # A test often contains many assertions, including setup checks. Only
+    # count the failure of the contract named by this particular experiment.
+    if len(expected) != 1:
+        return False
+    ident, _ = next(iter(expected))
+    output = body.split(f"Test Case '{ident}' started.")[1].split(f"Test Case '{ident}' failed (")[0]
+    diagnostic = re.compile(r"(?m)^.*?\.swift:\d+(?::\d+)?: error: " + re.escape(ident) +
+                            r" : (?:XCT(?:Assert\w*|Fail|Unwrap) )?failed(?:[: ].*?)? - " +
+                            re.escape(reason) + r"(?:[: ·].*)?$")
+    return diagnostic.search(output) is not None
 
 
 def verify_detector():
     probe = ["ExampleTests.testExample"]
     failure = ("Test Suite 'WorkspaceKitTests.xctest' started at 10:00.\n"
                "Test Case '-[WorkspaceKitTests.ExampleTests testExample]' started.\n"
-               "error: -[WorkspaceKitTests.ExampleTests testExample] : XCTAssertEqual failed\n"
+               "ExampleTests.swift:25: error: -[WorkspaceKitTests.ExampleTests testExample] : XCTAssertEqual failed: (\"3\") is not equal to (\"2\") - wrong count\n"
                "Test Case '-[WorkspaceKitTests.ExampleTests testExample]' failed (0.01 seconds).\n")
     summary = ("Test Suite 'WorkspaceKitTests.xctest' failed at 10:01.\n"
                "  Executed 1 test, with 1 failure (0 unexpected) in 0.01 seconds\n"
                "Test Suite 'Selected tests' failed at 10:01.\n")
     guard = "GOLOS_TEST_HOME_GUARD_OK exit=1\n"
     complete = failure + summary + guard
-    if not matches_result(complete, 1, probe, True):
+    if not matches_result(complete, 1, probe, "wrong count"):
         raise SystemExit("Проверка не распознала падение контрольного теста.")
     for log, code in [(failure, 1), (failure + "Ошибка изоляции\n", 1), (complete, 74),
                       (failure + guard, 1),
@@ -140,44 +175,53 @@ def verify_detector():
                       (complete.replace("0 unexpected", "1 unexpected"), 1),
                       (complete.replace("Executed 1 test", "Executed 0 tests"), 1),
                       (complete.replace("XCTAssertEqual", "build"), 1),
+                      (complete.replace("wrong count", "unrelated assertion"), 1),
+                      (complete.replace("wrong count", "unrelated assertion\nwrong count"), 1),
+                      (complete.replace("wrong count", "wrong counter"), 1),
+                      (complete.replace("ExampleTests.swift:25: ", ""), 1),
                       (complete.replace(" failed (", " skipped ("), 1),
                       (complete + "Ошибка изоляции\n", 1)]:
-        if matches_result(log, code, probe, True):
+        if matches_result(log, code, probe, "wrong count"):
             raise SystemExit("Проверка приняла незавершённый контрольный запуск.")
 
 
-def run(work, tests, expect_failure=False):
+def run(work, tests, reason=None):
     selector = "|".join(t.replace(".", "/") + "$" for t in tests)
     result = subprocess.run([sys.executable, str(ROOT.parent / "Scripts/test-modules.py"),
                              "--package-path", str(work), "--filter", selector],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=400)
     log = result.stdout
-    if not matches_result(log, result.returncode, tests, expect_failure):
+    if not matches_result(log, result.returncode, tests, reason):
         print(log[-4000:])
         raise SystemExit("Неподтверждённая проверка " + ", ".join(tests))
-    print("Обнаружена ошибка" if expect_failure else "Контрольный запуск прошёл", ", ".join(tests), flush=True)
+    if reason:
+        print("Обнаружена ошибка", tests[0], "·", reason, flush=True)
+    else:
+        print("Контрольный запуск прошёл", ", ".join(tests), flush=True)
 
 
 def main():
     verify_detector()
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 27 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+        raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"
         work.mkdir()
         for name in ["Sources", "Tests", "Evaluations"]:
             shutil.copytree(ROOT / name, work / name)
         shutil.copyfile(ROOT / "Package.swift", work / "Package.swift")
-        run(work, [test for *_, test in DEFECTS])
-        for filename, old, new, test in DEFECTS:
+        run(work, [test for *_, test, _ in DEFECTS])
+        for filename, old, new, test, reason in DEFECTS:
             path = work / "Sources" / "WorkspaceKit" / (filename + ".swift")
             original = path.read_text()
             if original.count(old) != 1:
                 raise SystemExit(f"Нужно обновить эксперимент для {filename}, изменился исходный код.")
             try:
                 path.write_text(original.replace(old, new))
-                run(work, [test], expect_failure=True)
+                run(work, [test], reason)
             finally:
                 path.write_text(original)
-        run(work, [test for *_, test in DEFECTS])
+        run(work, [test for *_, test, _ in DEFECTS])
     message = f"Тесты обнаружили {len(DEFECTS)} из {len(DEFECTS)} внесённых дефектов. До и после изменений все проверки прошли."
     print(message)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

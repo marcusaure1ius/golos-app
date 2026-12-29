@@ -171,7 +171,7 @@ import XCTest
     other.meetings.append(added)
     p.meetings.append(added)
     await l.runDueAutomations(at: now.addingTimeInterval(5))
-    XCTAssertTrue(p.automation.runs.isEmpty)
+    XCTAssertTrue(p.automation.runs.isEmpty, "Во время паузы встреча не должна запускать сценарий")
     try p.setAutomation(.meeting, mode: .active)
     for _ in 0..<3 { await l.runDueAutomations(at: now.addingTimeInterval(10)) }
     XCTAssertTrue(other.automation.runs.isEmpty)
@@ -521,7 +521,7 @@ import XCTest
     m.meetings[1].text = "02:10 Лев — Вопрос решён."
     try m.retryRun(run.id)
     await m.processAutomations()
-    XCTAssertEqual(m.automation.run(run.id)?.delivered, false)
+    XCTAssertEqual(m.automation.run(run.id)?.delivered, false, "Результат устаревшего шага опубликован")
     XCTAssertEqual(m.automation.run(run.id)?.reason, .changed)
     try await m.runAutomationNow(.meeting)
     XCTAssertEqual(m.automation.runs.count, 1)

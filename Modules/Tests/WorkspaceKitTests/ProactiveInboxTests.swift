@@ -162,7 +162,7 @@ import XCTest
     reopened.m.docs[0].revision = UUID()
     for t: TimeInterval in [100, 599, 600, 800] {
       await reopened.refreshInsights(at: now.addingTimeInterval(t), force: true)
-      XCTAssertEqual(reopened.unread, t >= 600 ? 1 : 0)
+      XCTAssertEqual(reopened.unread, t >= 600 ? 1 : 0, "Отложенное уведомление вернулось раньше срока после перезапуска")
       XCTAssertEqual(reopened.inboxSettings.declined?.count, 2)
     }
     let visible = reopened.inboxEntries.compactMap(\.insight).filter {
@@ -265,7 +265,7 @@ import XCTest
     await l.refreshInsights(at: now.addingTimeInterval(2))
     let row = try missing(l)
     XCTAssertEqual(row.id, original.id)
-    XCTAssertEqual(b.insights?.memoryRevision, "after")
+    XCTAssertEqual(b.insights?.memoryRevision, "after", "После перехода во входящие нужна актуальная версия памяти")
     let reads = await memory.reads
     XCTAssertEqual(reads, 2)
     await l.refreshInsights(at: now.addingTimeInterval(3))

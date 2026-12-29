@@ -170,7 +170,7 @@ import XCTest
     XCTAssertEqual(reopened.m.constance?.queued, 0)
     XCTAssertEqual(board.actions, ["create"])
     XCTAssertEqual(reopened.m.work.map(\.id), [1,2])
-    XCTAssertEqual(reopened.m.constance?.records[2]?.remoteID, board.rows.last?.id)
+    XCTAssertEqual(reopened.m.constance?.records[2]?.remoteID, board.rows.last?.id, "Ответ на потерянное создание должен привязаться к исходной задаче")
     XCTAssertEqual(board.rows.last?.metadata.assignee, "Оля")
   }
 
@@ -306,7 +306,7 @@ import XCTest
     let reopened = Library(location: url, knowledge: board.knowledge)
     defer { reopened.pending?.cancel() }
     for _ in 0..<2 { try await reopened.m.syncBoard(using: board) }
-    XCTAssertEqual(reopened.m.work.map(\.name), ["Смета", "Проверка доставки"])
+    XCTAssertEqual(reopened.m.work.map(\.name), ["Смета", "Проверка доставки"], "Удалённая задача заблокировала получение новых карточек")
     XCTAssertEqual(reopened.m.constance?.records[2]?.unconfirmedMarker, late.metadata.marker)
     XCTAssertNil(reopened.m.constance?.unassigned)
     board.rows.append(late)
@@ -713,7 +713,10 @@ import XCTest
     let offer = try review(m, 1)
     XCTAssertThrowsError(try m.approveBoardChange(offer))
     f.secondOwner = true
-    await failure(.restricted) { _ = try await m.boardGrant(1) }
+    do {
+      _ = try await m.boardGrant(1)
+      XCTFail("Запрет второго владельца должен блокировать предпросмотр отправки")
+    } catch { XCTAssertEqual(error as? ConstanceProblem, .restricted) }
     f.secondOwner = false
     let grant = try await m.boardGrant(1)
     XCTAssertEqual(grant?.owners.count, 1)

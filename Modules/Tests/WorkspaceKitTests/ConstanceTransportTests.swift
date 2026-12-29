@@ -85,6 +85,9 @@ private final class ConstanceWire: URLProtocol, @unchecked Sendable {
         payload = kind == "duplicate" ? "[\(project),\(project)]" : "[\(project)]"
       }
       let expected: [String:Any] = ["name": name, "arguments": arguments]
+      if kind == "create" {
+        XCTAssertEqual(params["name"] as? String, "create_task", "Неверная команда Constance при создании задачи")
+      }
       XCTAssertEqual(try JSONSerialization.data(withJSONObject: params, options: [.sortedKeys]),
                      try JSONSerialization.data(withJSONObject: expected, options: [.sortedKeys]), kind)
       var result: [String:Any] = ["content": [["type":"text","text":payload]]]
@@ -156,7 +159,7 @@ private final class ConstanceWire: URLProtocol, @unchecked Sendable {
       try await old.updateBoardKey("synthetic-key", checked: config, session: session)
       XCTFail("Окно со старой версией проекта восстановило подключение")
     } catch { XCTAssertEqual(error as? ConstanceProblem, .changed) }
-    XCTAssertEqual(board.vaultWrites, writes)
+    XCTAssertEqual(board.vaultWrites, writes, "Устаревшее окно записало ключ после отзыва")
     XCTAssertTrue(board.keys.isEmpty)
     let restarted = Library(location: url, knowledge: board.knowledge)
     defer { restarted.pending?.cancel() }

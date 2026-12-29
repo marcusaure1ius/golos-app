@@ -23,7 +23,7 @@ import XCTest
         XCTAssertEqual(f.m.work.count, before.count + 1)
         XCTAssertEqual(f.m.work.last?.name, "Подготовить макет")
       } else {
-        XCTAssertEqual(f.m.work, before, change)
+        XCTAssertEqual(f.m.work, before, "Изменился набор последних встреч, задачи должны остаться прежними" + " · " + change)
         XCTAssertTrue(f.message.agentReviewPending == true, change)
         XCTAssertNotNil(review.failed, change)
       }
@@ -154,7 +154,7 @@ import XCTest
       }
       await draft.apply(to: f.m)
       XCTAssertNotNil(draft.failed)
-      XCTAssertEqual(f.m.work[1].stage, .doing)
+      XCTAssertEqual(f.m.work[1].stage, .doing, "Нельзя менять статус карточки, отредактированной после просмотра")
     }
     let f = AgentFixture()
     try await f.send("Закрой задачу T-2", cloud: false)
