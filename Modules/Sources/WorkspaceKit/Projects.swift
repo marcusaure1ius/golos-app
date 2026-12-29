@@ -186,6 +186,7 @@ struct Inbox: View {
   @Environment(Model.self) var m
   let nav: Bool
   @State var archived = false
+  @State var deferred = false
   var body: some View {
     VStack(spacing: 0) {
       HStack {
@@ -199,15 +200,18 @@ struct Inbox: View {
         if !archived, library.unread > 0 {
           Button("Прочитать все") { library.readAll() }.padding(7).hover()
         }
-        Button(archived ? "Входящие" : "Архив") { archived.toggle() }.padding(7).hover()
+        Button(archived ? "Входящие" : "Архив") { deferred = false; archived.toggle() }.padding(7).hover()
         Icon("sidebar.right", m.right ? "Скрыть панель" : "Показать панель") { m.toggleRight() }
       }.bar()
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           Text("Все проекты").font(.system(size: 13)).foregroundStyle(UI.muted)
-          Text(archived ? "Архив" : "Сообщения от Голоса").font(.system(size: 23, weight: .semibold))
-          let rows = library.inboxEntries.filter { library.inboxSettings.archived.contains($0.id) == archived }
-          if rows.isEmpty && !library.projects.contains(where: { project in project.letters.contains { $0.dismissed == archived } }) {
+          let waiting = library.allInboxEntries.filter { (library.inboxSettings.snoozed?[$0.id] ?? .distantPast) > library.inboxTime }
+          InboxHeading(archived: archived, deferred: $deferred, count: waiting.count)
+          let rows = deferred ? waiting : library.inboxEntries.filter { library.inboxSettings.archived.contains($0.id) == archived }
+          if rows.isEmpty && deferred {
+            Text("Нет отложенных предложений.").foregroundStyle(UI.muted)
+          } else if rows.isEmpty && !library.projects.contains(where: { project in project.letters.contains { $0.dismissed == archived } }) {
             Text(archived ? "Архив пуст" : "Новых сообщений нет.").foregroundStyle(UI.muted)
             if !archived {
               Button("Настроить уведомления") { m.browse(.preferences(.notifications)) }
@@ -216,10 +220,10 @@ struct Inbox: View {
           }
           ForEach(rows) { entry in
             Rule()
-            InboxRow(entry: entry, archived: archived)
+            InboxRow(entry: entry, archived: archived, deferred: deferred)
           }
-          ForEach(library.projects, id: \.uid) { project in
-            messages(project)
+          if !deferred {
+            ForEach(library.projects, id: \.uid) { project in messages(project) }
           }
         }.frame(maxWidth: 736, alignment: .leading).padding(25).frame(maxWidth: .infinity)
       }

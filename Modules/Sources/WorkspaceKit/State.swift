@@ -154,6 +154,10 @@ struct Conversation: Identifiable, Codable {
   var preview: LocalDoc?
   var previewLink: Attachment?
   var knowledge: WorkspaceKnowledge?
+  var insights: InsightScan?
+  var scanningInsights = false
+  var insightError: InsightProblem?
+  var nextInsightScan: Date?
   var constance: ConstanceReplica? { didSet { save?() } }
   var priorBoards: [ConstanceReplica] = [] { didSet { save?() } }
   var synchronizing = false

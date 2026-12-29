@@ -1,0 +1,43 @@
+import XCTest
+@testable import WorkspaceKit
+
+@MainActor final class CommitmentRegressionTests: XCTestCase {
+  func testNegationHomonymsCompletedAndThirdMentionOfCancelledWork() async throws {
+    let f = AgentFixture()
+    f.m.meetings = [Minutes(name: "Решения", text: """
+    00:01 Ирина — Задачу обновить баннер отменили.
+    00:02 Ирина — Обновлю баннер.
+    00:03 Ирина — Обновлю баннер.
+    00:04 Пётр — Подготовлю отчёт об отмене поездки.
+    00:05 Вера — Не буду отправлять ведомость.
+    00:06 Юля — Проверю данные.
+    00:07 Марат — Если успею, согласую акт.
+    00:08 Нина — Договорились не отправлять письмо.
+    00:09 Нина — Возможно, покажу прототип.
+    00:10 Олег — Он просил меня сказать «Проверю смету».
+    00:11 Ирина — Проверить лимит уже не нужно.
+    00:12 Ирина — Проверю лимит.
+    """)]
+    try await f.send(AgentFixture.compare, cloud: false)
+    XCTAssertNil(f.message.status, f.message.answer)
+    let changes = f.review?.edits.map { $0.draft.title } ?? []
+    XCTAssertEqual(changes, ["Подготовить отчёт об отмене поездки"], f.message.answer)
+    XCTAssertEqual(f.review?.edits.first?.draft.assignee, "Пётр")
+    XCTAssertEqual(f.review?.edits.first?.draft.links.first?.stamp, "00:04")
+    XCTAssertEqual(f.m.work.count, 2)
+  }
+
+  func testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit() async throws {
+    for count in [3_000, 3_001] {
+      let f = AgentFixture()
+      var transcript = ["00:01 Анна — Подготовлю договор."]
+      transcript += [String](repeating: "Далее по повестке.", count: 2_999)
+      if count > 3_000 { transcript.append("Задачу подготовить договор отменили.") }
+      f.m.meetings = [Minutes(name: "Длинная", text: transcript.joined(separator: "\n"))]
+      try await f.send(AgentFixture.compare, cloud: false)
+      XCTAssertNil(f.message.status, f.message.answer)
+      XCTAssertEqual(f.review?.edits.count ?? 0, count == 3_000 ? 1 : 0, f.message.answer)
+      if count == 3_001 { XCTAssertTrue(f.message.detail?.contains("частично") == true) }
+    }
+  }
+}

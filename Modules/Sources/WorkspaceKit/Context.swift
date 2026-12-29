@@ -6,7 +6,7 @@ enum Removal: Identifiable {
   case task(Int)
   var id: String { String(describing: self) }
 }
-struct Minutes: Codable, Identifiable {
+struct Minutes: Codable, Identifiable, Equatable, Sendable {
   var id = UUID()
   var name: String, text: String
   var date = Date()

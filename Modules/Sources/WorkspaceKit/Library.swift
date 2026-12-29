@@ -277,6 +277,8 @@ struct Snapshot: Codable {
     schedule()
   }
   var recordingActivity = [WorkspaceRecordingUpdate]()
+  var inboxTime = Date()
+  var inboxFeedback: String?
   var inboxSettings = InboxSettings() { didSet { schedule() } }
   var today = TaskDeadline.calendar.startOfDay(for: Date())
   func updateDay(_ now: Date = Date()) {

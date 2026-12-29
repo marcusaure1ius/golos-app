@@ -37,6 +37,7 @@ final class WorkspaceLifetime {
         if library?.projects.contains(where: { $0.constance?.periodic == true }) == true {
           await library?.refreshBoards()
         }
+        await library?.refreshInsights()
         do { try await Task.sleep(for: refreshInterval) } catch { return }
       }
     }

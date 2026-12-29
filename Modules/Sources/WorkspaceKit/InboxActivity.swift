@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum InboxID: Hashable, Codable {
+  case insight(project: UUID, key: String)
   case deadline(project: UUID, task: Int, day: String, late: Bool)
   case recording(String)
   case folder(project: UUID, url: URL, problem: FolderProblem)
@@ -9,6 +10,7 @@ enum InboxID: Hashable, Codable {
 extension InboxID {
   func matches(_ link: Attachment) -> Bool {
     switch self {
+    case .insight(let project, _): return link.ownerID == nil || link.ownerID == project
     case .deadline(let project, let task, _, _):
       return link.taskID == task && (link.ownerID == nil || link.ownerID == project)
     case .recording(let id): return link.recordingID == id
@@ -57,6 +59,12 @@ extension Model {
     guard let id = thread.alertID else { return thread.alertText }
     guard thread.attachments.contains(where: id.matches) else { return nil }
     switch id {
+    case .insight(let project, let key):
+      guard uid == project, host?.inboxSettings.suggestions != false, let insights, insights.matches(self),
+            let original = insights.rows.first(where: { $0.id == key }), original.discussion == thread.alertText,
+            original.links.allSatisfy({ link in thread.attachments.contains { $0.identity == link.identity } }),
+            canCite(original.links) else { return nil }
+      return thread.alertText
     case .deadline(let project, let task, let day, let late):
       guard project == uid, let item = work.first(where: { $0.id == task }) else { return nil }
       let heading: String
@@ -76,6 +84,10 @@ extension Model {
 }
 
 struct InboxSettings: Codable {
+  var suggestions: Bool?
+  var snoozed: [InboxID:Date]?
+  var accepted: Set<InboxID>?
+  var declined: Set<InboxID>?
   var deadlines = true
   var meetings = true
   var folders = true
@@ -92,6 +104,7 @@ struct InboxEntry: Identifiable {
   let text: String
   let label: String
   let reference: Attachment?
+  var insight: ProjectInsight?
 }
 
 extension Library {
@@ -106,9 +119,23 @@ extension Library {
   }
 
   var inboxEntries: [InboxEntry] {
+    let until = inboxSettings.snoozed ?? [:]
+    return allInboxEntries.filter { until[$0.id, default: .distantPast] <= inboxTime }
+  }
+
+  var allInboxEntries: [InboxEntry] {
+    var suggestions = [InboxEntry]()
     var tasks: [(Date, InboxEntry)] = []
     var folders = [InboxEntry]()
     for item in projects where !item.demo {
+      if inboxSettings.suggestions != false, let scan = item.insights, scan.matches(item) {
+        for insight in scan.rows {
+          let id = InboxID.insight(project: item.uid, key: insight.id)
+          if inboxSettings.accepted?.contains(id) == true { continue }
+          suggestions.append(InboxEntry(id: id, owner: item, title: insight.title, text: insight.reason,
+                        label: "Проверить", reference: insight.links.first, insight: insight))
+        }
+      }
       if inboxSettings.deadlines {
         for task in item.work where task.stage != .done && task.due != TaskDeadline.none {
           guard let day = TaskDeadline.date(task.due, now: today), day <= today else { continue }
@@ -129,7 +156,7 @@ extension Library {
         }
       }
     }
-    var output = tasks.sorted { $0.0 > $1.0 }.map(\.1) + folders
+    var output = suggestions + tasks.sorted { $0.0 > $1.0 }.map(\.1) + folders
     if inboxSettings.meetings, let previous = inboxSettings.priorRecordings {
       var seen = previous
       for item in recordingActivity.sorted(by: { $0.recording.date > $1.recording.date }) {
@@ -148,10 +175,12 @@ extension Library {
   /// Drop stale task and path markers after removal or recovery. Retain marks
   /// for archived projects, disabled filters and temporarily unavailable recordings.
   func pruneInbox() {
-    if inboxSettings.read.isEmpty && inboxSettings.archived.isEmpty { return }
+    if inboxSettings.read.isEmpty && inboxSettings.archived.isEmpty &&
+       inboxSettings.accepted?.isEmpty != false && inboxSettings.snoozed?.isEmpty != false { return }
     let all = projects + archived
     func keep(_ id: InboxID) -> Bool {
       switch id {
+      case .insight(let project, _): return all.contains { $0.uid == project }
       case .deadline(let project, let task, let due, _):
         return all.first(where: { $0.uid == project })?.work.contains {
           $0.id == task && $0.due == due && $0.stage != .done
@@ -163,10 +192,15 @@ extension Library {
       case .recording: return true
       }
     }
-    let old = inboxSettings.read.union(inboxSettings.archived).filter { !keep($0) }
+    let saved = inboxSettings.read.union(inboxSettings.archived).union(inboxSettings.accepted ?? [])
+      .union(inboxSettings.declined ?? []).union((inboxSettings.snoozed ?? [:]).keys)
+    let old = saved.filter { !keep($0) }
     if !old.isEmpty {
       inboxSettings.read.subtract(old)
       inboxSettings.archived.subtract(old)
+      inboxSettings.declined?.subtract(old)
+      inboxSettings.accepted?.subtract(old)
+      for id in old { inboxSettings.snoozed?[id] = nil }
     }
   }
 
@@ -182,6 +216,12 @@ extension Library {
 
   func openEntry(_ id: InboxID, discuss: Bool = false) {
     guard let entry = inboxEntries.first(where: { $0.id == id }) else { return }
+    if let insight = entry.insight {
+      guard !inboxSettings.archived.contains(id) else { return }
+      if discuss { try? discussInsight(insight) }
+      else if let owner = entry.owner, let link = insight.links.first { visit(owner) { owner.view(link) } }
+      return
+    }
     if let project = entry.owner, let link = entry.reference {
       if case .recording(let key) = id, !project.recordings.contains(where: { $0.id == key }) {
         m.warning = "Встреча изменилась. Обнови список встреч."
@@ -212,6 +252,7 @@ struct InboxRow: View {
   @Environment(Library.self) var library
   let entry: InboxEntry
   let archived: Bool
+  var deferred = false
 
   var body: some View {
     let id = entry.id
@@ -221,18 +262,28 @@ struct InboxRow: View {
         GlyphLabel(entry.owner.map { library.projectLabel($0) } ?? "Без проекта", systemImage: "folder")
           .lineLimit(1).truncationMode(.middle).foregroundStyle(UI.muted)
         Spacer()
+        if deferred {
+          Button("Вернуть") { library.returnEntry(id) }.buttonStyle(Pill())
+        } else {
         Icon(read ? "envelope" : "envelope.open", read ? "Отметить непрочитанным" : "Отметить прочитанным") {
           if read { library.inboxSettings.read.remove(id) } else { library.inboxSettings.read.insert(id) }
         }
         Icon(archived ? "tray" : "archivebox", archived ? "Вернуть во входящие" : "В архив") {
-          if archived { library.inboxSettings.archived.remove(id) } else { library.inboxSettings.archived.insert(id) }
+          if archived { library.returnEntry(id) } else { library.inboxSettings.archived.insert(id) }
+        }
         }
       }
       HStack(spacing: 7) {
-        if !read { Circle().fill(UI.blue).frame(width: 7, height: 7).accessibilityLabel("Не прочитано") }
+        if !read && !deferred { Circle().fill(UI.blue).frame(width: 7, height: 7).accessibilityLabel("Не прочитано") }
         Text(entry.title).font(.system(size: 16, weight: .semibold))
       }
       Text(entry.text).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
+      if deferred, let date = library.inboxSettings.snoozed?[id] {
+        Text("Вернётся " + date.formatted(.dateTime.locale(Locale(identifier: "ru_RU")).day().month(.wide).hour().minute()))
+          .font(.system(size: 13)).foregroundStyle(UI.muted)
+      } else if let insight = entry.insight, let owner = entry.owner {
+        InsightButtons(row: insight, owner: owner, archived: archived)
+      } else {
       HStack(spacing: 8) {
         Button { library.openEntry(id) } label: {
           Text(entry.label).padding(6).hover()
@@ -241,6 +292,7 @@ struct InboxRow: View {
           Button { library.openEntry(id, discuss: true) } label: { Text("Обсудить").padding(6).hover() }
         }
       }.font(.system(size: 14)).padding(.leading, -6).foregroundStyle(UI.blue)
+      }
     }.padding(.vertical, 1)
   }
 }
@@ -253,6 +305,10 @@ struct InboxPreferences: View {
       Text("Во «Входящих»").font(.system(size: 16, weight: .semibold))
       Text("События из всех проектов видны только в приложении.").foregroundStyle(UI.muted).font(.system(size: 14))
       VStack(spacing: 0) {
+        option("Поручения и расхождения в проектах", Binding(
+          get: { library.inboxSettings.suggestions != false },
+          set: { library.enableInsights($0) }))
+        Rule()
         option("Задачи на сегодня и просроченные задачи", $library.inboxSettings.deadlines)
         Rule()
         option("Новые расшифровки встреч", $library.inboxSettings.meetings)

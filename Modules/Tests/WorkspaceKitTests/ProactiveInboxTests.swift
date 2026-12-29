@@ -1,0 +1,174 @@
+import Foundation
+import XCTest
+@testable import WorkspaceKit
+
+@MainActor final class ProactiveInboxTests: XCTestCase {
+  private let now = Date(timeIntervalSince1970: 1_797_800_000)
+  private func workspace(at url: URL? = nil) -> Library {
+    let host = Library(location: url)
+    host.projects = [Model.empty(name: "Маяк"), Model.empty(name: "Маяк")]
+    for p in host.projects { host.wire(p) }
+    return host
+  }
+  private func seed(_ m: Model) {
+    m.meetings = [Minutes(name: "Встреча", text: """
+      01:10 Лена — Проверю сборку.
+      01:18 Аня — Решили: лимит заявок равен 21.
+      01:55 Аня — Отправлю протокол.
+      02:09 Лена — Задачу отправить протокол отменили.
+      02:22 Антон — Согласую макет.
+      02:25 Антон — Не буду согласовывать бюджет.
+      02:26 Антон — Может быть, соберу архив.
+      02:30 Сергей — Если успею, подготовлю отчёт.
+      """, date: now)]
+    m.work = [Work(id: 11, name: "Согласовать макет", stage: .done),
+              Work(id: 12, name: "Бюджет", note: "Лимит заявок равен 15.")]
+    m.docs = [.init(url: URL(fileURLWithPath: "/virtual/a.txt"), text: "Условия\nЛимит заявок равен 12.", status: "Готово")]
+  }
+  private func missing(_ host: Library) throws -> ProjectInsight {
+    try XCTUnwrap(host.inboxEntries.compactMap(\.insight).first { if case .missing = $0.kind { return true }; return false })
+  }
+  private func rejected(_ host: Library, _ row: ProjectInsight, _ reason: InsightProblem = .stale) async {
+    do { _ = try await host.confirmInsight(row); XCTFail("Устаревшее предложение принято") }
+    catch { XCTAssertEqual(error as? InsightProblem, reason) }
+  }
+
+  func testSameNamesCrossProjectCountExcerptsAndDiscussRetainsBothOriginalSources() async throws {
+    let l = workspace()
+    defer { l.pending?.cancel() }
+    let a = l.projects[0], b = l.projects[1]
+    seed(b)
+    b.threads[0].draft = "Свой черновик"
+    a.work = [.init(id: 1, name: "Проверить сборку", stage: .done)]
+    a.meetings = [.init(name: "Встреча", text: "Решили: лимит заявок равен 8888.")]
+    await l.refreshInsights(at: now)
+    XCTAssertTrue(l.m === a)
+    XCTAssertEqual(l.unread, 3)
+    XCTAssertEqual(l.inboxEntries.count, 3)
+    XCTAssertTrue(l.inboxEntries.allSatisfy { $0.owner === b })
+    let row = try missing(l)
+    XCTAssertEqual(row.title, "Нет задачи · Проверить сборку")
+    XCTAssertFalse(row.discussion.contains("8888"))
+    let conflict = try XCTUnwrap(l.inboxEntries.compactMap(\.insight).first { $0.links.contains(where: \.fromIndex) })
+    XCTAssertEqual(conflict.evidence.count, 2)
+    XCTAssertEqual(conflict.links.first?.stamp, "01:18")
+    XCTAssertEqual(conflict.links.last?.segmentKey, "text#1")
+    XCTAssertTrue(conflict.discussion.contains("21"))
+    XCTAssertTrue(conflict.discussion.contains("12"))
+    XCTAssertFalse(conflict.discussion.contains("8888"))
+    try l.discussInsight(conflict)
+    try l.discussInsight(conflict)
+    XCTAssertTrue(l.m === b)
+    XCTAssertEqual(b.threads.count, 2)
+    XCTAssertEqual(b.threads[0].draft, "Свой черновик")
+    XCTAssertEqual(b.threads[b.current].attachments, conflict.links)
+    XCTAssertEqual(b.notice(for: b.threads[b.current]), conflict.discussion)
+    XCTAssertEqual(l.unread, 2)
+    b.docs[0].text = "Лимит заявок равен 21."
+    XCTAssertNil(b.notice(for: b.threads[b.current]))
+    await rejected(l, conflict)
+    await l.refreshInsights(at: now, force: true)
+    XCTAssertEqual(l.unread, 2)
+  }
+
+  func testSnoozeDeclineReindexAndRestartDoNotResurfaceDismissedAdvice() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "app.json")
+    let host = workspace(at: url)
+    defer { host.pending?.cancel() }
+    let m = host.m
+    seed(m)
+    await host.refreshInsights(at: now, force: true)
+    let row = try missing(host)
+    let id = InboxID.insight(project: m.uid, key: row.id)
+    for entry in host.inboxEntries where entry.id != id { host.decline(entry.id) }
+    host.snooze(id, until: now.addingTimeInterval(600))
+    XCTAssertEqual(host.unread, 0)
+    await rejected(host, row)
+    XCTAssertTrue(host.persist())
+    let reopened = Library(location: url)
+    defer { reopened.pending?.cancel() }
+    reopened.m.docs[0].revision = UUID()
+    for t: TimeInterval in [100, 599, 600, 800] {
+      await reopened.refreshInsights(at: now.addingTimeInterval(t), force: true)
+      XCTAssertEqual(reopened.unread, t >= 600 ? 1 : 0)
+      XCTAssertEqual(reopened.inboxSettings.declined?.count, 2)
+    }
+    XCTAssertEqual(try missing(reopened).id, row.id)
+    reopened.decline(id)
+    await rejected(reopened, row)
+    reopened.returnEntry(id)
+    XCTAssertEqual(reopened.unread, 1)
+    reopened.enableInsights(false)
+    XCTAssertEqual(reopened.unread, 0)
+    XCTAssertNil(reopened.m.insights)
+    await rejected(reopened, row)
+  }
+
+  func testTwoSimultaneousAcceptsWriteOneCardAndOneReceiptAcrossRestart() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "app.json")
+    let l = workspace(at: url)
+    defer { l.pending?.cancel() }
+    let m = l.m
+    seed(m)
+    await l.refreshInsights(at: now)
+    let row = try missing(l)
+    let other = Task { try? await l.confirmInsight(row) }
+    let one = try? await l.confirmInsight(row)
+    let two = await other.value
+    XCTAssertEqual([one, two].compactMap { $0 }, [13])
+    XCTAssertEqual(m.work.count, 3)
+    XCTAssertEqual(m.work.last?.who, "Лена")
+    XCTAssertEqual(m.work.last?.links?.first?.stamp, "01:10")
+    XCTAssertEqual(m.work.last?.stage, .planned)
+    XCTAssertEqual(l.inboxSettings.accepted?.count, 1)
+    let reopened = Library(location: url)
+    defer { reopened.pending?.cancel() }
+    await reopened.refreshInsights(force: true)
+    await rejected(reopened, row)
+    XCTAssertEqual(reopened.m.work.map(\.id), [11,12,13])
+    reopened.m.eraseTask(13)
+    await reopened.refreshInsights(force: true)
+    XCTAssertNil(reopened.inboxEntries.first { $0.insight?.id == row.id })
+  }
+
+  func testChangedMeetingRevocationAndWriteConflictBlockCreation() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "app.json")
+    let l = workspace(at: url)
+    defer { l.pending?.cancel() }
+    let m = l.m
+    seed(m)
+    await l.refreshInsights(at: now)
+    let row = try missing(l)
+    m.meetings[0].text += "\nЗадачу проверить сборку отменили."
+    await rejected(l, row)
+    await l.refreshInsights(force: true)
+    XCTAssertFalse(l.inboxEntries.contains { $0.insight?.id == row.id })
+    seed(m)
+    await l.refreshInsights(force: true)
+    let new = try missing(l)
+    XCTAssertTrue(l.persist())
+    try Data("peer".utf8).write(to: url)
+    await rejected(l, new, .storage)
+    XCTAssertEqual(m.work.count, 2)
+    XCTAssertTrue(l.inboxSettings.accepted?.isEmpty != false)
+    XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "peer")
+  }
+
+  func testWithdrawnPassagesAndForeignMemoryCannotBeUsedEvenIfTheTextStillMatches() async throws {
+    let f = AgentFixture()
+    f.connect(corrected: true)
+    f.m.meetings = [.init(name: "Лимиты", text: "Решили: лимит заявок равен 21.")]
+    let report = try await f.m.analyzeProject()
+    XCTAssertTrue(report.rows.isEmpty)
+    XCTAssertEqual(f.calls, 0)
+    f.m.wasLinked = true
+    f.m.linked = false
+    do { _ = try await f.m.analyzeProject(); XCTFail() } catch { XCTAssertEqual(error as? InsightProblem, .denied) }
+  }
+}
