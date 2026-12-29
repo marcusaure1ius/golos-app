@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Demonstrate that a broken production invariant causes its regression test to fail.
+
+A compile failure, test crash, skipped case, timeout or filter matching nothing
+is a failure of this experiment. Never mutate the checkout or the installed app.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1] / "Modules"
+
+# One deliberate defect, one independent observable consequence, one test.
+DEFECTS = [
+    ("AgentScope", "guard !used, let access,", "guard let access,",
+     "ProjectBriefTests.testPermitRejectsExtraMissingAndReplayedConsent"),
+    ("AgentChanges", "model.work == before, let (i,j)", "let (i,j)",
+     "AgentFlowTests.testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview"),
+    ("ConstanceGrant", "!rows.contains(where: { $0.policy == .denied })", "true",
+     "ConstanceSyncTests.testQuotedCardRequiresAllSourceOwnersOnPreviewAndAgainBeforeEveryWrite"),
+    ("ConstanceReplica", "if let marker, let ack = byMarker[marker]", "if marker == nil, let marker, let ack = byMarker[marker]",
+     "ConstanceSyncTests.testOfflineApprovalAndLostCreateSurviveDiskRestartExactlyOnce"),
+    ("MeetingComparison", "outcome == .proposed && !truncated", "outcome == .proposed",
+     "CommitmentRegressionTests.testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit"),
+    ("InsightActions", "inboxSettings.snoozed?[id] = date", "inboxSettings.snoozed?[id] = nil",
+     "ProactiveInboxTests.testSnoozeDeclineReindexAndRestartDoNotResurfaceDismissedAdvice"),
+    ("AutomationEngine", "book.rules[i].mode = mode", "book.rules[i].mode = .active",
+     "AutomationFlowTests.testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary"),
+]
+
+
+def run(work, tests, expect_failure=False):
+    selector = "|".join(t.replace(".", "/") + "$" for t in tests)
+    result = subprocess.run(["swift", "test", "--package-path", str(work), "--filter", selector],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=400)
+    log = result.stdout
+    ok = result.returncode == (1 if expect_failure else 0)
+    for test in tests:
+        suite, name = test.split(".")
+        ident = f"-[WorkspaceKitTests.{suite} {name}]"
+        status = "failed" if expect_failure else "passed"
+        ok &= log.count(f"Test Case '{ident}' {status} (") == 1
+        if expect_failure:
+            ok &= any(ident in line and "error:" in line and re.search(r"\bXCT(Assert\w*|Fail|Unwrap)\b|\] : failed - ", line)
+                      for line in log.splitlines())
+    if not ok:
+        print(log[-4000:])
+        raise SystemExit("Неподтверждённая проверка " + ", ".join(tests))
+    print("Обнаружена ошибка" if expect_failure else "Контрольный запуск прошёл", ", ".join(tests), flush=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
+        work = Path(tmp) / "Modules"
+        work.mkdir()
+        for name in ["Sources", "Tests", "Evaluations"]:
+            shutil.copytree(ROOT / name, work / name)
+        shutil.copyfile(ROOT / "Package.swift", work / "Package.swift")
+        run(work, [test for *_, test in DEFECTS])
+        for filename, old, new, test in DEFECTS:
+            path = work / "Sources" / "WorkspaceKit" / (filename + ".swift")
+            original = path.read_text()
+            if original.count(old) != 1:
+                raise SystemExit(f"Нужно обновить эксперимент для {filename}, изменился исходный код.")
+            try:
+                path.write_text(original.replace(old, new))
+                run(work, [test], expect_failure=True)
+            finally:
+                path.write_text(original)
+        run(work, [test for *_, test in DEFECTS])
+    message = f"Тесты обнаружили {len(DEFECTS)} из {len(DEFECTS)} внесённых дефектов. До и после изменений все проверки прошли."
+    print(message)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+            print("### Чувствительность тестов\n\n" + message, file=out)
+
+
+if __name__ == "__main__":
+    main()

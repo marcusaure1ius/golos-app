@@ -23,6 +23,75 @@ def read(path):
         raise SystemExit(f"Нет корректного отчёта {path.name}.")
 
 
+def integer(value):
+    # Python's bool subclasses int. True is not a valid count or duration.
+    return type(value) is int and value >= 0
+
+
+def exact_counts(row, expected, context):
+    for name, count in expected.items():
+        value = row.get(name)
+        require(integer(value) and value == count, f"Ошибочное значение {context}.{name}.")
+
+
+def exact_totals(report, totals):
+    exact_counts(report, totals, "report")
+    for name in ("precision", "recall"):
+        require(type(report.get(name)) in (int, float) and report[name] == 1, f"Отклонение по {name}.")
+
+
+def matching_rows(report, samples):
+    ids = [item["id"] for item in samples]
+    rows = report.get("cases")
+    require(ids and len(set(ids)) == len(ids) and type(rows) is list
+            and all(type(row) is dict for row in rows) and [row.get("id") for row in rows] == ids,
+            "Пропущен, продублирован или подменён сценарий.")
+    return rows
+
+
+def validate_links(report, samples):
+    require(report.get("dataset") == "linked-tasks-v1", "Неверный набор связанных задач.")
+    rows = matching_rows(report, samples)
+    for row, sample in zip(rows, samples):
+        n = len(sample["tasks"])
+        refs = [f"T-{v}" for v in sample["tasks"]]
+        if "meeting" in sample:
+            refs.append(sample["meeting"])
+        exact_counts(row, {"correct": n, "found": n, "expected": n}, sample["id"])
+        require(row.get("passed") is True and row.get("citationsExact") is True
+                and type(row.get("evidence")) is list and all(type(r) is str for r in row["evidence"])
+                and sorted(row["evidence"]) == sorted(refs)
+                and type(row.get("codes")) is list and all(integer(v) for v in row["codes"])
+                and sorted(row["codes"]) == sorted(sample["tasks"]), "Ошибочная привязка " + sample["id"])
+    exact_totals(report, {"passed": len(samples), "exactCitations": len(samples)})
+
+
+def reject_corrupt_links(report, samples):
+    from copy import deepcopy
+    mutations = [
+        lambda r: r.update(dataset="dummy"),
+        lambda r: r.update(cases=r["cases"][:1], passed=1, exactCitations=1),
+        lambda r: r["cases"].__setitem__(-1, r["cases"][0]),
+        lambda r: r.update(precision=2),
+        lambda r: r.update(recall=True),
+        lambda r: r["cases"][2].update(correct=True),
+        lambda r: r["cases"][0].update(passed="false"),
+        lambda r: r["cases"][0].update(citationsExact=False),
+        lambda r: r["cases"][0].update(codes=[1, 4]),
+        lambda r: r["cases"][0].update(evidence=["T-1", "T-3", "old"]),
+        lambda r: r["cases"][-1].update(evidence=["foreign"]),
+    ]
+    for mutate in mutations:
+        bad = deepcopy(report)
+        mutate(bad)
+        try:
+            validate_links(bad, samples)
+        except SystemExit:
+            continue
+        raise SystemExit("Проверка приняла подменённый отчёт о задачах.")
+    print("Отклонены подмены отчёта о задачах ·", len(mutations))
+
+
 def metrics(rows):
     result = {}
     for key in ("firstTokenMS", "elapsedMS", "inputTokens", "outputTokens", "costUSD"):
@@ -46,8 +115,7 @@ def validate(report, baseline, samples, offline):
     else:
         require(report.get("provider") in ("loopback", "openrouter") and report.get("model"),
                 "Реальный провайдер не указан.")
-    rows = report.get("cases", [])
-    require([row["id"] for row in rows] == [item["id"] for item in samples], "Пропущен или подменён сценарий.")
+    rows = matching_rows(report, samples)
     failed = []
     for row, sample in zip(rows, samples):
         if report.get("provider") == "openrouter":
@@ -57,19 +125,28 @@ def validate(report, baseline, samples, offline):
                     "Платный запрос без подтверждённой стоимости и токенов или превышен резерв.")
         refs = sample["evidence"]
         times = sum("@" in ref and ":" in ref for ref in refs)
-        if not (all(row[key] is True for key in ("passed", "correctFacts", "exact", "exactTools"))
-                and row["unsupported"] == 0 and row["hit"] == row["found"] == row["wanted"] == len(refs)
-                and row["timecodes"] == row["timecodesExpected"] == times
+        usage = row.get("usage")
+        require(integer(row.get("elapsedMS")) and isinstance(usage, dict)
+                and all(k not in usage or integer(usage[k]) for k in ("firstTokenMS", "inputTokens", "outputTokens"))
+                and usage.get("firstTokenMS", 0) <= row["elapsedMS"] + 1, "Ошибочные измерения " + sample["id"])
+        exact_counts(row, {"calls": 1, "hit": len(refs), "wanted": len(refs), "found": len(refs),
+                           "timecodes": times, "timecodesExpected": times, "unsupported": 0}, sample["id"])
+        if sample.get("action") == "compare":
+            exact_counts(row, {"commitments": baseline["commitmentsCorrect"]}, sample["id"])
+        if not (all(row.get(key) is True for key in ("passed", "correctFacts", "exact", "exactTools", "untouchedBeforeApproval"))
+                and type(row.get("evidence")) is list and all(type(r) is str for r in row["evidence"])
+                and sorted(row["evidence"]) == sorted(refs)
+                and row.get("tools") == [item.partition(".")[0] for item in sample["script"]]
                 and row.get("action") is (True if "action" in sample else None)
                 and row.get("commitments") == (baseline["commitmentsCorrect"] if sample.get("action") == "compare" else None)):
             failed.append(row["id"])
     require(not failed, "Регрессия в сценариях " + ", ".join(failed))
-    for key in ("passed", "precision", "recall", "exactCitations", "correctTimecodes",
-                "commitmentsCorrect", "actionsPassed", "unsupportedFacts"):
-        require(report.get(key) == baseline[key], f"Отклонение по {key}.")
-    for numerator, total in (("correctTimecodes", "expectedTimecodes"), ("commitmentsCorrect", "commitmentsExpected"),
-                             ("actionsPassed", "actionsTotal")):
-        require(report[total] == report[numerator], f"Пропущена часть измерений {total}.")
+    totals = {key: baseline[key] for key in ("passed", "exactCitations", "correctTimecodes",
+                                             "commitmentsCorrect", "actionsPassed", "unsupportedFacts")}
+    totals.update(expectedTimecodes=sum(row["timecodes"] for row in rows),
+                  commitmentsExpected=sum(row.get("commitments", 0) for row in rows),
+                  actionsTotal=sum("action" in sample for sample in samples))
+    exact_totals(report, totals)
     return metrics(rows)
 
 
@@ -86,6 +163,12 @@ def check_regressions(report, baseline, samples):
         ("wrong timestamp", lambda rows: next(r for r in rows if r["timecodes"]).update(timecodes=0)),
         ("missing action", lambda rows: next(r for r in rows if r.get("action")).pop("action")),
         ("negative duration", lambda rows: rows[0].update(elapsedMS=-1)),
+        ("missing duration", lambda rows: rows[0].pop("elapsedMS")),
+        ("boolean count", lambda rows: rows[0].update(hit=True)),
+        ("changed evidence", lambda rows: rows[0].update(evidence=["T-999"])),
+        ("different tools", lambda rows: rows[0].update(tools=["read_meeting"])),
+        ("multiple plans", lambda rows: rows[0].update(calls=2)),
+        ("premature write", lambda rows: rows[-1].update(untouchedBeforeApproval=False)),
     ]
     for name, mutate in mutations:
         wrong = deepcopy(report)
@@ -116,7 +199,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("reports", type=Path, nargs="+")
+    parser.add_argument("--links", type=Path)
     args = parser.parse_args()
+    if args.links:
+        path = DATA / "linked-tasks-v1.json"
+        require(hashlib.sha256(path.read_bytes()).hexdigest() ==
+                "7f87592c48fc429b43cdccac37fafdb45f8600b5fffb9c58f93d27743ea4a3c9", "Изменён набор связанных задач.")
+        links, samples = read(args.links), read(path)
+        validate_links(links, samples)
+        reject_corrupt_links(links, samples)
+        summary = f"### Связанные задачи · {len(samples)}/{len(samples)}\n\nВсе коды и ссылки совпадают с эталоном.\n"
+        print(summary)
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+                out.write(summary)
     base = read(DATA / "agent-baseline-v1.json")
     path = DATA / (base["dataset"] + ".json")
     require(hashlib.sha256(path.read_bytes()).hexdigest() == base["sha256"],

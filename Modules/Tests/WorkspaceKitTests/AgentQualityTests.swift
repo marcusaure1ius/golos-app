@@ -15,6 +15,8 @@ private struct Scenario: Decodable {
 
 private struct Score: Encodable {
   let id: String
+  let evidence: [String]
+  let codes: [Int]
   let correct: Int
   let found: Int
   let expected: Int
@@ -34,7 +36,13 @@ private struct Score: Encodable {
     }
     citationsExact = Set(message.citations.map(\.identity)) == refs &&
       message.citations.count == refs.count && message.citations.allSatisfy { $0.ownerID == nil }
-    let codes = message.answer.matches(of: #/\bT-([0-9]+)\b/#).compactMap { Int($0.1) }
+    evidence = message.citations.map { citation in
+      guard citation.ownerID == nil else { return "foreign" }
+      if let id = citation.taskID { return "T-\(id)" }
+      if citation.meetingID == manual { return "manual" }
+      return citation.recordingID ?? "unexpected"
+    }
+    codes = message.answer.matches(of: #/\bT-([0-9]+)\b/#).compactMap { Int($0.1) }
     let lines = Set(message.answer.components(separatedBy: "\n"))
     let rowsMatch = tasks.allSatisfy { task in
       guard wanted.contains(task.id) else { return !message.answer.contains(task.name) }

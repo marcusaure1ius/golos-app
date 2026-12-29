@@ -155,8 +155,12 @@ import XCTest
     let reopened = Library(location: url, knowledge: board.knowledge)
     defer { reopened.pending?.cancel() }
     XCTAssertEqual(reopened.m.constance?.queued, 1)
-    try await reopened.m.syncBoard(using: board)
-    try await reopened.m.syncBoard(using: board)
+    do {
+      try await reopened.m.syncBoard(using: board)
+      try await reopened.m.syncBoard(using: board)
+    } catch {
+      XCTFail("После восстановления сети синхронизация должна завершиться. Получено \(type(of: error)).")
+    }
     XCTAssertEqual(reopened.m.constance?.queued, 0)
     XCTAssertEqual(board.actions, ["create"])
     XCTAssertEqual(reopened.m.work.map(\.id), [1,2])

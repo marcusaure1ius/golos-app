@@ -33,6 +33,10 @@ private struct Trial: Decodable {
 
 private struct TrialScore: Codable {
   let id: String
+  let evidence: [String]
+  let tools: [String]
+  let calls: Int
+  let untouchedBeforeApproval: Bool
   let found: Int
   let hit: Int
   let wanted: Int
@@ -226,7 +230,9 @@ private struct TrialReport: Encodable {
       print("agent failure \(sample.id), steps=\(message.agentTools?.map(\.rawValue) ?? []), exact=\(exact), facts=\(facts), unsupported=\(errors), action=\(action == true)")
       if planner == nil { print("synthetic answer: \(answer), evidence: \(actual)") }
     }
-    return TrialScore(id: sample.id, found: message.citations.count, hit: matching.count, wanted: expected.count,
+    return TrialScore(id: sample.id, evidence: message.citations.map { locator($0, f) },
+                      tools: message.agentTools?.map(\.rawValue) ?? [], calls: f.calls, untouchedBeforeApproval: clean,
+                      found: message.citations.count, hit: matching.count, wanted: expected.count,
                       exact: exact, unsupported: errors, correctFacts: facts, exactTools: exactTools, action: action, commitments: commitments,
                       timecodes: matching.filter { $0.contains(":") }.count,
                       timecodesExpected: expected.filter { $0.contains(":") }.count,
