@@ -157,7 +157,19 @@ extension Model {
     replica.unassigned?.removeAll { $0.id == card.id }
     replica.ignored.remove(item.id)
     replica.records[item.id] = record
-    try saveBoard { constance = replica }
+    try saveMatchDecision(replica)
+  }
+
+  private func saveMatchDecision(_ snapshot: ConstanceReplica) throws {
+    var replica = snapshot, updated = work, last = high
+    try replica.settleMatches(work: &updated, high: &last)
+    try saveBoard {
+      if updated != work { work = updated }
+      high = last
+      constance = replica
+    }
+    syncMessage = nil
+    syncError = nil
   }
 
   /// A different card may have appeared between the preview and this
@@ -168,8 +180,6 @@ extension Model {
           item.config == constance?.config else { throw ConstanceProblem.uncertain }
     try await syncBoard(using: api, sendApproved: false)
     try resolveBoardChange(item, keepingLocal: false)
-    // Import the other cards now the last match has been dismissed.
-    try await syncBoard(using: api, sendApproved: false)
   }
 
   /// Explicit inbound resolution. No external mutation, and no automatic
@@ -209,7 +219,7 @@ extension Model {
       }
       record.intent = nil
       replica.records[item.id] = record
-      try saveBoard { constance = replica }
+      try saveMatchDecision(replica)
       return
     }
     if keepingLocal {
@@ -362,7 +372,10 @@ extension Model {
         if let problem = error as? ConstanceProblem, [.permission, .keychain, .mapping].contains(problem) {
           constance?.periodic = false
         }
-        syncError = (error as? ConstanceProblem ?? .unavailable).localizedDescription
+        if error as? ConstanceProblem == .uncertain, let board = constance,
+           board.records.values.contains(where: { $0.intent?.heldBeforePost == true }) {
+          syncMessage = "На доске есть новые карточки. Проверь совпадения перед отправкой."
+        } else { syncError = (error as? ConstanceProblem ?? .unavailable).localizedDescription }
       }
   }
 }

@@ -432,6 +432,7 @@
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testLastManualMatchImmediatelyImportsAllOtherCardsAndOnlyOnce",
         "testUnrelatedIncomingCardCanBeRuledOutBeforeFirstPostWithoutAutomaticRetry",
         "testReceiptSurvivesMarkerRemovalBetweenCreateAndTheFirstRead",
         "testSecondClientCannotReplayAnUnmarkedCreateOverAnEditedRemote",

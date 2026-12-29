@@ -15,12 +15,15 @@ struct ConstanceStatus: View {
 
   private var summary: String {
     if m.synchronizing { return "Идёт сверка…" }
-    if m.syncError != nil { return board.periodic ? "Ошибка сверки" : "Ошибка · автосверка выключена" }
+    if m.syncError != nil {
+      let label = board.periodic ? "Ошибка сверки" : "Ошибка · автосверка выключена"
+      return ([label] + board.activity).joined(separator: "  ·  ")
+    }
     guard let changes = try? board.reviews(for: m.work) else { return "Проверь параметры задач" }
     let conflicts = changes.filter { $0.reason == .conflict || $0.reason == .remoteRemoval }.count
     var labels = [String]()
     if conflicts > 0 { labels.append("Проверить версии · \(conflicts)") }
-    if board.queued > 0 { labels.append("В очереди · \(board.queued)") }
+    labels.append(contentsOf: board.activity)
     labels.append(board.periodic ? "Каждые 5 минут" : "Сверка вручную")
     return labels.joined(separator: "  ·  ")
   }
@@ -134,10 +137,11 @@ struct ConstancePanel: View {
       Text("Голос прочитает названия доступных досок и задачи выбранной доски, включая архив. Для отправки каждой правки потребуется твоё подтверждение.")
         .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
       Text("Адрес Constance").fontWeight(.medium)
-      TextField("https://…", text: $address).entry().disabled(verifying)
+      TextField("https://…", text: $address).entry().disabled(verifying).accessibilityIdentifier("constance.address")
         .onChange(of: address) { _,_ in key = ""; choices = []; board = nil }
       Text("Ключ API").fontWeight(.medium)
       SecureField("Сохранится в Связке ключей после подключения", text: $key).entry().disabled(verifying)
+        .accessibilityIdentifier("constance.secret")
         .onChange(of: key) { _,_ in choices = []; board = nil }
       if choices.isEmpty {
         Button("Найти доски") {
@@ -232,7 +236,8 @@ struct ConstancePanel: View {
     VStack(alignment: .leading, spacing: 6) {
       Text((config.endpoint.url.host ?? "") + " · " + String(config.environment.id.uuidString.suffix(6))).fontWeight(.medium)
       if let date = replica.refreshed {
-        Text("Сверка " + date.formatted(date: .abbreviated, time: .shortened) + (replica.queued > 0 ? " · к отправке \(replica.queued)" : "")).foregroundStyle(UI.muted)
+        Text((["Сверка " + date.formatted(date: .abbreviated, time: .shortened)] + replica.activity)
+          .joined(separator: "  ·  ")).foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
       }
       Text(replica.columns.compactMap { c in config.mapping.inbound[c.id].map { c.title + " → " + $0.rawValue } }
         .joined(separator: "  ·  ")).foregroundStyle(UI.muted)
@@ -278,7 +283,8 @@ struct ConstancePanel: View {
       if !reviews.isEmpty {
         Rule()
         Text("Изменения · \(reviews.count)").fontWeight(.medium)
-        ForEach(Array(reviews.dropFirst(page * 10).prefix(10))) { row in
+        let current = min(page, (reviews.count - 1) / 10)
+        ForEach(Array(reviews.dropFirst(current * 10).prefix(10))) { row in
           Button {
             selected = row
             m.syncError = nil
@@ -286,7 +292,7 @@ struct ConstancePanel: View {
             HStack(spacing: 10) {
               VStack(alignment: .leading, spacing: 3) {
                 Text(row.local?.title ?? row.peer?.title ?? row.record?.intent?.wanted?.title ?? "Задача").lineLimit(1)
-                Text(row.code + " · " + row.reason.rawValue).font(.system(size: 12.5)).foregroundStyle(UI.muted)
+                Text(row.code + " · " + row.status).font(.system(size: 12.5)).foregroundStyle(UI.muted)
               }
               Spacer()
               Glyph("chevron.right", 13).foregroundStyle(UI.muted)
@@ -294,10 +300,12 @@ struct ConstancePanel: View {
           }.buttonStyle(Press()).accessibilityIdentifier("constance.review.\(row.id)")
         }
         HStack {
-          if page > 0 { Button("Назад") { page -= 1 }.buttonStyle(Pill()) }
-          if reviews.count > page * 10 + 10 { Button("Дальше") { page += 1 }.buttonStyle(Pill()) }
+          if current > 0 { Button("Назад") { page = current - 1 }.buttonStyle(Pill()) }
+          if reviews.count > current * 10 + 10 { Button("Дальше") { page = current + 1 }.buttonStyle(Pill()) }
         }
-      } else { Text("Все задачи сверены").foregroundStyle(UI.muted) }
+      } else if replica.unassigned?.isEmpty == false {
+        Text("На доске остались новые карточки. Нажми «Сверить», чтобы получить их.").foregroundStyle(UI.muted)
+      } else if m.syncError == nil { Text("Все задачи сверены").foregroundStyle(UI.muted) }
     } else { Text("Не удалось проверить изменения. Проверь срок и название задачи.").foregroundStyle(UI.danger) }
     Text("«Сверить» получает задачи и повторяет только подтверждённые отправки. Новый ключ можно указать здесь. Чтобы сменить доску или колонки, отключи её и подключи заново.")
       .foregroundStyle(UI.muted).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -331,7 +339,7 @@ struct ConstanceReviewView: View {
     VStack(alignment: .leading, spacing: 12) {
       Rule()
       HStack {
-        Text(item.code + " · " + item.reason.rawValue).font(.system(size: 15, weight: .medium))
+        Text(item.code + " · " + item.status).font(.system(size: 15, weight: .medium))
         Spacer()
         Button("К списку", action: close).buttonStyle(Pill())
       }

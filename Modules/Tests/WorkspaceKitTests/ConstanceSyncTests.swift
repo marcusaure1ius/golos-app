@@ -158,6 +158,7 @@ import XCTest
     let reopened = Library(location: url, knowledge: board.knowledge)
     defer { reopened.pending?.cancel() }
     XCTAssertEqual(reopened.m.constance?.queued, 1)
+    XCTAssertEqual(reopened.m.constance?.activity, ["Без подтверждения · 1"])
     do {
       try await reopened.m.syncBoard(using: board)
       try await reopened.m.syncBoard(using: board)
@@ -226,7 +227,12 @@ import XCTest
       XCTAssertThrowsError(try m.resolveBoardChange(old, keepingLocal: false))
       let reopened = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
       let current = try review(reopened, 2)
+      var reads = 0
+      board.onRead = { reads += 1 }
       try await reopened.rejectBoardMatches(current, using: board)
+      board.onRead = nil
+      XCTAssertEqual(reads, 1)
+      XCTAssertEqual(reopened.work.map(\.name), ["Смета", "Местная задача"] + (removed ? [] : ["Соседняя правка"]))
       try await reopened.syncBoard(using: board)
       XCTAssertTrue(board.actions.isEmpty)
       XCTAssertEqual(try review(reopened, 2).reason, .new)
@@ -238,6 +244,43 @@ import XCTest
       XCTAssertEqual(board.rows.last?.metadata.marker, marker)
       XCTAssertEqual(board.rows.last?.title, "Местная задача")
       XCTAssertEqual(reopened.constance?.records[2]?.remoteID, board.rows.last?.id)
+    }
+  }
+
+  func testLastManualMatchImmediatelyImportsAllOtherCardsAndOnlyOnce() async throws {
+    for count in [1, 2] {
+      let board = TestBoard()
+      let m = try board.connected()
+      for i in 0..<count {
+        let title = "Договор \(i + 1)"
+        m.work.append(.init(id: i + 2, name: title, who: ConstanceFields.unassigned))
+        try m.approveBoardChange(review(m, i + 2))
+        board.rows.append(.init(id: UUID(), columnId: board.columns[0].id, title: title, updatedAt: "2"))
+      }
+      let extra = ConstanceCard(id: UUID(), columnId: board.columns[1].id, title: "Закупки", updatedAt: "3")
+      board.rows.append(extra)
+      await failure(.uncertain) { try await m.syncBoard(using: board) }
+      XCTAssertEqual(m.work.count, count + 1)
+      XCTAssertEqual(m.constance?.activity, ["Выбери карточку · \(count)"])
+      for i in 0..<count {
+        let preview = try review(m, i + 2)
+        XCTAssertEqual(preview.record?.intent?.heldBeforePost, true)
+        XCTAssertEqual(preview.matches?.count, count + 1 - i)
+        XCTAssertEqual(preview.status, "Выбери карточку")
+        XCTAssertFalse(m.work.contains { $0.name == extra.title })
+        try m.linkBoardCard(board.rows[i + 1], to: preview)
+      }
+      XCTAssertTrue(board.actions.isEmpty)
+      XCTAssertEqual(m.work.map(\.name), board.rows.map(\.title))
+      XCTAssertEqual(m.constance?.records[count + 2]?.remoteID, extra.id)
+      XCTAssertNil(m.constance?.unassigned)
+      XCTAssertEqual(m.constance?.activity, [])
+      XCTAssertTrue(try XCTUnwrap(m.constance).reviews(for: m.work).isEmpty)
+      let reopened = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+      XCTAssertEqual(reopened.work.count, count + 2)
+      try await reopened.syncBoard(using: board)
+      XCTAssertTrue(board.actions.isEmpty)
+      XCTAssertEqual(reopened.work, m.work)
     }
   }
 
@@ -540,6 +583,7 @@ import XCTest
     board.denied = true
     await failure(.permission) { try await m.syncBoard(using: board) }
     XCTAssertEqual(m.constance?.queued, 1)
+    XCTAssertEqual(m.constance?.activity, ["К отправке · 1"])
     board.denied = false
     board.onRead = { do { try m.disconnectBoard() } catch { XCTFail("Ошибка отключения") } }
     await failure(.changed) { try await m.syncBoard(using: board) }

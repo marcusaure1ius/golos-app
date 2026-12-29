@@ -40,6 +40,12 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     let peer: ConstanceFields?
     let matches: [ConstanceCard]?
     let reason: Reason
+    var status: String {
+      if record?.intent?.heldBeforePost == true {
+        return matches?.isEmpty == false ? "Выбери карточку" : "Проверь совпадения"
+      }
+      return reason.rawValue
+    }
     enum Reason: String, Sendable {
       case new = "Только в Голосе"
       case modified = "Изменено в Голосе"
@@ -60,6 +66,21 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   var unassigned: [ConstanceCard]?
   var refreshed: Date?
   var queued: Int { records.values.filter { $0.intent != nil }.count }
+
+  var activity: [String] {
+    let intents = records.values.compactMap(\.intent)
+    let ready = intents.filter { $0.phase == .queued }.count
+    let held = intents.filter { $0.phase == .creating && $0.heldBeforePost == true }.count
+    let uncertain = intents.count - ready - held
+    var parts = [String]()
+    if ready > 0 { parts.append("К отправке · \(ready)") }
+    if held > 0 {
+      let action = unassigned?.isEmpty == false ? "Выбери карточку" : "Проверь совпадения"
+      parts.append("\(action) · \(held)")
+    }
+    if uncertain > 0 { parts.append("Без подтверждения · \(uncertain)") }
+    return parts
+  }
 
   func review(_ id: Int, work: [Work]) throws -> Review? {
     try review(id, local: work.first(where: { $0.id == id }))
@@ -197,20 +218,36 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
         unassigned = anonymous
       }
     }
+    let incoming = board.tasks.filter { !associated.contains($0.id) && (unassigned == nil || $0.metadata.marker != nil) }
+    records = next
+    try importCards(incoming, work: &work, high: &high)
+    columns = board.columns.sorted { $0.position < $1.position }
+    refreshed = now
+  }
+
+  /// Keep candidates aside while another unresolved POST could claim them.
+  /// Once the last match is resolved the rest belong to this same snapshot.
+  mutating func settleMatches(work: inout [Work], high: inout Int) throws {
+    guard let cards = unassigned else { return }
+    if !cards.isEmpty && records.values.contains(where: {
+      $0.intent?.phase == .creating && $0.intent?.receipt == nil && $0.remote == nil
+    }) { return }
+    try importCards(cards, work: &work, high: &high)
+    unassigned = nil
+  }
+
+  private mutating func importCards(_ cards: [ConstanceCard], work: inout [Work], high: inout Int) throws {
     var number = max(high, work.map(\.id).max() ?? 0, records.keys.max() ?? 0)
-    for remote in board.tasks where !associated.contains(remote.id) {
-      if unassigned != nil && remote.metadata.marker == nil { continue }
-      guard number < Int.max else { throw ConstanceProblem.invalid }
+    var known = Set(records.values.compactMap(\.remoteID))
+    for remote in cards {
+      guard number < Int.max, known.insert(remote.id).inserted else { throw ConstanceProblem.invalid }
       number += 1
       let value = try remote.value(config.mapping)
       var task = Work(id: number, name: value.title, prefix: "T")
       value.apply(to: &task)
       work.append(task)
-      next[number] = Record(remoteID: remote.id, base: value, remote: remote)
+      records[number] = Record(remoteID: remote.id, base: value, remote: remote)
     }
-    records = next
     high = number
-    columns = board.columns.sorted { $0.position < $1.position }
-    refreshed = now
   }
 }
