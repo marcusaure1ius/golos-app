@@ -85,7 +85,47 @@ import XCTest
     try await first.syncBoard(using: first.boardAPI())
     XCTAssertEqual(first.work.count, 2)
     XCTAssertEqual(try first.constance?.review(2, work: first.work)?.reason, .remoteRemoval)
-    try first.disconnectBoard()
+    // The Mac-only option is reversible. Neither opting out nor rejoining
+    // sends a write without a fresh approval, even across a restart.
+    let missing = try XCTUnwrap(try first.constance?.review(2, work: first.work))
+    try first.resolveBoardChange(missing, keepingLocal: true)
+    first.work[1].name = "Резерв сцены"
+    try await first.syncBoard(using: first.boardAPI())
+    let config = try XCTUnwrap(first.constance?.config)
+    try first.resumeBoardTask(first.work[1], on: config)
+    try await first.syncBoard(using: first.boardAPI())
+    let beforeRestore = try await api.board(expected)
+    XCTAssertEqual(beforeRestore.tasks.map(\.id), board.tasks.map(\.id))
+    let restore = try XCTUnwrap(try first.constance?.review(2, work: first.work))
+    try first.approveBoardChange(restore)
+    do {
+      try await first.syncBoard(using: first.boardAPI())
+      XCTFail("Стенд должен оборвать соединение после записи карточки")
+    } catch { XCTAssertEqual(error as? ConstanceProblem, .uncertain) }
+    let waiting = try XCTUnwrap(try first.constance?.review(2, work: first.work))
+    XCTAssertEqual(waiting.reason, .unknown)
+    try first.resolveBoardChange(waiting, keepingLocal: true)
+    let data = try JSONEncoder().encode(ProjectData(first))
+    XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(key))
+    let resumed = try JSONDecoder().decode(ProjectData.self, from: data).restore()
+    resumed.knowledge = first.knowledge
+    try resumed.resumeBoardTask(resumed.work[1], on: config)
+    let received = try await api.board(expected)
+    let savedID = try XCTUnwrap(received.tasks.first { $0.title == "Резерв сцены" }?.id)
+    XCTAssertEqual(received.tasks.count, 2)
+    for _ in 1...2 {
+      try await resumed.syncBoard(using: resumed.boardAPI())
+      try await second.syncBoard(using: second.boardAPI())
+    }
+    XCTAssertNil(try resumed.constance?.review(2, work: resumed.work))
+    XCTAssertEqual(resumed.constance?.records[2]?.remoteID, savedID)
+    XCTAssertEqual(second.work.filter { $0.name == "Резерв сцены" }.count, 1)
+    let afterRestore = try await api.board(expected)
+    XCTAssertEqual(afterRestore.tasks.filter { $0.title == "Резерв сцены" }.map(\.id), [savedID])
+    resumed.eraseTask(2)
+    try resumed.approveBoardChange(XCTUnwrap(try resumed.constance?.review(2, work: resumed.work)))
+    try await resumed.syncBoard(using: resumed.boardAPI())
+    try resumed.disconnectBoard()
     try second.disconnectBoard()
     XCTAssertTrue(keys.isEmpty)
     let verified = try await api.board(expected)

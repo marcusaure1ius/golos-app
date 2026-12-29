@@ -95,15 +95,15 @@ struct InsightButtons: View {
       ForEach(row.evidence.indices, id: \.self) { i in
         let item = row.evidence[i]
         Button {
-          guard owner.insights?.matches(owner) == true, owner.canCite([item.source]) else {
-            library.inboxFeedback = InsightProblem.stale.localizedDescription
-            return
+          saving = true
+          Task {
+            defer { saving = false }
+            do { try await library.openInsightSource(item.source, for: row) }
+            catch { library.inboxFeedback = (error as? InsightProblem ?? .unreadable).localizedDescription }
           }
-          library.inboxSettings.read.insert(id)
-          library.visit(owner) { owner.view(item.source) }
         } label: {
           InsightQuote(item: item)
-        }.buttonStyle(Press()).accessibilityIdentifier("inbox.source.\(i)")
+        }.buttonStyle(Press()).disabled(saving).accessibilityIdentifier("inbox.source.\(i)")
       }
       if !archived {
         ViewThatFits(in: .horizontal) {

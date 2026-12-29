@@ -199,7 +199,8 @@ struct WorkspaceVisualTests {
           if scene == .ruleSource {
             let offers = try await model.reviewRun(run.id)
             let link = try #require(offers.first?.row.links.first)
-            library.openRunSource(link, from: model, run: run.id)
+            let offer = try #require(offers.first)
+            try await library.openInsightSource(link, for: offer.row, offer: offer)
             #expect(model.viewedMeeting == model.meetings.first?.id)
             #expect(model.runReturn?.run == run.id)
           }

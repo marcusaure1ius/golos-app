@@ -28,7 +28,7 @@ struct AutomationResult: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
+    VStack(alignment: .leading, spacing: error != nil && run.delivered ? 13 : 16) {
       HStack(spacing: 18) {
         if owner.runOrigin != nil {
           Button { library.returnFromInboxRun(owner) } label: {
@@ -67,7 +67,7 @@ struct AutomationResult: View {
             if let id = receipt.created {
               if let task = owner.work.first(where: { $0.id == id }) {
                 Button("Создана задача \(task.code)") {
-                  library.openRunSource(Attachment(task), from: owner, run: run.id)
+                  library.openRunTask(task, from: owner, run: run.id)
                 }.foregroundStyle(UI.blue)
               } else { Text("Созданная задача больше недоступна") }
             } else { Text(receipt.approved ? "Расхождение проверено" : "Предложение пропущено") }
@@ -136,7 +136,7 @@ struct AutomationResult: View {
     Rule()
     if checking { ProgressView().controlSize(.small) }
     else if paused {
-      Text("Сценарий на паузе. Возобнови его, чтобы подтвердить предложения.").foregroundStyle(UI.muted)
+      Text("Чтобы подтвердить предложения, выбери «К сценариям» → «Возобновить».").foregroundStyle(UI.muted)
     } else {
       let available = visibleOffers
       if available.isEmpty {
@@ -158,11 +158,16 @@ struct AutomationResult: View {
           ForEach(row.evidence.indices, id: \.self) { i in
             let proof = row.evidence[i]
             Button {
-              guard owner.canReview(offer) else { report(InsightProblem.stale, row: row); return }
-              library.openRunSource(proof.source, from: owner, run: run.id)
+              saving = true
+              error = nil
+              Task {
+                defer { saving = false }
+                do { try await library.openInsightSource(proof.source, for: row, offer: offer) }
+                catch { report(error, row: row) }
+              }
             } label: {
               InsightQuote(item: proof)
-            }.buttonStyle(Press())
+            }.buttonStyle(Press()).disabled(saving).accessibilityIdentifier("automation.source.\(i)")
           }
           Button(row.kind == .conflict ? "Отметить проверенным" : "Создать задачу") {
             saving = true

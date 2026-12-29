@@ -271,7 +271,8 @@ import XCTest
     try p.setAutomation(.meeting, mode: .active)
     let proposals = try await p.reviewRun(run.id)
     let source = try XCTUnwrap(proposals.first?.row.links.first)
-    l.openRunSource(source, from: p, run: run.id)
+    let quote = try XCTUnwrap(proposals.first)
+    try await l.openInsightSource(source, for: quote.row, offer: quote)
     XCTAssertEqual(p.viewedMeeting, meeting.id)
     XCTAssertEqual(p.pane, .meeting)
     XCTAssertFalse(p.settings)
@@ -288,7 +289,7 @@ import XCTest
     l.openEntry(id)
     let created = try await l.confirmInsight(try XCTUnwrap(proposals.first), runID: run.id)
     let card = try XCTUnwrap(p.work.first { $0.id == created })
-    l.openRunSource(Attachment(card), from: p, run: run.id)
+    l.openRunTask(card, from: p, run: run.id)
     XCTAssertEqual(p.pane, .task)
     XCTAssertEqual(p.task.id, created)
     p.returnToRun()
@@ -431,6 +432,46 @@ import XCTest
       return .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) },
                    extract: { _ in [] }, agent: service, enqueue: { _,_ in XCTFail() })
     }
+  }
+
+  func testRevokingAccessBetweenDisplayingAndClickingACitationHidesItsText() async throws {
+    let l = setup(), p = l.m, gate = Gate()
+    p.knowledge = gate.service
+    p.linked = true
+    try await enable(p)
+    p.meetings.append(entry)
+    await p.processAutomations(at: now.addingTimeInterval(5))
+    let run = try XCTUnwrap(p.automation.runs.first)
+    l.openEntry(.automation(project: p.uid, run: run.id))
+    let rows = try await p.reviewRun(run.id)
+    let offer = try XCTUnwrap(rows.first)
+    let link = try XCTUnwrap(offer.row.links.first)
+    XCTAssertTrue(p.canReview(offer))
+    gate.permitted = false
+    do { try await l.openInsightSource(link, for: offer.row, offer: offer); XCTFail("Открылась отозванная цитата") }
+    catch { XCTAssertEqual(error as? InsightProblem, .denied) }
+    XCTAssertTrue(p.settings)
+    XCTAssertNil(p.viewedMeeting)
+    XCTAssertNil(p.runReturn)
+    XCTAssertFalse(p.canReview(offer))
+    XCTAssertNil(p.insights)
+    p.closePreferences()
+    XCTAssertTrue(p.inbox)
+    gate.permitted = true
+    await p.refreshInsights(force: true)
+    let id = InboxID.insight(project: p.uid, key: offer.id)
+    gate.permitted = false
+    do { try await l.openInsightSource(link, for: offer.row); XCTFail("Открылась отозванная цитата из входящих") }
+    catch { XCTAssertEqual(error as? InsightProblem, .denied) }
+    XCTAssertFalse(l.inboxSettings.read.contains(id))
+    XCTAssertTrue(p.inbox)
+    XCTAssertNil(p.viewedMeeting)
+    gate.permitted = true
+    await p.refreshInsights(force: true)
+    try await l.openInsightSource(link, for: offer.row)
+    XCTAssertEqual(p.viewedMeeting, link.meetingID)
+    XCTAssertTrue(l.inboxSettings.read.contains(id))
+    XCTAssertFalse(p.inbox)
   }
 
   func testLostOwnerAfterCheckpointAndAtConfirmationCannotWriteOrPublish() async throws {

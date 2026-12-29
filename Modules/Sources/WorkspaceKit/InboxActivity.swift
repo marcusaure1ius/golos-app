@@ -240,7 +240,47 @@ extension Library {
     }
   }
 
-  func openRunSource(_ source: Attachment, from owner: Model, run: UUID) {
+  /// A citation shown before a permission change is not a lasting grant.
+  /// Both the inbox and the run must validate the current evidence on click.
+  func openInsightSource(_ source: Attachment, for row: ProjectInsight, offer: AutomationOffer? = nil) async throws {
+    let origin = m
+    guard !blocked, !busy, row.links.contains(source), let owner = projects.first(where: { $0.uid == row.project }),
+          let snapshot = owner.insights else { throw InsightProblem.stale }
+    func current() -> Bool {
+      guard origin === m, !blocked, !busy, !origin.search else { return false }
+      if let offer {
+        return origin.settings && origin.preference == .automations && owner.selectedRun == offer.run
+          && offer.row == row && owner.canReview(offer)
+      }
+      return origin.inbox && !origin.settings && inboxSettings.suggestions != false
+    }
+    guard current(), snapshot.rows.contains(row), snapshot.matches(owner) else { throw InsightProblem.stale }
+    let fresh = try await owner.analyzeProject(including: snapshot.inputs.event, while: current)
+    try Task.checkCancellation()
+    guard current(), fresh.matches(owner) else { throw InsightProblem.stale }
+    guard snapshot.memoryRevision == fresh.memoryRevision, snapshot.accessRevision == fresh.accessRevision,
+          fresh.rows.contains(row), owner.canCite(row.links) else {
+      owner.insights = fresh
+      throw InsightProblem.stale
+    }
+    if let offer {
+      showRunDestination(source, from: owner, run: offer.run)
+    } else {
+      inboxSettings.read.insert(.insight(project: row.project, key: row.id))
+      visit(owner) { owner.view(source) }
+    }
+  }
+
+  func openRunTask(_ task: Work, from owner: Model, run: UUID) {
+    guard owner.automation.run(run)?.receipts.contains(where: { $0.created == task.id }) == true,
+          owner.work.contains(task) else {
+      m.warning = "Задача изменилась. Открой результат ещё раз."
+      return
+    }
+    showRunDestination(Attachment(task), from: owner, run: run)
+  }
+
+  private func showRunDestination(_ source: Attachment, from owner: Model, run: UUID) {
     guard owner.selectedRun == run, owner.automation.run(run) != nil, owner.canCite([source]),
           source.ownerID == nil || source.ownerID == owner.uid else {
       m.warning = "Источник больше недоступен. Проверь результат ещё раз."
@@ -281,7 +321,12 @@ extension Library {
     if let insight = entry.insight {
       guard !inboxSettings.archived.contains(id) else { return }
       if discuss { Task { try? await discussInsight(insight) } }
-      else if let owner = entry.owner, let link = insight.links.first { visit(owner) { owner.view(link) } }
+      else if let link = insight.links.first {
+        Task {
+          do { try await openInsightSource(link, for: insight) }
+          catch { inboxFeedback = (error as? InsightProblem ?? .unreadable).localizedDescription }
+        }
+      }
       return
     }
     if let project = entry.owner, let link = entry.reference {

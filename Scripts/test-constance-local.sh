@@ -57,4 +57,6 @@ echo "Constance $(git -C "$src" rev-parse --short HEAD), isolated PostgreSQL 17"
 GOLOS_TEST_CONSTANCE_PORT="$service" GOLOS_TEST_CONSTANCE_KEY="$key" \
   python3 Scripts/test-modules.py --package-path Modules --filter ConstanceIntegrationTests 2>&1 | tee "$dir/test.log"
 grep -Eq "ConstanceIntegrationTests testRealBoardRoundTrip.*passed" "$dir/test.log"
+[[ "$(cat "$dir/port.dropped")" == after-create ]]
+echo "Constance · разрыв сокета после записи, восстановление и сверка без повторного создания проверены"
 rm -f "$dir/test.log"

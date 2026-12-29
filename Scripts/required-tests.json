@@ -411,6 +411,7 @@
         "testDisableInvalidatesSuspendedEnableAndStalePreview",
         "testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce",
         "testLostOwnerAfterCheckpointAndAtConfirmationCannotWriteOrPublish",
+        "testRevokingAccessBetweenDisplayingAndClickingACitationHidesItsText",
         "testThirteenMeetingsAfterPauseDoNotStarveOldestOrInventCancelledWork",
         "testCrashAfterDurableComparisonResumesOnlyDeliveryAndNeverWritesToConstance",
         "testFailedDeliveryRestartAndRetryRetainsProgressApprovalsAndNoUserTextInJournal",
