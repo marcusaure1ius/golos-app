@@ -82,14 +82,17 @@ struct MeetingCommitment: Sendable {
       person = original[i-1]
     }
     var due = TaskDeadline.none
-    for length in stride(from: min(4, original.count - i - 2), through: 1, by: -1) {
-      let tail = tokens.suffix(length).joined(separator: " ")
-      guard let date = TaskDeadline.date(tail, now: line.date) else { continue }
-      due = TaskDeadline.string(date)
-      original.removeLast(length)
-      tokens.removeLast(length)
-      break
+    func stripDeadline() {
+      for length in stride(from: min(4, original.count - i - 2), through: 1, by: -1) {
+        let tail = tokens.suffix(length).joined(separator: " ")
+        guard let date = TaskDeadline.date(tail, now: line.date) else { continue }
+        due = TaskDeadline.string(date)
+        original.removeLast(length)
+        tokens.removeLast(length)
+        break
+      }
     }
+    stripDeadline()
     if i >= 2, due == TaskDeadline.none {
       for start in 0..<i where ["к","до","на","в","завтра","сегодня"].contains(tokens[start]) {
         for stop in (start+1...i).reversed() {
@@ -102,12 +105,18 @@ struct MeetingCommitment: Sendable {
     }
     if let marker = tokens.indices.first(where: { $0 > i && (cancellations.contains(tokens[$0]) || completions.contains(tokens[$0])) }) {
       let boundary = marker > i + 1 && ["уже", "не"].contains(tokens[marker-1]) ? marker - 1 : marker
-      original = Array(original.prefix(boundary))
+      original.removeLast(original.count - boundary)
+      tokens.removeLast(tokens.count - boundary)
+      // Dates can qualify the commitment itself or the closing predicate.
+      // Neither belongs to the task name used to match earlier promises.
+      stripDeadline()
     } else if cancel || completed {
       for phrase in ["уже не нужно", "больше не нужно", "уже выполнена", "уже выполнено", "не нужно", "не надо", "не требуется"] {
         let suffix = phrase.components(separatedBy: " ")
         if tokens.suffix(suffix.count).elementsEqual(suffix) {
           original.removeLast(suffix.count)
+          tokens.removeLast(suffix.count)
+          stripDeadline()
           break
         }
       }

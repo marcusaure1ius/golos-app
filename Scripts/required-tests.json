@@ -423,6 +423,7 @@
       "WorkspaceKitTests.CommitmentRegressionTests": [
         "testBrokenPunctuationRequiresReviewButAnIntactLongInstructionRetainsBothSpeakers",
         "testInflectedCancellationsAndCompletedPredicatesBlockInboxAndChat",
+        "testDatedClosureMatchesTaskBeforeOrAfterPredicateAndPreservesOtherWork",
         "testSkippedClauseCannotApproveButLongNeutralDiscussionDoesNotHideValidWork",
         "testCancellationInLongReplyPreventsChatAndInboxProposals",
         "testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit",

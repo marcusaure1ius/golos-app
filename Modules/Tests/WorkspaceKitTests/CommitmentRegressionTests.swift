@@ -41,6 +41,32 @@ import XCTest
     }
   }
 
+  func testDatedClosureMatchesTaskBeforeOrAfterPredicateAndPreservesOtherWork() async throws {
+    for (due, end) in [("к пятнице", "отменили"), ("до среды", "выполнена"),
+                       ("к следующему понедельнику", "уже закрыта"), ("завтра", "больше не нужно"),
+                       ("до 15 января 2027", "не требуется"), ("через две недели", "отменена")] {
+      for outcome in [due + " " + end, end + " " + due] {
+        let f = AgentFixture()
+        let text = "Подготовлю договор " + due + ".\nЗадача подготовить договор " + outcome + "."
+        f.m.meetings = [.init(name: "Договор", text: text)]
+        let scan = try await f.m.analyzeProject()
+        XCTAssertTrue(scan.rows.isEmpty, text)
+        try await f.send(AgentFixture.compare, cloud: false)
+        XCTAssertNil(f.review, text + "\n" + f.message.answer)
+        let other = AgentFixture()
+        other.m.meetings = [.init(name: "Договор", text: text + "\nПодготовлю смету к пятнице.")]
+        let remaining = try await other.m.analyzeProject()
+        XCTAssertEqual(remaining.rows.count, 1, text)
+        guard case .missing("Подготовить смету", _, _)? = remaining.rows.first?.kind else {
+          XCTFail("Не сохранилось независимое поручение · " + text)
+          continue
+        }
+        try await other.send(AgentFixture.compare, cloud: false)
+        XCTAssertEqual(other.review?.edits.map(\.draft.title), ["Подготовить смету"], text)
+      }
+    }
+  }
+
   func testCancellationInLongReplyPreventsChatAndInboxProposals() async throws {
     let cancellation = "Задачу подготовить договор отменили."
     let context = "Далее обсуждали сроки поставки. "
