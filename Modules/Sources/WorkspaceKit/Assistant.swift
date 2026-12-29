@@ -156,7 +156,8 @@ extension Model {
     guard continuing.contains(where: { q == $0 || q.hasPrefix($0 + "?") || q.hasPrefix($0 + " ") }) else { return [] }
     // A short follow-up can retain project references, never reopen a temporary
     // file from a previous turn without another explicit attachment.
-    let candidates = (previous.citations.isEmpty ? previous.files : previous.citations)
+    let previousScope = previous.selectedSources.flatMap { $0.isEmpty ? nil : $0 } ?? previous.files
+    let candidates = (previous.citations.isEmpty ? previousScope : previous.citations)
       .filter { $0.ownerID == nil || $0.ownerID == uid }
     var seen = Set<Attachment.Identity>()
     return candidates.filter { ref in
@@ -164,7 +165,7 @@ extension Model {
     }.prefix(4).map { ref in
       // A citation points at the answer to the *previous* question. Keep
       // the selected scope instead, including a genuinely pinned passage.
-      if let selected = (previous.selectedSources ?? previous.files).first(where: { $0.identity == ref.identity }) {
+      if let selected = previousScope.first(where: { $0.includesPassage(ref) }) {
         return selected
       }
       if let doc = ref.document { return Attachment(doc) }

@@ -44,7 +44,7 @@ import XCTest
     connect()
   }
 
-  func connect(corrected: Bool = false, read: (@Sendable (UUID, WorkspaceDocument) async throws -> [WorkspacePassage])? = nil) {
+  func connect(corrected: Bool = false, recordingID: String? = nil, read: (@Sendable (UUID, WorkspaceDocument) async throws -> [WorkspacePassage])? = nil) {
     let project = m.uid, doc = doc, neighbour = neighbour, other = other, notes = notes
     let hit = WorkspaceMatch(source: .document(doc),
       passage: .init(id: "p2", location: "Стр. 2", text: "Лимит заявок равен 12."), semantic: false, ownerID: project)
@@ -68,7 +68,10 @@ import XCTest
     })
     let service = WorkspaceAgentService(authorize: { [unowned self] owner, sources in
       self.checks += 1
-      guard project == owner, sources.allSatisfy({ $0 == .document(doc) }) else { throw AgentFailure.restricted }
+      guard project == owner, sources.allSatisfy({ source in
+        if case let .recording(id) = source { return id == recordingID }
+        return source == .document(doc)
+      }) else { throw AgentFailure.restricted }
       var owners = [WorkspaceGeneration.Owner(id: project, name: "Орбита", policy: self.policy)]
       if self.secondOwner && !sources.isEmpty { owners.append(.init(id: other, name: "Сосед", policy: .denied)) }
       return .init(revision: self.revision, owners: owners)

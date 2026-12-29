@@ -41,8 +41,38 @@ struct TranscriptMatches {
     let fits = full.isEmpty ? candidates.filter { $0.text.clean.contains(quote) } : full
     guard fits.count == 1, let line = fits.first else { return nil }
     var link = Attachment(recording, line: line, revision: revision)
-    if quote != line.text.clean { link.recordingFragment = match.passage.id }
+    if quote != line.text.clean {
+      guard let range = TranscriptRange(match.passage.id, excerpt: quote, line: line.text) else { return nil }
+      link.recordingFragment = match.passage.id
+      link.recordingRange = range
+    }
     return link
+  }
+}
+
+/// Store positions and checksums only. Both the parent and the excerpt must
+/// still match when the answer, including any local follow-up, is computed.
+struct TranscriptRange: Codable, Hashable, Sendable {
+  let fragment: String
+  let offset: Int
+  let length: Int
+  let digest: String
+
+  init?(_ fragment: String, excerpt: String, line: String) {
+    let body = Data(line.clean.utf8), quote = Data(excerpt.utf8)
+    guard !fragment.isEmpty, !quote.isEmpty, let range = body.range(of: quote) else { return nil }
+    self.fragment = fragment
+    offset = range.lowerBound
+    length = range.count
+    digest = WorkspaceMemory.lineDigest(excerpt)
+  }
+
+  func read(_ id: String, from line: String) throws -> String {
+    let body = Data(line.clean.utf8)
+    guard id == fragment, offset >= 0, length > 0, length <= body.count, offset <= body.count - length,
+          let text = String(data: body[offset..<(offset + length)], encoding: .utf8),
+          WorkspaceMemory.lineDigest(text) == digest else { throw LocalReadError.sourceUnavailable }
+    return text
   }
 }
 
@@ -50,6 +80,39 @@ struct ReadTranscript: Sendable {
   let lines: [WorkspaceLine]
   let revision: String?
   static let unavailable = Self(lines: [], revision: nil)
+
+  /// All local readers share the same boundary. Never fall back to an entire
+  /// line for legacy pins whose subrange cannot be verified on this device.
+  func scoped(to pin: Attachment, in recording: WorkspaceRecording) throws -> some Collection<AgentLine> {
+    guard pin.recordingID == recording.id, pin.transcriptRevision == nil || pin.transcriptRevision == revision
+    else { throw LocalReadError.sourceUnavailable }
+    var selected = lines
+    if pin.hasPassage {
+      selected = try lines.filter { line in
+        try Task.checkCancellation()
+        if let key = pin.segmentKey, line.key != key { return false }
+        if pin.segmentKey == nil, let stamp = pin.stamp, line.time != stamp { return false }
+        if let digest = pin.recordingDigest, WorkspaceMemory.lineDigest(line.text) != digest { return false }
+        return true
+      }
+      guard selected.count == 1 else { throw LocalReadError.sourceUnavailable }
+    }
+    let excerpt: String?
+    if let id = pin.recordingFragment {
+      guard let range = pin.recordingRange, pin.recordingDigest != nil,
+            let line = selected.first else { throw LocalReadError.sourceUnavailable }
+      excerpt = try range.read(id, from: line.text)
+    } else {
+      guard pin.recordingRange == nil else { throw LocalReadError.sourceUnavailable }
+      excerpt = nil
+    }
+    return selected.lazy.map { line in
+      var link = Attachment(recording, line: line, revision: revision)
+      link.recordingFragment = pin.recordingFragment
+      link.recordingRange = pin.recordingRange
+      return AgentLine(text: excerpt ?? line.text, date: recording.date, source: link, speaker: line.speaker)
+    }
+  }
 }
 
 extension Model {

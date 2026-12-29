@@ -194,16 +194,13 @@ extension AgentRun {
       if explicit && memory?.limited != true {
         let read = try await model.readTranscript(entry)
         try check()
-        if let line = read.lines.first(where: { line in
-          let source = Attachment(entry, line: line, revision: read.revision)
-          return link.includesPassage(source) && !withdrawn.contains { $0.covers(source) }
-        }) {
-          let ref = Attachment(entry, line: line, revision: read.revision)
-          let part = AgentLine(text: line.text, date: entry.date, source: ref, speaker: line.speaker)
-          brief.row("Встреча", entry.name + " — " + part.quote, [ref])
+        let parts = try read.scoped(to: link, in: entry)
+        if let part = parts.first(where: { line in !withdrawn.contains { $0.covers(line.source) } }) {
+          brief.row("Встреча", entry.name + " — " + part.quote, [part.source])
           return
         }
       }
+      if link.hasPassage { return }
       brief.row("Встреча", entry.name + " · " + entry.displayDate, [Attachment(entry)])
       return
     }

@@ -212,9 +212,8 @@ extension Model {
       let snapshot = try await readTranscript(record)
       let lines = snapshot.lines
       guard !lines.isEmpty else { throw LocalReadError.noText }
-      return lines.map { line in
-        let link = Attachment(record, line: line, revision: snapshot.revision)
-        return Evidence(link: link, title: record.name, text: line.speaker + " — " + line.text, selected: true)
+      return try snapshot.scoped(to: source, in: record).map { line in
+        return Evidence(link: line.source, title: record.name, text: line.speaker + " — " + line.text, selected: true)
       }
     }
     if let id = source.meetingID {

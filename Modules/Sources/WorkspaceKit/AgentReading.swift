@@ -155,14 +155,9 @@ extension AgentRun {
       if let id = meeting.link.recordingID, let record = model.recordings.first(where: { $0.id == id }) {
         let snapshot = try await model.readTranscript(record)
         guard !snapshot.lines.isEmpty else { throw AgentFailure.stale }
-        let selected = meeting.link.segmentKey == nil ? snapshot.lines : snapshot.lines.filter {
-          meeting.link.includesPassage(Attachment(record, line: $0, revision: snapshot.revision))
-        }
+        let selected = try snapshot.scoped(to: meeting.link, in: record)
         if selected.count > 3000 { truncated = true }
-        batch = selected.prefix(3000).map { line in
-          AgentLine(text: line.text, date: meeting.date,
-                    source: Attachment(record, line: line, revision: snapshot.revision), speaker: line.speaker)
-        }
+        batch = Array(selected.prefix(3000))
       } else if let id = meeting.link.meetingID, let manual = model.meetings.first(where: { $0.id == id }) {
         manualTexts[id] = manual.text
         let rows = AgentLine.manual(manual).filter { meeting.link.includesPassage($0.source) }

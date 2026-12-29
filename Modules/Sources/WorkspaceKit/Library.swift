@@ -37,6 +37,8 @@ struct Attachment: Codable, Hashable {
   func includesPassage(_ source: Attachment) -> Bool {
     identity == source.identity && (segmentKey == nil || segmentKey == source.segmentKey)
       && (recordingDigest == nil || recordingDigest == source.recordingDigest)
+      && (recordingFragment == nil || recordingFragment == source.recordingFragment)
+      && (recordingRange == nil || recordingRange == source.recordingRange)
       && (localRevision == nil || localRevision == source.localRevision)
   }
   var segmentKey: String?
@@ -49,6 +51,7 @@ struct Attachment: Codable, Hashable {
   // When a long utterance was found through the index, open its matched
   // excerpt instead of arbitrarily selecting the first 1,200 characters.
   var recordingFragment: String?
+  var recordingRange: TranscriptRange?
   // Preserve the position without saving another copy of a document in chat.
   var documentHighlight: DocumentHighlight?
   init(_ recording: WorkspaceRecording, line: WorkspaceLine, revision: String? = nil) {

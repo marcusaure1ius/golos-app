@@ -98,7 +98,8 @@ extension Model {
 
   /// Decoding and ranking a long meeting must leave the editor, stop
   /// button and project switching available, including for the latest call.
-  private func quote(_ recording: WorkspaceRecording, question query: LocalQuestion, required: String? = nil)
+  private func quote(_ recording: WorkspaceRecording, question query: LocalQuestion, required: String? = nil,
+                     selected: Attachment? = nil)
     async throws -> (text: String, source: Attachment)? {
     let snapshot = try await readTranscript(recording)
     guard !snapshot.lines.isEmpty else {
@@ -107,7 +108,8 @@ extension Model {
     }
     let work = Task.detached(priority: .userInitiated) { () throws -> LocalAnswerEngine.Selection? in
       let topic = required.map { LocalQuestion($0) }
-      let rows = try snapshot.lines.compactMap { line -> Evidence? in
+      let scope = try snapshot.scoped(to: selected ?? Attachment(recording), in: recording)
+      let rows = try scope.compactMap { line -> Evidence? in
         try Task.checkCancellation()
         let text = LocalQuestion.normalize(line.text)
         guard !text.isEmpty else { return nil }
@@ -118,8 +120,7 @@ extension Model {
           guard topic.terms.contains(where: { LocalAnswerEngine.matches($0, in: words) }) else { return nil }
         }
         if query.decisions && !LocalQuestion.has(text, LocalAnswerEngine.decisionTerms) { return nil }
-        let link = Attachment(recording, line: line, revision: snapshot.revision)
-        return Evidence(link: link, title: recording.name, text: line.text, selected: true)
+        return Evidence(link: line.source, title: recording.name, text: line.text, selected: true)
       }
       return LocalAnswerEngine.rank(query, items: rows, limit: 1).first
     }
@@ -194,10 +195,13 @@ extension Model {
       guard let recording = recordings.first(where: { $0.id == id }) else { throw LocalReadError.sourceUnavailable }
       let topic = meetingTopic(query.text).flatMap { recording.name.localizedCaseInsensitiveContains($0) ? nil : $0 }
       guard topic != nil || (query.decisions && query.terms.isEmpty && !query.summary) else { return nil }
-      if let match = try await quote(recording, question: query, required: topic) {
+      if let match = try await quote(recording, question: query, required: topic, selected: turn.targets.first) {
         return LocalAnswer(text: match.text, sources: [match.source], hasExcerptMarkup: true)
       }
       let missing = topic.map { "«\($0)»" } ?? "явного решения"
+      if turn.targets.first?.hasPassage == true {
+        return LocalAnswer(text: "В выбранном фрагменте не нашёл \(missing).")
+      }
       return LocalAnswer(text: "Во встрече «\(recording.name)» не нашёл \(missing).")
     }
     guard turn.needsMeetingLookup(hasIndex: knowledge != nil),

@@ -512,6 +512,10 @@
         "testWithdrawnPassagesAndForeignMemoryCannotBeUsedEvenIfTheTextStillMatches"
       ],
       "WorkspaceKitTests.ProjectBriefTests": [
+        "testEmptySecondAnswerCannotWidenTheNextFollowUp",
+        "testDirectPhraseLookupCannotQuoteTheRecordingLineNextToThePin",
+        "testOnlyTheSelectedSubrangeCanReachTheBriefSearchAndAgent",
+        "testInvalidRecordedRangesNeverFallBackToTheirParentUtterance",
         "testFollowUpCannotExpandAPinnedUtteranceToTheWholeTranscript",
         "testPinnedChunksCannotAnswerFromADifferentPassageOfTheSameSource",
         "testBriefHonorsOnlyThePinnedTranscriptLineAndLocalFileParagraph",

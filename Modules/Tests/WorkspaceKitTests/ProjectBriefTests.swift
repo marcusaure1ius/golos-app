@@ -118,6 +118,104 @@ import XCTest
     XCTAssertEqual(f.calls, 2)
   }
 
+  func testEmptySecondAnswerCannotWidenTheNextFollowUp() async throws {
+    let f = AgentFixture()
+    let pin = try XCTUnwrap(AgentLine.manual(f.m.meetings[1]).last?.source)
+    try await f.send("Найди «Обновлю баннер»", selected: [pin], cloud: false)
+    try await f.send("А где квазипульсар?", cloud: false)
+    XCTAssertEqual(f.message.selectedSources, [pin])
+    XCTAssertTrue(f.message.citations.isEmpty && f.message.files.isEmpty)
+    try await f.send("А кто проверит данные?", cloud: false)
+    XCTAssertEqual(f.message.selectedSources, [pin])
+    XCTAssertFalse(f.message.answer.contains("Проверю данные"), f.message.answer)
+    XCTAssertFalse(f.message.citations.contains { $0.segmentKey == "text#0" })
+  }
+
+  func testDirectPhraseLookupCannotQuoteTheRecordingLineNextToThePin() async throws {
+    let f = AgentFixture()
+    let call = WorkspaceRecording(id: "call", name: "Планёрка", date: .now)
+    let lines = [
+      WorkspaceLine(time: "00:08", speaker: "Я", text: "Обсудили график", key: "8.0#0"),
+      WorkspaceLine(time: "00:09", speaker: "Аня", text: "Смету утвердили", key: "9.0#1")
+    ]
+    f.m.recordingSource = .init(list: { _ in [call] }, transcript: { _, _ in lines })
+    let pin = Attachment(call, line: lines[0])
+    try await f.send("Найди по фразе «Смету утвердили»", selected: [pin], cloud: false)
+    XCTAssertEqual(f.message.files, [pin])
+    XCTAssertFalse(f.message.answer.contains("> Смету утвердили"), f.message.answer)
+    XCTAssertFalse(f.message.citations.contains { $0.segmentKey == "9.0#1" })
+    XCTAssertTrue(f.message.answer.contains("не нашёл"), f.message.answer)
+    try await f.send("Найди по фразе «Обсудили график»", selected: [pin], cloud: false)
+    XCTAssertTrue(f.message.answer.contains("Обсудили график"), f.message.answer)
+    XCTAssertFalse(f.message.answer.contains("не нашёл"))
+  }
+
+  func testInvalidRecordedRangesNeverFallBackToTheirParentUtterance() throws {
+    let call = WorkspaceRecording(id: "range", name: "Календарь", date: .now)
+    let line = WorkspaceLine(time: "01:08", speaker: "Юля", text: " 🔑 Код 511. Список готов. Конец. ", key: "68.0#1")
+    let hit = WorkspaceMatch(source: .recording(id: call.id, start: 68),
+        passage: .init(id: "checked", location: "01:08", text: "Список готов."), semantic: false)
+    let table = TranscriptMatches(lines: [line], indexed: true)
+    let pin = try XCTUnwrap(table.link(hit, in: call, revision: "r1"))
+    let snapshot = ReadTranscript(lines: [line], revision: "r1")
+    XCTAssertEqual(try snapshot.scoped(to: pin, in: call).map(\.text), ["Список готов."])
+    var legacy = pin
+    legacy.recordingRange = nil
+    XCTAssertThrowsError(try snapshot.scoped(to: legacy, in: call))
+    var swapped = pin
+    swapped.recordingFragment = "other"
+    XCTAssertThrowsError(try snapshot.scoped(to: swapped, in: call))
+    let revised = WorkspaceLine(time: line.time, speaker: "Юля", text: "Новый код. Список готов.", key: line.key)
+    XCTAssertThrowsError(try ReadTranscript(lines: [revised], revision: "r1").scoped(to: pin, in: call))
+    XCTAssertThrowsError(try ReadTranscript(lines: [line], revision: "r2").scoped(to: pin, in: call))
+    let ambiguous = ReadTranscript(lines: [line, line], revision: "r1")
+    XCTAssertThrowsError(try ambiguous.scoped(to: pin, in: call))
+    let data = try JSONEncoder().encode(pin)
+    var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String:Any])
+    var range = try XCTUnwrap(json["recordingRange"] as? [String:Any])
+    range["length"] = Int.max
+    json["recordingRange"] = range
+    let oversized = try JSONDecoder().decode(Attachment.self, from: JSONSerialization.data(withJSONObject: json))
+    XCTAssertThrowsError(try snapshot.scoped(to: oversized, in: call))
+  }
+
+  func testOnlyTheSelectedSubrangeCanReachTheBriefSearchAndAgent() async throws {
+    let f = AgentFixture()
+    let call = WorkspaceRecording(id: "shared", name: "Планёрка", date: .now)
+    let lines = [
+      WorkspaceLine(time: "01:08", speaker: "Я", text: "Другой участник.", key: "68.0#0"),
+      WorkspaceLine(time: "01:08", speaker: "Участник", text: "Секция семь. Можно входить. Код 511.", key: "68.0#1")
+    ]
+    f.m.recordingSource = .init(list: { _ in [call] }, transcript: { _, _ in lines })
+    f.connect(recordingID: call.id)
+    let hit = WorkspaceMatch(source: .recording(id: call.id, start: 68),
+                             passage: .init(id: "quote", location: "01:08", text: "Можно входить."),
+                             semantic: false, ownerID: f.m.uid)
+    let matches = try await f.m.resolvedMatches([hit], within: [f.m.uid])
+    let pin = try XCTUnwrap(matches.first ?? nil)
+    XCTAssertEqual(pin.recordingFragment, "quote")
+    let encoded = try JSONEncoder().encode(pin)
+    XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("Можно входить."))
+    let restored = try JSONDecoder().decode(Attachment.self, from: encoded)
+    for query in ["Дай сводку по проекту", "Найди по фразе «Можно входить»", "Найди «Можно входить»"] {
+      try await f.send(query, selected: [restored], cloud: false)
+      XCTAssertTrue(f.message.answer.contains("Можно входить."), f.message.answer)
+      XCTAssertFalse(f.message.answer.contains("Секция семь"), f.message.answer)
+      XCTAssertFalse(f.message.answer.contains("Код 511"), f.message.answer)
+      XCTAssertTrue(f.message.citations.allSatisfy { $0.recordingFragment == "quote" })
+      XCTAssertEqual(f.message.selectedSources, [restored])
+    }
+    try await f.send("Найди по фразе «Секция семь»", selected: [restored], cloud: false)
+    XCTAssertTrue(f.message.answer.contains("не нашёл"), f.message.answer)
+    XCTAssertTrue(f.message.citations.isEmpty)
+    let run = try await f.run("Найди «Можно входить»", selected: [restored])
+    try await run.readTranscripts()
+    XCTAssertEqual(run.lines.map(\.text), ["Можно входить."])
+    XCTAssertEqual(run.lines.map(\.source.recordingFragment), ["quote"])
+    XCTAssertFalse(run.sections.joined().contains("Секция семь"))
+    XCTAssertFalse(restored.includesPassage(Attachment(call, line: lines[1])))
+  }
+
   func testFollowUpCannotExpandAPinnedUtteranceToTheWholeTranscript() async throws {
     let f = AgentFixture()
     let pin = try XCTUnwrap(AgentLine.manual(f.m.meetings[1]).last?.source)
