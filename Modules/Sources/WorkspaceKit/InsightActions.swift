@@ -39,14 +39,14 @@ extension Library {
     guard (inboxSettings.suggestions != false || runID != nil), !busy, !blocked,
           !inboxSettings.archived.contains(id), inboxSettings.accepted?.contains(id) != true,
           (inboxSettings.snoozed?[id] ?? .distantPast) <= inboxTime,
-          let owner = projects.first(where: { $0.uid == row.project }), let scan = owner.insights,
-          scan.matches(owner), scan.rows.contains(row), owner.canCite(row.links) else { throw InsightProblem.stale }
+          let owner = projects.first(where: { $0.uid == row.project }), let scan = owner.insights else { throw InsightProblem.stale }
     if let runID {
       guard let run = owner.automation.run(runID), run.project == row.project, run.state == .review,
             owner.automation.rule(run.kind)?.mode == .active, run.pending.contains(row.approvalID) else {
         throw InsightProblem.stale
       }
     }
+    guard scan.matches(owner), scan.rows.contains(row), owner.canCite(row.links) else { throw InsightProblem.stale }
     return owner
   }
 
@@ -82,11 +82,20 @@ extension Library {
   }
 
   @discardableResult func confirmInsight(_ row: ProjectInsight, runID: UUID? = nil) async throws -> Int? {
+    // Capture the rule before any callbacks to the host. Pausing and
+    // re-enabling in the meantime must invalidate this approval as well.
+    let book = runID == nil ? nil : projects.first(where: { $0.uid == row.project })?.automation
+    let run = runID.flatMap { book?.run($0) }
+    let version = run.flatMap { book?.rule($0.kind)?.version }
     let project = try owner(of: row, runID: runID)
+    func current() -> Bool {
+      guard let run else { return runID == nil && inboxSettings.suggestions != false }
+      return project.automation.run(run.id) == run && project.automation.rule(run.kind)?.version == version
+    }
     let expected = project.insights?.memoryRevision
-    let fresh = try await project.analyzeProject(including: runID.flatMap { project.automation.run($0)?.meeting })
+    let fresh = try await project.analyzeProject(including: run?.meeting, while: current)
     try Task.checkCancellation()
-    guard try owner(of: row, runID: runID) === project, fresh.memoryRevision == expected, fresh.rows.contains(row) else {
+    guard try owner(of: row, runID: runID) === project, current(), fresh.memoryRevision == expected, fresh.rows.contains(row) else {
       project.insights = fresh
       throw InsightProblem.stale
     }

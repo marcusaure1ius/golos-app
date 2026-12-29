@@ -58,6 +58,23 @@ import XCTest
     }
   }
 
+  func testBrokenPunctuationRequiresReviewButAnIntactLongInstructionRetainsBothSpeakers() async throws {
+    for broken in [true, false] {
+      let f = AgentFixture()
+      let title = "Согласовать протокол по приёмке и согласованию условий запуска для всех подразделений"
+      let suffix = broken ? ". по приёмке и согласованию условий запуска для всех подразделений."
+                          : " по приёмке и согласованию условий запуска для всех подразделений."
+      f.m.meetings = [.init(name: "Цикл", text: "01:15 Лев — Подготовлю смету.\n01:32 Мария — Согласую протокол" + suffix)]
+      let scan = try await f.m.analyzeProject()
+      XCTAssertEqual(scan.rows.count, broken ? 1 : 2)
+      try await f.send(AgentFixture.compare, cloud: false)
+      let edits = try XCTUnwrap(f.review?.edits)
+      XCTAssertEqual(edits.map { $0.draft.title }, broken ? ["Подготовить смету"] : ["Подготовить смету", title])
+      XCTAssertEqual(edits.map { $0.draft.assignee }, broken ? ["Лев"] : ["Лев", "Мария"])
+      if broken { XCTAssertTrue(f.message.answer.contains("Нужно уточнить")) }
+    }
+  }
+
   func testSkippedClauseCannotApproveButLongNeutralDiscussionDoesNotHideValidWork() async throws {
     for readable in [true, false] {
       let f = AgentFixture()

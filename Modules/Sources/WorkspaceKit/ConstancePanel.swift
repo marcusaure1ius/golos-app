@@ -344,12 +344,11 @@ struct ConstanceReviewView: View {
         Button("К списку", action: close).buttonStyle(Pill())
       }
       value("Голос", item.local)
-      value("Constance", item.peer)
+      if item.record?.intent?.phase != .creating || item.peer != nil { value("Constance", item.peer) }
       if queued {
         if item.record?.intent?.phase == .creating {
-          Text("Чтобы не создать дубль, Голос остановил отправку. Нажми «Сверить» или оставь задачу на Mac.").foregroundStyle(UI.muted)
           if item.record?.intent?.receipt == nil, let cards = item.matches, !cards.isEmpty {
-            Text("На доске появились карточки без идентификатора Голоса. Выбери совпадение, чтобы сравнить правки. Связь сохранится только на этом Mac.").foregroundStyle(UI.muted)
+            Text("Отправка приостановлена, чтобы не создать дубль. Сравни задачу с карточками на доске. Связь сохранится только на этом Mac.").foregroundStyle(UI.muted)
             ForEach(cards) { card in
               if let fields = try? card.value(item.config.mapping) {
                 value("Constance · " + String(card.id.uuidString.prefix(8)), fields)
@@ -359,6 +358,8 @@ struct ConstanceReviewView: View {
                 }.buttonStyle(Pill()).disabled(m.synchronizing)
               }
             }
+          } else {
+            Text("Чтобы не создать дубль, Голос остановил отправку. Нажми «Сверить» или оставь задачу на Mac.").foregroundStyle(UI.muted)
           }
           if item.record?.intent?.heldBeforePost == true {
             Text("Если совпадений нет, Голос ещё раз сверит доску. Для отправки понадобится новое подтверждение.")

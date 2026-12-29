@@ -166,7 +166,10 @@ struct WorkspaceVisualTests {
         text: "01:15 Лев — Подготовлю смету.\n01:32 Мария — Согласую протокол.", date: now)]
       if scene == .ruleCompact {
         model.meetings[0].name += " сервиса в нескольких подразделениях и проверка готовности к приёмке"
-        model.meetings[0].text += " по приёмке и согласованию условий запуска для всех подразделений."
+        model.meetings[0].text = """
+          01:15 Лев — Подготовлю смету.
+          01:32 Мария — Согласую протокол по приёмке и согласованию условий запуска для всех подразделений.
+          """
       }
       if scene == .suggestions {
         await model.refreshInsights(at: now, force: true)
@@ -179,7 +182,7 @@ struct WorkspaceVisualTests {
           try await model.enableAutomation(preview, at: now)
           try await model.runAutomationNow(.meeting, now: now)
           let run = try #require(model.automation.runs.first)
-          #expect(run.report?.missing == 2)
+          #expect(run.report?.missing == 2, "Оба поручения должны быть доступны в сцене \(scene.rawValue)")
           model.selectedRun = scene == .ruleHistory ? nil : run.id
           if [.ruleCompact, .ruleCompleted, .ruleMissing].contains(scene) {
             model.runOrigin = model.uid

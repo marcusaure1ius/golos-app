@@ -77,13 +77,19 @@ extension Model {
 
   /// Bounded, local read only. No planner, generation, external service,
   /// assignment or indexing request is made along this path.
-  func analyzeProject(at now: Date = .now, including event: String? = nil) async throws -> InsightScan {
-    guard allowsAnalysis else { throw InsightProblem.denied }
+  func analyzeProject(at now: Date = .now, including event: String? = nil,
+                      while active: () -> Bool = { true }) async throws -> InsightScan {
+    func checkActivity() throws {
+      try Task.checkCancellation()
+      guard active() else { throw InsightProblem.stale }
+      guard allowsAnalysis else { throw InsightProblem.denied }
+    }
+    try checkActivity()
     let inputs = InsightScan.Inputs(self, event: event)
+    try checkActivity()
     let permission = try await analysisRevision(inputs)
     func check() throws {
-      try Task.checkCancellation()
-      guard allowsAnalysis else { throw InsightProblem.denied }
+      try checkActivity()
       guard inputs == InsightScan.Inputs(self, event: event) else { throw InsightProblem.stale }
     }
     try check()
@@ -110,7 +116,7 @@ extension Model {
     if let event, !inputs.meetingEvents.suffix(12).contains(event) { comparison.truncatedMeetings = true }
     var readMeetings = Set<String>()
     for (_, source) in recent {
-      try Task.checkCancellation()
+      try checkActivity()
       let batch: [AgentLine]
       if let id = source.meetingID, let entry = inputs.manual.first(where: { $0.id == id }) {
         guard entry.text.utf8.count <= 2_000_000 else { comparison.truncatedMeetings = true; continue }
@@ -137,6 +143,7 @@ extension Model {
     if !comparison.lines.isEmpty || !comparison.facts.isEmpty {
       if local.count > 20 || inputs.documents.count > 20 { comparison.partial = true }
       for doc in local.prefix(20) {
+        try checkActivity()
         guard doc.revision != nil, doc.text.utf8.count <= 2_000_000 else { comparison.partial = true; continue }
         if let stamp = doc.fileStamp, (try? WorkspaceFile.revision(at: doc.url)) != stamp {
           comparison.partial = true
@@ -152,7 +159,7 @@ extension Model {
       }
       if !skipLibrary && linked, let read = knowledge?.read {
         for doc in inputs.documents.prefix(20) {
-          try Task.checkCancellation()
+          try checkActivity()
           let chunks: [WorkspacePassage]
           do { chunks = try await read(uid, doc) }
           catch is CancellationError { throw CancellationError() }
@@ -171,10 +178,13 @@ extension Model {
         }
       }
     }
+    try checkActivity()
     let job = Task.detached(priority: .utility) { [comparison] in try comparison.compare() }
     let result = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+    try checkActivity()
     if let revision = snapshot?.revision, let read = memory?.currentRevision,
        try await read() != revision { throw InsightProblem.stale }
+    try checkActivity()
     guard try await analysisRevision(inputs) == permission else { throw InsightProblem.stale }
     try check()
     guard result.rows.allSatisfy({ canCite($0.links) }) else { throw InsightProblem.stale }
@@ -188,7 +198,7 @@ extension Model {
     defer { scanningInsights = false }
     nextInsightScan = now.addingTimeInterval(300)
     do {
-      let found = try await analyzeProject(at: now)
+      let found = try await analyzeProject(at: now) { self.host?.inboxSettings.suggestions != false }
       guard host?.inboxSettings.suggestions != false else { return }
       insights = found
       insightError = nil

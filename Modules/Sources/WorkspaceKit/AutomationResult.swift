@@ -9,6 +9,23 @@ struct AutomationResult: View {
   @State private var failedOffer: String?
   @State private var saving = false
   @State private var checking = false
+  @State private var reload = 0
+
+  private struct Request: Equatable {
+    let run: AutomationRun
+    let version: UUID?
+    let reload: Int
+  }
+
+  private var paused: Bool { owner.automation.rule(run.kind)?.mode == .paused }
+  private var status: String {
+    guard run.state == .review else { return run.state.label }
+    if paused { return "На паузе" }
+    if error != nil && failedOffer == nil { return "Не удалось проверить источники" }
+    if checking { return "Проверяю источники…" }
+    if visibleOffers.isEmpty { return "Нет доступных предложений" }
+    return run.state.label
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -25,8 +42,8 @@ struct AutomationResult: View {
       }.buttonStyle(Press())
       Rule()
       Text(run.kind.title).font(.system(size: 19, weight: .semibold))
-      Text(run.time + " · " + run.state.label).foregroundStyle(UI.muted)
-      if let key = run.meeting, let name = InsightScan.Inputs(owner).title(for: key) {
+      Text(run.time + " · " + status).foregroundStyle(UI.muted)
+      if !paused, let key = run.meeting, let name = InsightScan.Inputs(owner).title(for: key) {
         Text(name).fontWeight(.medium).lineLimit(2)
       }
       if let error, failedOffer == nil || !visibleOffers.contains(where: { $0.id == failedOffer }) {
@@ -58,7 +75,7 @@ struct AutomationResult: View {
         let past = run.reason == nil ? run.stops[...] : run.stops.dropLast()
         Text("Ранее · " + past.map(\.label).joined(separator: " ")).foregroundStyle(UI.muted).font(.system(size: 13))
       }
-      if !run.terminal {
+      if !run.terminal && !(paused && run.state == .review) {
         HStack {
           if run.state == .stopped {
             Button(run.reason == .changed ? "Проверить заново" : "Повторить со сбоя") {
@@ -89,20 +106,21 @@ struct AutomationResult: View {
       }
         .foregroundStyle(UI.muted).font(.system(size: 14))
     }
-    .task(id: run) {
+    .task(id: Request(run: run, version: owner.automation.rule(run.kind)?.version, reload: reload)) {
+      checking = false
       error = nil
       failedOffer = nil
       offers = []
       library.inboxSettings.read.insert(.automation(project: owner.uid, run: run.id))
-      guard run.state == .review else { return }
+      guard run.state == .review, !paused else { return }
       checking = true
-      defer { checking = false }
+      defer { if !Task.isCancelled { checking = false } }
       do {
         let rows = try await owner.reviewRun(run.id)
         try Task.checkCancellation()
         offers = rows
       } catch is CancellationError { return }
-      catch { report(error) }
+      catch { if !Task.isCancelled { report(error) } }
     }
   }
 
@@ -115,12 +133,18 @@ struct AutomationResult: View {
   @ViewBuilder private var review: some View {
     Rule()
     if checking { ProgressView().controlSize(.small) }
-    else if owner.automation.rule(run.kind)?.mode == .paused {
+    else if paused {
       Text("Сценарий на паузе. Возобнови его, чтобы подтвердить предложения.").foregroundStyle(UI.muted)
     } else {
       let available = visibleOffers
-      if available.count < run.pending.count {
-        Text("Некоторые предложения отложены или больше не актуальны. Доступные предложения показаны здесь.")
+      if available.isEmpty {
+        if error == nil {
+          Text("Предложения отложены, уже обработаны или потеряли актуальность.").foregroundStyle(UI.muted)
+        }
+        Button("Проверить снова") { reload += 1 }
+          .buttonStyle(Pill()).accessibilityIdentifier("automation.reviewAgain")
+      } else if available.count < run.pending.count {
+        Text("Некоторые предложения отложены, уже обработаны или потеряли актуальность.")
           .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
       }
       ForEach(available) { row in

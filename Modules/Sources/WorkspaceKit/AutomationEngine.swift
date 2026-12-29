@@ -199,7 +199,7 @@ extension Model {
             case .inspect:
               _ = try await analysisRevision(.init(self, event: run.meeting))
             case .compare:
-              let scan = try await analyzeProject(at: now, including: run.meeting)
+              let scan = try await analyzeProject(at: now, including: run.meeting, while: active)
               if let event = run.meeting {
                 guard scan.inputs.available, scan.readMeetings.contains(event) else { throw InsightProblem.unreadable }
               }
@@ -239,9 +239,13 @@ extension Model {
   }
 
   func reviewRun(_ id: UUID) async throws -> [ProjectInsight] {
-    guard let run = automation.run(id), run.project == uid, run.state == .review else { throw InsightProblem.stale }
-    let latest = try await analyzeProject(including: run.meeting)
-    guard automation.run(id) == run else { throw InsightProblem.stale }
+    guard let run = automation.run(id), run.project == uid, run.state == .review,
+          let rule = automation.rule(run.kind), rule.mode == .active else { throw InsightProblem.stale }
+    func current() -> Bool {
+      automation.run(id) == run && automation.rule(run.kind)?.version == rule.version
+    }
+    let latest = try await analyzeProject(including: run.meeting, while: current)
+    guard current() else { throw InsightProblem.stale }
     if let meeting = run.meeting, !latest.readMeetings.contains(meeting) { throw InsightProblem.denied }
     insights = latest
     return latest.rows.filter { run.pending.contains($0.approvalID) && !hiddenFromAutomation($0.id) }

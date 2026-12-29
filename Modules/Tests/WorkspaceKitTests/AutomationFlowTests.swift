@@ -201,6 +201,41 @@ import XCTest
     XCTAssertEqual(p.work.count, 1)
   }
 
+  func testPauseThenResumeWhileReviewingInvalidatesBothReviewAndApproval() async throws {
+    let l = setup()
+    let p = l.m
+    try await enable(p)
+    p.meetings.append(entry)
+    await l.runDueAutomations(at: now.addingTimeInterval(5))
+    let run = try XCTUnwrap(p.automation.runs.first)
+    let rows = try await p.reviewRun(run.id)
+    let row = try XCTUnwrap(rows.first)
+    var lock = false
+    p.recordingSource = .init(availability: { [weak p] _ in
+      if !lock, let p {
+        lock = true
+        do {
+          try p.setAutomation(.meeting, mode: .paused)
+          try p.setAutomation(.meeting, mode: .active)
+        } catch { XCTFail(error.localizedDescription) }
+      }
+      return .scanned(latestUnavailable: nil)
+    })
+    do { _ = try await p.reviewRun(run.id); XCTFail("Повторно включённый сценарий требует новой проверки") }
+    catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    XCTAssertTrue(lock)
+    lock = false
+    do { _ = try await l.confirmInsight(row, runID: run.id); XCTFail("Устаревшее подтверждение создало задачу") }
+    catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    XCTAssertTrue(lock)
+    XCTAssertEqual(p.work.count, 1)
+    XCTAssertEqual(p.automation.runs.first, run)
+    p.recordingSource = .init()
+    let fresh = try await p.reviewRun(run.id)
+    try await l.confirmInsight(try XCTUnwrap(fresh.first), runID: run.id)
+    XCTAssertEqual(p.work.count, 2)
+  }
+
   func testMeetingResultIsNotCurrentTaskCountAndPreservesBothSearchScopes() async throws {
     let l = setup()
     let p = l.m, other = l.projects[1]
@@ -225,6 +260,15 @@ import XCTest
     XCTAssertTrue(l.m === p)
     XCTAssertEqual(p.scope, "Только встреча")
     XCTAssertEqual(p.scopeMeeting, meeting.id)
+    try p.setAutomation(.meeting, mode: .paused)
+    p.recordingSource = .init(availability: { _ in
+      XCTFail("Сценарий на паузе даже не должен запрашивать список источников")
+      return .scanned(latestUnavailable: nil)
+    })
+    do { _ = try await p.reviewRun(run.id); XCTFail("Пауза не должна заново читать материалы") }
+    catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    p.recordingSource = .init()
+    try p.setAutomation(.meeting, mode: .active)
     let proposals = try await p.reviewRun(run.id)
     try await l.confirmInsight(try XCTUnwrap(proposals.first), runID: run.id)
     XCTAssertEqual(try entryRow().text.contains("Создано задач — 1"), true)

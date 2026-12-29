@@ -399,6 +399,7 @@
       ],
       "WorkspaceKitTests.AutomationFlowTests": [
         "testMeetingResultIsNotCurrentTaskCountAndPreservesBothSearchScopes",
+        "testPauseThenResumeWhileReviewingInvalidatesBothReviewAndApproval",
         "testPreviewJournalRestoresActiveAndArchivedProjectsWithoutInventingDecisions",
         "testSilentChoicesStayOutOfAutomationBeforeAndDuringDelivery",
         "testSnoozingAfterDeliveryHidesTheSuggestionUntilItIsDueAgain",
@@ -420,6 +421,7 @@
         "testOneProjectSurvivesMultipleStoresRenameArchiveRestoreAndRestart"
       ],
       "WorkspaceKitTests.CommitmentRegressionTests": [
+        "testBrokenPunctuationRequiresReviewButAnIntactLongInstructionRetainsBothSpeakers",
         "testInflectedCancellationsAndCompletedPredicatesBlockInboxAndChat",
         "testSkippedClauseCannotApproveButLongNeutralDiscussionDoesNotHideValidWork",
         "testCancellationInLongReplyPreventsChatAndInboxProposals",
