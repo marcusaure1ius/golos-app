@@ -109,10 +109,26 @@ import XCTest
     XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(key))
     let resumed = try JSONDecoder().decode(ProjectData.self, from: data).restore()
     resumed.knowledge = first.knowledge
-    try resumed.resumeBoardTask(resumed.work[1], on: config)
     let received = try await api.board(expected)
     let savedID = try XCTUnwrap(received.tasks.first { $0.title == "Резерв сцены" }?.id)
     XCTAssertEqual(received.tasks.count, 2)
+    // Simulate an edit by another user while this client is offline. The
+    // original server ID has been deleted and the new marker is gone.
+    var external = try XCTUnwrap(received.tasks.first { $0.id == savedID }).value(mapping)
+    external.note = "Правка на доске"
+    let unmarked = try await api.edit(savedID, value: external, marker: nil)
+    XCTAssertNil(unmarked.metadata.marker)
+    try await resumed.syncBoard(using: resumed.boardAPI())
+    XCTAssertEqual(resumed.work.map(\.id), [1, 2])
+    try resumed.resumeBoardTask(resumed.work[1], on: config)
+    try await resumed.syncBoard(using: resumed.boardAPI(), sendApproved: false)
+    let pending = try XCTUnwrap(try resumed.constance?.review(2, work: resumed.work))
+    XCTAssertEqual(pending.matches?.map(\.id), [savedID])
+    try resumed.linkBoardCard(XCTUnwrap(pending.matches?.first), to: pending)
+    let editedPeer = try XCTUnwrap(try resumed.constance?.review(2, work: resumed.work))
+    XCTAssertEqual(editedPeer.reason, .conflict)
+    XCTAssertEqual(editedPeer.peer?.note, "Правка на доске")
+    try resumed.resolveBoardChange(editedPeer, keepingLocal: false)
     for _ in 1...2 {
       try await resumed.syncBoard(using: resumed.boardAPI())
       try await second.syncBoard(using: second.boardAPI())
@@ -128,6 +144,31 @@ import XCTest
     try resumed.disconnectBoard()
     try second.disconnectBoard()
     XCTAssertTrue(keys.isEmpty)
+
+    // Two windows share one file and vault. Successful authentication must
+    // not let the outdated window restore a key after a deliberate unlink.
+    let tmp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let url = tmp.appending(path: "workspace.json")
+    let original = try client()
+    let firstWindow = Library(location: url, knowledge: original.knowledge)
+    defer { firstWindow.pending?.cancel() }
+    firstWindow.projects = [original]
+    firstWindow.wire(original)
+    XCTAssertTrue(firstWindow.persist())
+    let secondWindow = Library(location: url, knowledge: original.knowledge)
+    defer { secondWindow.pending?.cancel() }
+    let old = try XCTUnwrap(secondWindow.projects.first { $0.uid == original.uid })
+    let oldConfig = try XCTUnwrap(old.constance?.config)
+    try await original.updateBoardKey(key, checked: oldConfig)
+    try original.disconnectBoard()
+    XCTAssertTrue(keys.isEmpty)
+    do {
+      try await old.updateBoardKey(key, checked: oldConfig)
+      XCTFail("Устаревшее окно восстановило отключённый ключ")
+    } catch { XCTAssertEqual(error as? ConstanceProblem, .changed) }
+    XCTAssertTrue(keys.isEmpty)
+    XCTAssertTrue(secondWindow.blocked)
     let verified = try await api.board(expected)
     XCTAssertEqual(verified.tasks.map(\.id), board.tasks.map(\.id))
     do {

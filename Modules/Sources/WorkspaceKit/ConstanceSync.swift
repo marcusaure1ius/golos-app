@@ -57,6 +57,9 @@ extension Model {
     }
     var updated = work, last = high
     try replica.merge(board, work: &updated, high: &last, now: .now)
+    let owner = host
+    guard owner?.reserveCatalogWrite() != false else { throw ConstanceProblem.changed }
+    defer { owner?.releaseCatalogWrite() }
     let prior: Data?
     do {
       prior = try vault.read(config.account)
@@ -84,6 +87,9 @@ extension Model {
   func disconnectBoard() throws {
     guard canSync, var replica = constance, replica.config.project == uid else { throw ConstanceProblem.changed }
     guard let vault = knowledge?.constance else { throw ConstanceProblem.keychain }
+    let owner = host
+    guard owner?.reserveCatalogWrite() != false else { throw ConstanceProblem.changed }
+    defer { owner?.releaseCatalogWrite() }
     let prior: Data?
     do { prior = try vault.read(replica.config.account) } catch { throw ConstanceProblem.keychain }
     syncGeneration = UUID()
@@ -123,9 +129,23 @@ extension Model {
     let pin = syncGeneration
     let service = try ConstanceMCP(endpoint: checked.endpoint, key: key)
     _ = try await service.board(checked.environment.id)
-    guard constance?.config == checked, syncGeneration == pin, canSync else { throw ConstanceProblem.changed }
-    do { try vault.write(Data(key.clean.utf8), checked.account) }
-    catch { throw ConstanceProblem.keychain }
+    guard !synchronizing, constance?.config == checked, syncGeneration == pin, canSync else { throw ConstanceProblem.changed }
+    // A successful GET only proves that this token works. The user may have
+    // disconnected the board in a second window since this one loaded it.
+    let owner = host
+    guard owner?.reserveCatalogWrite() != false else { throw ConstanceProblem.changed }
+    defer { owner?.releaseCatalogWrite() }
+    let prior: Data?
+    do {
+      prior = try vault.read(checked.account)
+      try vault.write(Data(key.clean.utf8), checked.account)
+    } catch { throw ConstanceProblem.keychain }
+    do {
+      try saveBoard { constance?.credentialRevision = UUID() }
+    } catch {
+      do { try vault.write(prior, checked.account) } catch { throw ConstanceProblem.keychain }
+      throw error
+    }
     syncGeneration = UUID()
   }
 
@@ -158,6 +178,24 @@ extension Model {
     replica.ignored.remove(item.id)
     replica.records[item.id] = record
     try saveMatchDecision(replica)
+  }
+
+  /// An indeterminate POST is never repeated. It must not also prevent
+  /// importing a card the user has explicitly identified as unrelated.
+  func importSeparateCard(_ card: ConstanceCard, for item: ConstanceReplica.Review) throws {
+    guard !synchronizing, var replica = constance, replica.active, replica.config.project == uid,
+          try replica.review(item.id, work: work) == item, item.record?.needsIdentification == true,
+          item.record?.intent?.phase == .creating, item.matches?.contains(card) == true,
+          replica.records.values.filter(\.needsIdentification).count == 1 else { throw ConstanceProblem.changed }
+    var updated = work, last = high
+    try replica.importSeparately(card, work: &updated, high: &last)
+    try saveBoard {
+      work = updated
+      high = last
+      constance = replica
+    }
+    syncMessage = "Отдельная задача добавлена на этот Mac."
+    syncError = nil
   }
 
   private func saveMatchDecision(_ snapshot: ConstanceReplica) throws {
@@ -217,7 +255,8 @@ extension Model {
         var checking = ConstanceReplica.Intent(wanted: try task.constanceFields(), expected: nil)
         checking.id = marker
         checking.phase = .creating
-        checking.receipt = record.remoteID
+        checking.receipt = record.unconfirmedReceipt
+        record.unconfirmedReceipt = nil
         record.intent = checking
         record.unconfirmedMarker = nil
       } else if let peer = record.remote, try peer.value(config.mapping) != task.constanceFields() {
@@ -240,6 +279,7 @@ extension Model {
         guard keepingLocal || (intent.heldBeforePost == true && intent.receipt == nil && record.remote == nil)
         else { throw ConstanceProblem.uncertain }
         record.unconfirmedMarker = intent.id
+        record.unconfirmedReceipt = intent.receipt
         record.stoppedBeforePost = intent.heldBeforePost
         if keepingLocal { replica.ignored.insert(item.id) }
         else { replica.ignored.remove(item.id) }
@@ -314,8 +354,8 @@ extension Model {
 
     var board = try await refresh()
     guard sendApproved else { return }
-    var waiting = false
-    for id in start.records.keys.sorted() {
+    var waiting = false, restricted = false
+    nextCard: for id in start.records.keys.sorted() {
       guard let initial = start.records[id]?.intent else { continue }
       // One update and one move are the longest possible operation. Each
       // boundary re-reads the peer to detect a partial success or another edit.
@@ -325,8 +365,18 @@ extension Model {
         guard intent.phase == .queued else { waiting = true; break }
         // The user may have approved this offline. Never export a quote
         // after a revocation, even if the visible card did not change.
-        let access = try await boardGrant(id)
-        guard try current() == replica, access?.stamp == intent.grantStamp else { throw ConstanceProblem.restricted }
+        let access: ConstanceGrant?
+        do { access = try await boardGrant(id) }
+        catch ConstanceProblem.restricted {
+          _ = try current()
+          restricted = true
+          continue nextCard
+        }
+        guard try current() == replica else { throw ConstanceProblem.changed }
+        guard access?.stamp == intent.grantStamp else {
+          restricted = true
+          continue nextCard
+        }
         guard try work.first(where: { $0.id == id })?.constanceFields() == intent.wanted,
               record.remote == intent.expected else { throw ConstanceProblem.changed }
         let phase: ConstanceReplica.Intent.Phase
@@ -382,6 +432,7 @@ extension Model {
       }
       if try current().records[id]?.intent?.id == initial.id { waiting = true }
     }
+    if restricted { throw ConstanceProblem.restricted }
     if waiting { throw ConstanceProblem.uncertain }
   }
 

@@ -434,11 +434,16 @@
         "testNegationHomonymsCompletedAndThirdMentionOfCancelledWork"
       ],
       "WorkspaceKitTests.ConstanceTransportTests": [
+        "testBoardCreateUpdateMoveAndDeleteFollowTheSixToolContract",
         "testBothJSONAndFragmentedSSECarryTheAuthenticatedCallAndPreserveUnicode",
         "testMapAuthenticationConflictAndTransientErrorsIndependently",
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testUnrelatedCardCanBeImportedWithoutRetryingAnIndeterminatePost",
+        "testReceiptForANewIDSurvivesExclusionWhenTheVerificationReadFails",
+        "testRevokedSourceDoesNotBlockUnrelatedApprovedCardOrLeakTheQuote",
+        "testLostRestoreDoesNotUseDeletedIDAsReceiptOrImportAnEditedCopy",
         "testLastManualMatchImmediatelyImportsAllOtherCardsAndOnlyOnce",
         "testUnrelatedIncomingCardCanBeRuledOutBeforeFirstPostWithoutAutomaticRetry",
         "testRestoringALocalOnlyTaskNeedsFreshApprovalAcrossRestart",

@@ -39,8 +39,7 @@ private final class ConstanceWire: URLProtocol, @unchecked Sendable {
       let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String:Any])
       XCTAssertEqual(json["method"] as? String, "tools/call")
       let params = try XCTUnwrap(json["params"] as? [String:Any])
-      XCTAssertEqual(params["name"] as? String, "list_environments")
-      XCTAssertEqual((params["arguments"] as? [String:Any])?.count, 0)
+      XCTAssertEqual(json["jsonrpc"] as? String, "2.0")
       let id = try XCTUnwrap(json["id"] as? String)
       let kind = try XCTUnwrap(url.host?.components(separatedBy: ".").first)
       let code = Int(kind) ?? 200
@@ -50,7 +49,44 @@ private final class ConstanceWire: URLProtocol, @unchecked Sendable {
         headerFields: ["Content-Type": content + "; charset=utf-8"]))
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
       let project = #"{"id":"9124350a-a8d7-4753-891b-5dfa1ef45d4a","name":"Решения"}"#
-      let payload = kind == "duplicate" ? "[\(project),\(project)]" : "[\(project)]"
+      // Derive the expected tool from the chosen URL, never from the
+      // outgoing JSON. Check the entire payload (including omissions).
+      let env = "9124350a-a8d7-4753-891b-5dfa1ef45d4a"
+      let column = "dadeee5a-beb2-4f83-8d0f-7ebaa1e1bdff"
+      let task = "f077eb81-306f-41b8-9d93-8c0f6105cfb3"
+      let token = "df755c00-399c-4eb9-b99b-9908353dc554"
+      let card = #"{"id":"\#(task)","columnId":"\#(column)","title":"Открытие","updatedAt":"2026-11-03T18:02:01Z"}"#
+      let name: String, arguments: [String:Any], payload: String
+      switch kind {
+      case "board":
+        name = "get_board"
+        arguments = ["environmentId": env, "includeArchived": true]
+        payload = #"{"environment":\#(project),"columns":[{"id":"\#(column)","title":"План","position":0,"environmentId":"\#(env)"}],"tasks":[\#(card)]}"#
+      case "create":
+        name = "create_task"
+        arguments = ["columnId":column,"title":"Открытие","description":"Свет\n\nИсполнитель (Голос) · Юля\n[Голос · \(token)]",
+                     "plannedDate":"2028-02-29"]
+        payload = card
+      case "edit":
+        name = "update_task"
+        arguments = ["id":task,"title":"Открытие","description":"Свет","plannedDate":NSNull()]
+        payload = card
+      case "move", "nomove":
+        name = "move_task"
+        arguments = ["taskId":task, "targetColumnId":column, "targetPosition":3]
+        payload = kind == "move" ? #"{"success":true}"# : #"{"success":false}"#
+      case "delete", "nodelete":
+        name = "delete_task"
+        arguments = ["id":task]
+        payload = kind == "delete" ? #"{"success":true}"# : #"{"success":false}"#
+      default:
+        name = "list_environments"
+        arguments = [:]
+        payload = kind == "duplicate" ? "[\(project),\(project)]" : "[\(project)]"
+      }
+      let expected: [String:Any] = ["name": name, "arguments": arguments]
+      XCTAssertEqual(try JSONSerialization.data(withJSONObject: params, options: [.sortedKeys]),
+                     try JSONSerialization.data(withJSONObject: expected, options: [.sortedKeys]), kind)
       var result: [String:Any] = ["content": [["type":"text","text":payload]]]
       if kind == "badflag" { result["isError"] = 0 }
       var reply: [String:Any] = ["jsonrpc":"2.0","id":kind == "stale" ? "other" : id, "result":result]
@@ -87,6 +123,35 @@ private final class ConstanceWire: URLProtocol, @unchecked Sendable {
       XCTAssertEqual(rows.map(\.name), ["Решения"], host)
       XCTAssertEqual(rows.map(\.id.uuidString), ["9124350A-A8D7-4753-891B-5DFA1EF45D4A"])
     }
+  }
+
+  func testBoardCreateUpdateMoveAndDeleteFollowTheSixToolContract() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [ConstanceWire.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    func api(_ kind: String) throws -> ConstanceMCP {
+      try ConstanceMCP(endpoint: ConstanceEndpoint("https://\(kind).invalid"), key: "synthetic-key", session: session)
+    }
+    let env = try XCTUnwrap(UUID(uuidString: "9124350A-A8D7-4753-891B-5DFA1EF45D4A"))
+    let column = try XCTUnwrap(UUID(uuidString: "DADEEE5A-BEB2-4F83-8D0F-7EBAA1E1BDFF"))
+    let task = try XCTUnwrap(UUID(uuidString: "F077EB81-306F-41B8-9D93-8C0F6105CFB3"))
+    let marker = try XCTUnwrap(UUID(uuidString: "DF755C00-399C-4EB9-B99B-9908353DC554"))
+    let snapshot = try await api("board").board(env)
+    XCTAssertEqual(snapshot.tasks.map(\.id), [task])
+    var fields = ConstanceFields(title: "Открытие", note: "Свет", stage: .planned, assignee: "Юля", plannedDate: "2028-02-29")
+    let card = try await api("create").create(fields, column: column, marker: marker)
+    XCTAssertEqual(card.id, task)
+    fields.plannedDate = nil
+    fields.assignee = ConstanceFields.unassigned
+    let updated = try await api("edit").edit(task, value: fields, marker: nil)
+    XCTAssertEqual(updated.columnId, column)
+    try await api("move").move(task, column: column, position: 3)
+    try await api("delete").delete(task)
+    do { try await api("nomove").move(task, column: column, position: 3); XCTFail("Ложное подтверждение переноса") }
+    catch { XCTAssertEqual(error as? ConstanceProblem, .invalid) }
+    do { try await api("nodelete").delete(task); XCTFail("Ложное подтверждение удаления") }
+    catch { XCTAssertEqual(error as? ConstanceProblem, .invalid) }
   }
 
   func testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload() async {

@@ -22,6 +22,8 @@ DEFECTS = [
      "WorkspaceDurabilityTests.testImplicitWorkspaceNeverLoadsOrSavesAnyProfile"),
     ("ProjectBrief", "next.count <= 12", "next.count <= 13",
      "ProjectBriefTests.testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict"),
+    ("ConstanceMCP", '"create_task", args', '"create_task_bad", args',
+     "ConstanceTransportTests.testBoardCreateUpdateMoveAndDeleteFollowTheSixToolContract"),
     ("ConstanceMCP", 'response["id"] as? String == id', 'response["id"] is String',
      "ConstanceTransportTests.testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"),
     ("AnalysisCheckpoint", "try inputs.digest(access: permission, memory: revision) == run.inputDigest",

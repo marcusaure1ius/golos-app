@@ -295,6 +295,10 @@ struct ConstancePanel: View {
           }.padding(6).hover().padding(.leading, -6)
         }.buttonStyle(Press()).accessibilityIdentifier("constance.local")
         if localLimit > 0 {
+          if replica.unassigned?.isEmpty == false && local.contains(where: { replica.records[$0.id]?.needsIdentification == true }) {
+            Text("На доске есть возможные совпадения. Верни задачу к сверке, чтобы сравнить карточки.")
+              .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
+          }
           Text("Эти задачи исключены из сверки. После возврата отправку правок нужно подтвердить отдельно.")
             .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
           ForEach(local.prefix(localLimit)) { task in
@@ -332,7 +336,7 @@ struct ConstancePanel: View {
           if current > 0 { Button("Назад") { page = current - 1 }.buttonStyle(Pill()) }
           if reviews.count > current * 10 + 10 { Button("Дальше") { page = current + 1 }.buttonStyle(Pill()) }
         }
-      } else if replica.unassigned?.isEmpty == false {
+      } else if replica.unassigned?.isEmpty == false && local.isEmpty {
         Text("На доске остались новые карточки. Нажми «Сверить», чтобы получить их.").foregroundStyle(UI.muted)
       } else if local.isEmpty && m.syncError == nil { Text("Все задачи сверены").foregroundStyle(UI.muted) }
     } else { Text("Не удалось проверить изменения. Проверь срок и название задачи.").foregroundStyle(UI.danger) }
@@ -385,6 +389,13 @@ struct ConstanceReviewView: View {
                   do { try m.linkBoardCard(card, to: item); close() }
                   catch { m.syncError = error.localizedDescription }
                 }.buttonStyle(Pill()).disabled(m.synchronizing)
+                if item.record?.intent?.heldBeforePost != true,
+                   m.constance?.records.values.filter(\.needsIdentification).count == 1 {
+                  Button("Добавить как отдельную задачу") {
+                    do { try m.importSeparateCard(card, for: item); close() }
+                    catch { m.syncError = error.localizedDescription }
+                  }.buttonStyle(Pill()).disabled(m.synchronizing)
+                }
               }
             }
           } else {

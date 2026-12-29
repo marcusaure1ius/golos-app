@@ -278,6 +278,95 @@ import XCTest
     }
   }
 
+  func testUnrelatedCardCanBeImportedWithoutRetryingAnIndeterminatePost() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    m.work.append(.init(id: 2, name: "Проверка зала"))
+    try m.approveBoardChange(review(m, 2))
+    board.uncertainBeforeCreate = true
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    board.uncertainBeforeCreate = false
+    board.rows.append(.init(id: UUID(), columnId: board.columns[0].id,
+                            title: "Оплата", updatedAt: "1"))
+    try await m.syncBoard(using: board, sendApproved: false)
+    let preview = try review(m, 2)
+    board.rows[1].title = "Проверка оплаты"
+    try await m.syncBoard(using: board, sendApproved: false)
+    XCTAssertThrowsError(try m.importSeparateCard(board.rows[1], for: preview))
+    let fresh = try review(m, 2)
+    try m.importSeparateCard(board.rows[1], for: fresh)
+    XCTAssertThrowsError(try m.importSeparateCard(board.rows[1], for: fresh))
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    XCTAssertEqual(m.work.map(\.name), ["Смета", "Проверка зала", "Проверка оплаты"])
+    XCTAssertEqual(m.constance?.records[3]?.remoteID, board.rows[1].id)
+    XCTAssertEqual(try review(m, 2).reason, .unknown)
+    XCTAssertEqual(board.actions, ["interrupted"])
+  }
+
+  func testReceiptForANewIDSurvivesExclusionWhenTheVerificationReadFails() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    let config = try XCTUnwrap(m.constance?.config)
+    board.rows.removeAll()
+    try await m.syncBoard(using: board)
+    try m.approveBoardChange(review(m, 1))
+    board.onWrite = { board.disconnected = true }
+    defer { board.onWrite = nil }
+    await failure(.unavailable) { try await m.syncBoard(using: board) }
+    let id = try XCTUnwrap(board.rows.first?.id)
+    try m.resolveBoardChange(review(m, 1), keepingLocal: true)
+    let restored = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+    try restored.resumeBoardTask(restored.work[0], on: config)
+    XCTAssertEqual(try review(restored, 1).record?.intent?.receipt, id)
+    board.disconnected = false
+    board.rows[0].description = "Дополнение"
+    try await restored.syncBoard(using: board)
+    XCTAssertEqual(try review(restored, 1).reason, .conflict)
+    XCTAssertEqual(restored.work.count, 1)
+    XCTAssertEqual(restored.constance?.records[1]?.remoteID, id)
+    XCTAssertEqual(board.actions, ["create"])
+  }
+
+  func testLostRestoreDoesNotUseDeletedIDAsReceiptOrImportAnEditedCopy() async throws {
+    for readWhileExcluded in [false, true] {
+      let board = TestBoard()
+      let m = try board.connected()
+      let config = try XCTUnwrap(m.constance?.config)
+      let old = board.rows.removeLast().id
+      try await m.syncBoard(using: board)
+      XCTAssertEqual(try review(m, 1).reason, .remoteRemoval)
+      try m.approveBoardChange(review(m, 1))
+      board.failAfterWrite = true
+      await failure(.uncertain) { try await m.syncBoard(using: board) }
+      try m.resolveBoardChange(review(m, 1), keepingLocal: true)
+      let new = try XCTUnwrap(board.rows.first?.id)
+      XCTAssertNotEqual(old, new)
+      board.rows[0].description = "Внешняя правка"
+      board.rows[0].title = "Смета на май"
+      if readWhileExcluded {
+        try await m.syncBoard(using: board)
+        XCTAssertEqual(m.work.map(\.name), ["Смета"])
+      }
+      let resumed = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+      resumed.knowledge = board.knowledge
+      try resumed.resumeBoardTask(resumed.work[0], on: config)
+      await failure(.uncertain) { try await resumed.syncBoard(using: board) }
+      let unresolved = try review(resumed, 1)
+      XCTAssertNil(unresolved.record?.intent?.receipt)
+      XCTAssertEqual(resumed.work.map(\.name), ["Смета"])
+      XCTAssertEqual(unresolved.matches?.map(\.id), [new])
+      try resumed.linkBoardCard(XCTUnwrap(unresolved.matches?.first), to: unresolved)
+      let conflict = try review(resumed, 1)
+      XCTAssertEqual(conflict.reason, .conflict)
+      XCTAssertEqual(conflict.peer?.note, "Внешняя правка")
+      try resumed.resolveBoardChange(conflict, keepingLocal: false)
+      try await resumed.syncBoard(using: board)
+      XCTAssertEqual(resumed.work.map(\.name), ["Смета на май"])
+      XCTAssertEqual(resumed.constance?.records[1]?.remoteID, new)
+      XCTAssertEqual(board.actions, ["create"])
+    }
+  }
+
   func testUnrelatedIncomingCardCanBeRuledOutBeforeFirstPostWithoutAutomaticRetry() async throws {
     for removed in [true, false] {
       let board = TestBoard()
@@ -473,6 +562,28 @@ import XCTest
     XCTAssertEqual(board.rows.map(\.title), ["Смета", "Независимая"])
     XCTAssertEqual(m.constance?.records[3]?.remoteID, board.rows.last?.id)
     XCTAssertEqual(try review(m, 2).reason, .unknown)
+  }
+
+  func testRevokedSourceDoesNotBlockUnrelatedApprovedCardOrLeakTheQuote() async throws {
+    let f = AgentFixture(), board = TestBoard(), m = f.m
+    m.constance = ConstanceReplica(config: board.config(m))
+    try await m.syncBoard(using: board, sendApproved: false)
+    m.work[0].links = [Attachment(f.doc)]
+    m.work[0].note = "Только для участников"
+    let id = m.work[0].id
+    try m.approveBoardChange(review(m, id), grant: try await m.boardGrant(id))
+    m.work.append(.init(id: 42, name: "Аренда зала"))
+    try m.approveBoardChange(review(m, 42))
+    f.secondOwner = true
+    for _ in 1...2 {
+      await failure(.restricted) { try await m.syncBoard(using: board) }
+      XCTAssertEqual(try review(m, id).reason, .approved)
+    }
+    XCTAssertEqual(board.actions, ["create"])
+    XCTAssertEqual(board.rows.map(\.title), ["Смета", "Аренда зала"])
+    XCTAssertFalse(board.rows.contains { $0.description?.contains("Только для участников") == true })
+    XCTAssertEqual(m.constance?.records[42]?.remoteID, board.rows.last?.id)
+    XCTAssertEqual(m.constance?.queued, 1)
   }
 
   func testQuotedCardRequiresAllSourceOwnersOnPreviewAndAgainBeforeEveryWrite() async throws {

@@ -8,6 +8,14 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     // If the user stops waiting for a lost acknowledgement, leave a
     // tombstone so a late response can never import another copy.
     var unconfirmedMarker: UUID?
+    // remoteID can still be the old, deleted card during a restore. Only
+    // the ID actually returned by this POST proves the new card's identity.
+    var unconfirmedReceipt: UUID?
+    var needsIdentification: Bool {
+      guard remote == nil else { return false }
+      if let intent { return intent.phase == .creating && intent.receipt == nil }
+      return unconfirmedMarker != nil && unconfirmedReceipt == nil && stoppedBeforePost != true
+    }
     // nil also covers old journals: never infer that a POST was safe to replay.
     var stoppedBeforePost: Bool?
     var conflicted: Bool?
@@ -67,6 +75,8 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   var ignored = Set<Int>()
   var unassigned: [ConstanceCard]?
   var refreshed: Date?
+  // A random revision invalidates stale windows without storing any token data.
+  var credentialRevision: UUID?
   var queued: Int { records.values.filter { $0.intent != nil }.count }
 
   var activity: [String] {
@@ -129,6 +139,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       // Recognise a late receipt on the next read before any new POST.
       record.intent?.id = marker
       record.unconfirmedMarker = nil
+      record.unconfirmedReceipt = nil
       record.stoppedBeforePost = nil
     }
     records[preview.id] = record
@@ -151,10 +162,16 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       if let marker, let ack = byMarker[marker] {
         guard peer == nil || peer?.id == ack.id else { throw ConstanceProblem.duplicate }
         item.unconfirmedMarker = nil
+        item.unconfirmedReceipt = nil
         item.stoppedBeforePost = nil
         if !localOnly { ignored.remove(id) }
         peer = ack
         item.remoteID = ack.id
+      }
+      if let peer, item.unconfirmedReceipt == peer.id {
+        item.unconfirmedReceipt = nil
+        item.unconfirmedMarker = nil
+        item.stoppedBeforePost = nil
       }
       if let peer, !associated.insert(peer.id).inserted { throw ConstanceProblem.duplicate }
       item.remote = peer
@@ -220,6 +237,9 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     unassigned = nil
     if !anonymous.isEmpty {
       for (id, row) in next {
+        // A read while excluded must not turn a lost reply into a second
+        // local task before the user can resume and identify it.
+        if row.needsIdentification { unassigned = anonymous }
         guard let intent = row.intent, intent.expected == nil, intent.wanted != nil,
               intent.receipt == nil, row.remote == nil else { continue }
         if intent.phase == .queued { next[id]?.intent?.heldBeforePost = true }
@@ -238,11 +258,16 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   /// Once the last match is resolved the rest belong to this same snapshot.
   mutating func settleMatches(work: inout [Work], high: inout Int) throws {
     guard let cards = unassigned else { return }
-    if !cards.isEmpty && records.values.contains(where: {
-      $0.intent?.phase == .creating && $0.intent?.receipt == nil && $0.remote == nil
-    }) { return }
+    if !cards.isEmpty && records.values.contains(where: \.needsIdentification) { return }
     try importCards(cards, work: &work, high: &high)
     unassigned = nil
+  }
+
+  mutating func importSeparately(_ card: ConstanceCard, work: inout [Work], high: inout Int) throws {
+    guard let index = unassigned?.firstIndex(of: card) else { throw ConstanceProblem.changed }
+    try importCards([card], work: &work, high: &high)
+    unassigned?.remove(at: index)
+    if unassigned?.isEmpty == true { unassigned = nil }
   }
 
   private mutating func importCards(_ cards: [ConstanceCard], work: inout [Work], high: inout Int) throws {
