@@ -11,11 +11,12 @@ struct WorkspaceVisualTests {
     case task, narrow, board, list, newTask, deadline, inbox, search, project, transcript
     case appearance, blank, quick, conversation, tooltip, attachments
     case agentConsent, agentReview, agentSaved, agentStopped
-    case agentBrief, boardConnect, boardConflict, suggestions, notificationOptions
+    case agentBrief, boardConnect, boardConflict, boardDecision, boardTasks, suggestions, notificationOptions
     case rules, ruleHistory, ruleResult
 
     var size: CGSize {
       switch self {
+      case .boardDecision: CGSize(width: 672, height: 510)
       case .quick: CGSize(width: 366, height: 106)
       case .conversation: CGSize(width: 366, height: 650)
       case .board, .newTask, .narrow, .appearance, .agentConsent, .agentStopped,
@@ -59,7 +60,8 @@ struct WorkspaceVisualTests {
   private func render(_ scene: Scene, brand: NSImage, dark: Bool, crowded: Bool = false, alert: Bool = false) async throws -> Data {
     let size = crowded ? CGSize(width: 960, height: 635) : scene.size
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let board = TestBoard()
+    let board = TestBoard(environmentID: try #require(UUID(uuidString: "60411d10-ae55-40f7-8113-a66e98074a77")))
+    var decision: ConstanceReplica.Review?
     defer { withExtendedLifetime(board) {} }
     let library = Library(location: temporary.appendingPathComponent("Workspace.json"), knowledge: board.knowledge)
     defer { library.pending?.cancel() }
@@ -74,7 +76,7 @@ struct WorkspaceVisualTests {
       agent.stepJSON = AgentFixture.comparisonPlan
       agent.route = ModelRoute(endpoint: try ModelEndpoint("http://127.0.0.1:8080/v1"), model: "local-model")
     }
-    if [.rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict].contains(scene) {
+    if [.rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict, .boardDecision, .boardTasks].contains(scene) {
       let project = Model.empty(name: "Запуск сервиса")
       project.work = [.init(id: 1, name: "Обновить прототип", stage: .doing),
                       .init(id: 2, name: "Утвердить состав группы", stage: .done)]
@@ -104,19 +106,26 @@ struct WorkspaceVisualTests {
     case .blank: model.newChat(); model.right = false
     case .agentBrief:
       let fixture = try #require(agent)
-      try await fixture.send("Дай сводку по проекту", cloud: false)
+      model.startProjectBrief()
+      let turn = try #require(model.threads[model.current].messages.last)
+      await model.answerTasks[turn.id]?.value
+      #expect(model.replyMode == .local)
       #expect(fixture.message.citations.contains { $0.taskID != nil })
     case .notificationOptions: model.browse(.preferences(.notifications))
-    case .boardConnect, .boardConflict:
-      if scene == .boardConflict {
+    case .boardConnect, .boardConflict, .boardDecision, .boardTasks:
+      if scene != .boardConnect {
         model.work = []
         try model.connectBoard(board.config(model), board: board.snapshot, key: "test-only")
         model.work[0].name = "Согласовать смету на запуск"
         board.rows[0].title = "Пересчитать смету на июль"
         try await model.syncBoard(using: board)
-        #expect(try model.constance?.reviews(for: model.work).count == 1)
+        model.constance?.refreshed = Date(timeIntervalSince1970: 1_797_800_000)
+        let changes = try #require(try model.constance?.reviews(for: model.work))
+        try #require(changes.count == 1 && changes[0].reason == .conflict)
+        if scene == .boardDecision { decision = changes[0] }
       }
-      model.openConstance()
+      if scene == .boardTasks { model.open(.tasks) }
+      else { model.openConstance() }
     case .rules, .ruleHistory, .ruleResult, .suggestions:
       let now = Date(timeIntervalSince1970: 1_797_800_000)
       model.meetings = [.init(name: "Подготовка к запуску",
@@ -174,7 +183,11 @@ struct WorkspaceVisualTests {
     let layers = Layers()
     let content = Group {
       if panel { QuickPanel().background(dark ? Color.black : Color.white) }
-      else { Root() }
+      else if let decision {
+        ConstanceReviewView(item: decision, close: {}).buttonStyle(.plain).font(.system(size: 13.5))
+          .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          .background(Color(nsColor: .windowBackgroundColor))
+      } else { Root() }
     }.environment(model).environment(library).environment(layers)
       .environment(\.workspaceBrand, brand)
       .environment(\.colorScheme, dark ? .dark : .light)

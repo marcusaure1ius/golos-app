@@ -1,5 +1,18 @@
 import SwiftUI
 
+struct InsightQuote: View {
+  let item: ProjectInsight.Evidence
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      GlyphLabel(item.source.name, systemImage: item.source.kind.icon)
+        .lineLimit(2).truncationMode(.middle).font(.system(size: 13)).foregroundStyle(UI.blue)
+      Text(item.fragment).font(.system(size: 14)).lineSpacing(3)
+        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(11)
+      .background(UI.faint, in: RoundedRectangle(cornerRadius: 11)).hover(false, 11)
+  }
+}
+
 struct InboxHeading: View {
   @Environment(Library.self) private var library
   let archived: Bool
@@ -89,13 +102,7 @@ struct InsightButtons: View {
           library.inboxSettings.read.insert(id)
           library.visit(owner) { owner.view(item.source) }
         } label: {
-          VStack(alignment: .leading, spacing: 5) {
-            GlyphLabel(item.source.name, systemImage: item.source.kind.icon)
-              .lineLimit(2).truncationMode(.middle).font(.system(size: 13)).foregroundStyle(UI.blue)
-            Text(item.fragment).font(.system(size: 14)).lineSpacing(3)
-              .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-          }.frame(maxWidth: .infinity, alignment: .leading).padding(11)
-            .background(UI.faint, in: RoundedRectangle(cornerRadius: 11)).hover(false, 11)
+          InsightQuote(item: item)
         }.buttonStyle(Press()).accessibilityIdentifier("inbox.source.\(i)")
       }
       if !archived {
@@ -136,7 +143,7 @@ struct InsightButtons: View {
 
   private var later: some View {
     HStack(spacing: 8) {
-      Button("На завтра") {
+      Button("Отложить до завтра") {
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date().addingTimeInterval(86400)
         library.snooze(id, until: tomorrow)
       }.buttonStyle(Pill()).tip("Отложить до завтра в это же время").accessibilityIdentifier("inbox.defer")

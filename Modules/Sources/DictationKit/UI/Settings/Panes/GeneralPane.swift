@@ -54,20 +54,10 @@ struct GeneralPane: View {
                     if AppPaths.isolated == nil { settings.autolaunch = Autolaunch.isEnabled }
                 }
         } else {
-                GCard {
-                    GSettingRow("Уведомления о диктовке", showTopDivider: false) {
-                        Toggle("", isOn: $settings.notifications)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(p.accent)
-                    }
-                    GSettingRow("Звук при старте и окончании") {
-                        Toggle("", isOn: $settings.startSound)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(p.accent)
-                    }
-                }
+            SettingsSwitchGroup([
+                ("Уведомления о диктовке", $settings.notifications),
+                ("Звук при старте и окончании", $settings.startSound)
+            ])
             Button("Настроить уведомления в macOS") { Permissions.openNotificationsSettings() }
                 .buttonStyle(GhostButton()).disabled(AppPaths.isolated != nil)
         }

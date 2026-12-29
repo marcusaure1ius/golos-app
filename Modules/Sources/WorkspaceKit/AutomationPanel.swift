@@ -96,10 +96,10 @@ private struct AutomationRuleView: View {
         Glyph(kind.icon, 18)
         Text(kind.title).font(.system(size: 17, weight: .semibold))
         Spacer(minLength: 3)
-        if let rule { Text(rule.mode.label).foregroundStyle(UI.muted).font(.system(size: 13)) }
+        Text(rule?.mode.label ?? "Выключено").foregroundStyle(UI.muted).font(.system(size: 13))
       }
       if kind == .meeting {
-        Text("После появления расшифровки новой встречи в этом проекте.").foregroundStyle(UI.muted)
+        Text("Когда появится расшифровка, найду поручения без задач и сверю решения с документами.").foregroundStyle(UI.muted)
       } else if let rule {
         Text("Каждый день в \(time(rule.hour)) по местному времени. Если Mac спит, проверю после пробуждения в тот же день.")
           .foregroundStyle(UI.muted)
@@ -148,7 +148,7 @@ private struct AutomationRuleView: View {
             if kind == .meeting, let event = preview.event, let name = preview.scan.inputs.title(for: event) {
               Text(name).foregroundStyle(UI.muted).lineLimit(2)
             }
-            Text(preview.report.summary).lineSpacing(4)
+            Text(preview.report.summary(for: kind)).lineSpacing(4)
           }
           Text("До 12 встреч за проверку и по 20 документов из проекта и локальных папок. Предпросмотр ничего не сохраняет.")
             .font(.system(size: 13)).foregroundStyle(UI.muted)
@@ -160,6 +160,7 @@ private struct AutomationRuleView: View {
           Button("Отмена") { self.preview = nil; error = nil }.buttonStyle(Pill())
         }
       } else {
+        Text("Перед включением посмотри пример на данных проекта.").font(.system(size: 13)).foregroundStyle(UI.muted)
         Button("Предпросмотр") {
           let hour = hour
           action { preview = try await owner.previewAutomation(kind, hour: hour) }

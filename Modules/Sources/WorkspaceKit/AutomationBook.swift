@@ -64,6 +64,19 @@ struct AutomationReport: Codable, Equatable, Sendable {
     choices = rows.map(\.approvalID)
   }
 
+  func summary(for kind: AutomationKind) -> String {
+    if kind == .daily { return summary }
+    let number = missing % 100
+    let word = (11...14).contains(number) ? "поручений" :
+      missing % 10 == 1 ? "поручение" : (2...4).contains(missing % 10) ? "поручения" : "поручений"
+    var items = [String]()
+    if missing > 0 { items.append("\(missing) \(word) без задач") }
+    if conflicts > 0 { items.append("Расхождений — \(conflicts)") }
+    if items.isEmpty { items.append("В проверенных материалах нет новых поручений и расхождений.") }
+    if limited { items.append("Проверена только часть материалов.") }
+    return items.joined(separator: " · ")
+  }
+
   var summary: String {
     var body = "Открыто задач — \(open), из них просрочено — \(overdue). Завершено — \(done)."
     body += "\nПоручений без задачи — \(missing). Расхождений — \(conflicts)."

@@ -116,6 +116,7 @@ struct Preferences: View {
             theme
           case .notifications:
             InboxPreferences()
+            Text("Диктовка").font(.system(size: 16, weight: .semibold))
             dictation("notifications")
           case .voice: dictation("voice")
           case .agent:
@@ -134,7 +135,9 @@ struct Preferences: View {
           if [.agent, .models, .connections, .storage, .privacy, .recording].contains(page) {
             if let render = records.render {
               render(.preferences(page)).buttonStyle(.automatic)
-            } else { Text("Этот раздел доступен в полной сборке приложения.").foregroundStyle(UI.muted) }
+            } else if page != .connections && page != .agent {
+              Text("Этот раздел доступен в полной сборке приложения.").foregroundStyle(UI.muted)
+            }
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 56).padding(.vertical, 8).padding(.bottom, 36)

@@ -6,6 +6,24 @@ extension EnvironmentValues {
     @Entry var dictationMenu: DictationMenuBuilder? = nil
 }
 
+/// Common settings rows for feature-specific bindings from the host.
+public struct SettingsSwitchGroup: View {
+    @Environment(\.colorScheme) private var scheme
+    private let rows: [(String, Binding<Bool>)]
+    public init(_ rows: [(String, Binding<Bool>)]) { self.rows = rows }
+    public var body: some View {
+        let palette = Palette.of(scheme)
+        GCard {
+            ForEach(rows.indices, id: \.self) { index in
+                let (title, selection) = rows[index]
+                GSettingRow(title, showTopDivider: index != 0) {
+                    Toggle(title, isOn: selection).labelsHidden().toggleStyle(.switch).tint(palette.accent)
+                }
+            }
+        }.environment(\.palette, palette)
+    }
+}
+
 public struct DictationPreferences: View {
     /// Local NSEvent monitors have no guaranteed order. The host window must
     /// give the shortcut recorder the first chance to consume Escape.

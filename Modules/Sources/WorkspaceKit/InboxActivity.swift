@@ -1,4 +1,5 @@
 import SwiftUI
+import DictationKit
 
 enum InboxID: Hashable, Codable {
   case automation(project: UUID, run: UUID)
@@ -325,22 +326,14 @@ struct InboxPreferences: View {
     VStack(alignment: .leading, spacing: 12) {
       Text("Во «Входящих»").font(.system(size: 16, weight: .semibold))
       Text("События из всех проектов видны только в приложении.").foregroundStyle(UI.muted).font(.system(size: 14))
-      VStack(spacing: 0) {
-        option("Поручения и расхождения в проектах", Binding(
+      SettingsSwitchGroup([
+        ("Поручения и расхождения в проектах", Binding(
           get: { library.inboxSettings.suggestions != false },
-          set: { library.enableInsights($0) }))
-        Rule()
-        option("Задачи на сегодня и просроченные задачи", $library.inboxSettings.deadlines)
-        Rule()
-        option("Новые расшифровки встреч", $library.inboxSettings.meetings)
-        Rule()
-        option("Проблемы с подключёнными папками", $library.inboxSettings.folders)
-      }.padding(.horizontal, 17).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(UI.line))
+          set: { library.enableInsights($0) })),
+        ("Задачи на сегодня и просроченные задачи", $library.inboxSettings.deadlines),
+        ("Новые расшифровки встреч", $library.inboxSettings.meetings),
+        ("Проблемы с подключёнными папками", $library.inboxSettings.folders)
+      ])
     }
-  }
-
-  private func option(_ title: String, _ selection: Binding<Bool>) -> some View {
-    Toggle(isOn: selection) { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
-      .toggleStyle(.switch).font(.system(size: 15)).padding(.vertical, 13)
   }
 }
