@@ -573,6 +573,74 @@ import Testing
         await f.cleanup()
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func aMeetingEditedTwiceDuringNavigationCanOnlyResumeAgainstTheCurrentHead(retracted: Bool, deadline: Bool) async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project()
+        try await f.base.meeting("shared", text: deadline ? "Релиз 2026-12-05" : "Проверим дату релиза", owners: [p])
+        await f.worker.start(); await f.worker.waitUntilIdle()
+        let drafts = MemoryEditDrafts()
+        f.model.drafts = drafts
+        try await f.open(p)
+        let original = try #require(f.model.heads.first?.entry.event)
+        #expect(original.statement.kind == (deadline ? .deadline : .agreement))
+        f.model.edit(original, retract: false)
+        f.model.editForm?.text = "Проверю договорённость с заказчиком"
+        f.model.close()
+
+        // The same window can reach this history through a meeting, with a
+        // different draft key. Publish twice without changing the transcript.
+        let meeting = ProjectMemoryPanelModel(store: f.base.store, worker: f.worker,
+            meetingsRoot: f.base.root.appendingPathComponent("meetings"),
+            documentsRoot: f.base.root.appendingPathComponent("copies"), meetingID: "shared")
+        f.track(meeting)
+        meeting.drafts = drafts
+        meeting.start(); try await f.settle(meeting)
+        if meeting.projectID == nil { meeting.projectID = p; try await f.settle(meeting) }
+        #expect(meeting.editForm == nil)
+        var last = original
+        for index in 1...2 {
+            let retire = retracted && index == 2
+            let day = f.base.day(index == 1 ? "2026-12-12" : "2026-12-21")
+            meeting.prepareCorrection(last, text: retire ? "Срок отозван" : "Поправка \(index)", retract: retire,
+                earliest: retire || !deadline ? nil : day, latest: retire || !deadline ? nil : day,
+                decision: retire || deadline ? nil : day)
+            try await f.settle(meeting)
+            #expect(meeting.correction?.event.id == last.id)
+            meeting.publishCorrection()
+            try await f.settle(meeting); await f.worker.waitUntilIdle()
+            meeting.reload(); try await f.settle(meeting)
+            if !retire {
+                let changed = try #require(meeting.heads.first?.entry.event)
+                #expect(changed.id != last.id)
+                last = changed
+            }
+        }
+        meeting.close()
+        f.model.start(); try await f.settle()
+        #expect(!f.model.canReviewEdit && f.model.correction == nil)
+        if retracted {
+            #expect(f.model.editForm == nil && f.model.replacement == nil)
+        } else {
+            #expect(f.model.editForm?.text == "Проверю договорённость с заказчиком")
+            #expect(f.model.replacement?.id == last.id)
+            f.model.reviewEdit()
+            #expect(f.model.correction == nil)
+            f.model.applyToReplacement()
+            #expect(f.model.editForm?.event.id == last.id)
+            #expect(f.model.editForm?.text == "Проверю договорённость с заказчиком")
+            if deadline {
+                #expect(f.model.editForm?.earliest == f.base.day("2026-12-21"))
+                #expect(f.model.editForm?.latest == f.base.day("2026-12-21"))
+            } else {
+                #expect(f.model.editForm?.hasDecisionDate == true)
+                #expect(f.model.editForm?.decisionDate == f.base.day("2026-12-21"))
+            }
+            #expect(f.model.correction == nil)
+        }
+        #expect(try await f.base.history.history(projectID: p).entries.count == 3)
+        await f.cleanup()
+    }
+
     @Test func sharedMeetingKeepsIndependentProjectDraftsAndChecksTheFileBeforeRestoring() async throws {
         let f = try MemoryPanelFixture(), p = try await f.base.project(), q = try await f.base.project("Юг")
         let meetings = f.base.root.appendingPathComponent("meetings")

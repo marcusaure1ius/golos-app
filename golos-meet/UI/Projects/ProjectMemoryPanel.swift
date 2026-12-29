@@ -248,8 +248,11 @@ struct ProjectMemoryPanel: View {
                         Text(sourceTitle(job.source)).font(.system(size:14,weight:.semibold))
                         Text(job.state.panelTitle).font(.system(size:13,weight:.semibold))
                         Text("Готово \(job.completedChunks) из " + Self.counted(job.totalChunks, "фрагмента", "фрагментов", "фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
-                        if !job.message.isEmpty { Text(job.message.replacingOccurrences(of:"batch",with:"набор фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72)) }
-                        if job.state == .insufficient { Text("Все части посещены, но достаточных оснований для уверенного обзора нет.").font(.system(size:12)) }
+                        if job.state == .insufficient {
+                            Text("В материале недостаточно подтверждений для записи в память.").font(.system(size:12))
+                        } else if !job.message.isEmpty {
+                            Text(job.message.replacingOccurrences(of:"batch",with:"набор фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
+                        }
                         if job.state == .stale || job.state == .limited {
                             if job.state == .stale {
                                 Text("Проверь источники, исправь или отзови устаревшие записи. Предыдущие версии останутся в истории.")

@@ -9,6 +9,24 @@ nonisolated struct MemoryPanelEntry: Identifiable, Sendable {
     var usable: Bool { head?.usableAsCurrent == true && ancestry == .current }
     var replaced: Bool { !entry.supersededBy.isEmpty }
     var canAmend: Bool { !replaced && entry.event.action != .retraction }
+    /// A draft can be parked while the same fact is edited through another
+    /// route. Follow a verified, unbranched history to a live head. A missing
+    /// link, a retraction or a changed source cannot grant a new write target.
+    func currentReplacement(in rows: [Self]) -> MemoryEvent? {
+        guard replaced else { return nil }
+        var row = self
+        var visited = Set<UUID>()
+        while row.replaced {
+            guard visited.insert(row.id).inserted, row.entry.supersededBy.count == 1,
+                  row.entry.event.action == .assertion, row.entry.evidenceState == .current,
+                  row.ancestry == .stale,
+                  let next = rows.first(where: { $0.id == row.entry.supersededBy[0] }),
+                  next.entry.event.projectID == entry.event.projectID else { return nil }
+            row = next
+        }
+        guard row.usable, row.canAmend, row.entry.evidenceState == .current else { return nil }
+        return row.entry.event
+    }
     var needsSourceCheck: Bool {
         !replaced && (ancestry != .current || entry.evidenceState != .current)
     }
@@ -81,14 +99,8 @@ nonisolated struct MemoryEditForm {
             $0.id == draft.eventID && $0.entry.event.projectID == project
         }) else { return nil }
         pending[key] = nil
-        // A replacement retires the old event even with unchanged evidence.
-        // Keep the user's edits only if the original files are still verified
-        // and a single usable successor can be compared in the same project.
-        let canCompare = row.replaced && row.ancestry == .stale && row.entry.supersededBy.count == 1 &&
-            rows.contains { $0.id == row.entry.supersededBy.first && $0.usable && $0.canAmend &&
-                            $0.entry.event.projectID == project }
         guard row.entry.evidenceState == .current, row.entry.event.action != .retraction,
-              row.ancestry == .current || canCompare else { return nil }
+              row.replaced ? row.currentReplacement(in: rows) != nil : row.ancestry == .current else { return nil }
         return .init(event: row.entry.event, retracting: draft.retracting,
                      text: draft.text ?? row.entry.event.statement.text,
                      earliest: draft.earliest, latest: draft.latest,
@@ -151,8 +163,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
         return row.canAmend && !row.needsSourceCheck
     }
     var replacement: MemoryEvent? {
-        guard let row = editingRow, row.replaced, row.entry.supersededBy.count == 1 else { return nil }
-        return heads.first { $0.id == row.entry.supersededBy[0] && $0.usable && $0.canAmend }?.entry.event
+        editingRow?.currentReplacement(in: heads + history)
     }
     @Published private(set) var correction: MemoryCorrectionPreview?
     @Published private(set) var request: MemoryUpdateRequest?

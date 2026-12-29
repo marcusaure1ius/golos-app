@@ -250,7 +250,7 @@ nonisolated enum MemoryQueueSQL {
         let insufficient = try db.rows("SELECT 1 FROM memory_queue_batches WHERE project_id=? AND source_key=? AND input=? AND cycle=? AND outcome='insufficient' LIMIT 1", bindings: [lease.job.projectID.uuidString,lease.job.source.rawValue,lease.job.input,lease.job.cycle]).isEmpty == false
         let otherPending = Int(try db.rows("SELECT COUNT(*) FROM memory_queue_work WHERE state IN ('queued','partial','running') AND sequence!=?", bindings: [String(lease.job.sequence)]).first?.first ?? "") ?? 0
         let state: MemoryQueueState = cursor < lease.job.totalChunks ? (otherPending >= 128 ? .backpressured : .partial) : insufficient ? .insufficient : .completed
-        try db.execute("UPDATE memory_queue_work SET cursor=?,state=?,generation=?,selected_key=?,dependencies=?,attempt=NULL,message=? WHERE sequence=?", bindings: [String(cursor),state.rawValue,UUID().uuidString,selectedKey,try MemoryEncoding.encode(deps),insufficient ? "Часть фрагментов не дала достаточных оснований; факты не выдуманы." : "",String(lease.job.sequence)])
+        try db.execute("UPDATE memory_queue_work SET cursor=?,state=?,generation=?,selected_key=?,dependencies=?,attempt=NULL,message=? WHERE sequence=?", bindings: [String(cursor),state.rawValue,UUID().uuidString,selectedKey,try MemoryEncoding.encode(deps),insufficient ? "В материале недостаточно подтверждений для записи в память." : "",String(lease.job.sequence)])
         try Task.checkCancellation()
     }
 }
