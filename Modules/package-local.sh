@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=$1
 case $mode in
-  qa|preview) configuration=Debug ;;
+  qa|preview|acceptance) configuration=Debug ;;
   release) configuration=Release ;;
   *) exit 2 ;;
 esac
@@ -49,6 +49,13 @@ done
 plist="$app/Contents/Info.plist"
 if [ "$mode" = qa ]; then
   plutil -replace CFBundleIdentifier -string local.golos.combined.qa "$plist"
+elif [ "$mode" = acceptance ]; then
+  run=$(uuidgen | tr -d - | tr A-F a-f)
+  [[ "$run" =~ ^[a-f0-9]{32}$ ]]
+  plutil -replace CFBundleIdentifier -string "local.golos.acceptance.$run" "$plist"
+  plutil -insert GolosAcceptanceRun -string "$run" "$plist"
+  plutil -replace CFBundleDisplayName -string "Голос · Проверка" "$plist"
+  plutil -replace CFBundleName -string "Голос · Проверка" "$plist"
 fi
 plutil -remove CFBundleIconName "$plist" 2>/dev/null || true
 plutil -replace CFBundleIconFile -string AppIcon "$plist"

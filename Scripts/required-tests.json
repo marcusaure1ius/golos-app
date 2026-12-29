@@ -112,7 +112,7 @@
       "TalkRoomObserverTests": 9,
       "TalkRoomTransportTests": 6,
       "TalkUserLookupTests": 3,
-      "TestHostIsolationTests": 6,
+      "TestHostIsolationTests": 7,
       "TextContrastTests": 2,
       "ThemePersistenceUITests": 1,
       "TranscriptMergerTests": 8,
@@ -133,6 +133,7 @@
       "MeetingAssignmentTests"
     ],
     "required": {
+      "TestHostIsolationTests": ["acceptanceCopyRequiresItsOwnValidatedIdentifier"],
       "UpdatePanelTests": [
         "updaterReadsAndWritesOnlyTheHostTestDomain",
         "panelFollowsNotesAndBoundsOverflow"

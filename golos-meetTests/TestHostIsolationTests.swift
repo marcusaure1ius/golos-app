@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 @Suite struct TestHostIsolationTests {
+    @Test func acceptanceCopyRequiresItsOwnValidatedIdentifier() throws {
+        let id = String(repeating: "abc1", count: 8)
+        var info = ["CFBundleIdentifier": "local.golos.acceptance." + id, "GolosAcceptanceRun": id]
+        #expect(AppRuntime.acceptanceRun(info: info) == id)
+        let test = try AppProfile.resolve(info: info, isTestHost: true, testIdentifier: "acceptance-" + id)
+        #expect(test.preferencesDomain != AppProfile.normal.preferencesDomain)
+        #expect(test.keychainService != AppProfile.normal.keychainService)
+        #expect(test.storageComponent != AppProfile.normal.storageComponent)
+        #expect(throws: AppProfile.Failure.self) { try AppProfile.resolve(info: info, isTestHost: false, testIdentifier: "") }
+        info["CFBundleIdentifier"] = AppProfile.normalBundleID
+        #expect(AppRuntime.acceptanceRun(info: info) == nil)
+        #expect(throws: AppProfile.Failure.self) { try AppProfile.resolve(info: info, isTestHost: false, testIdentifier: "") }
+        for invalid in ["../workspace", "", String(repeating: "a", count: 31), String(repeating: "Z", count: 32)] {
+            #expect(AppRuntime.acceptanceRun(info: ["GolosAcceptanceRun": invalid,
+                                                     "CFBundleIdentifier": "local.golos.acceptance." + invalid]) == nil)
+        }
+    }
+
     @Test func detectsTestHostBeforeApplicationInitialization() {
         #expect(!AppRuntime.isTestHost(environment: [:]))
         #expect(AppRuntime.isTestHost(environment: ["GOLOS_MEET_TEST_MODE": "1"]))

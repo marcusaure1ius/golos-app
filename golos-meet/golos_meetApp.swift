@@ -284,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DictationFeature.shared.configure(testDirectory: AppRuntime.testStorage)
             #if DEBUG
             SmokeEvidence.install()
-            if ProcessInfo.processInfo.environment["GOLOS_UI_RUNNER"] == "1" {
+            if AppRuntime.acceptance != nil || ProcessInfo.processInfo.environment["GOLOS_UI_RUNNER"] == "1" {
                 UITestSupport.presentWindowIfNeeded()
             }
             #endif
@@ -415,7 +415,7 @@ private final class ResumeOnceGuard {
 
 enum UnifiedRuntime {
     static var smoke: Bool {
-        AppRuntime.uiTestShell && ProcessInfo.processInfo.environment["GOLOS_UNIFIED_UI"] == "1"
+        AppRuntime.uiTestShell && (AppRuntime.acceptance != nil || ProcessInfo.processInfo.environment["GOLOS_UNIFIED_UI"] == "1")
     }
     static var enabled: Bool {
         if smoke { return true }

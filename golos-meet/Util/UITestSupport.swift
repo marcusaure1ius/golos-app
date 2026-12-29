@@ -47,7 +47,8 @@ enum UITestSupport {
         window.title = "Голос"
         if UnifiedRuntime.smoke {
             window.contentView = NSHostingView(rootView: UnifiedWorkspace(state: AppLibraryState.shared,
-                                                                          projects: ProjectLibrary.shared))
+                                                                          projects: ProjectLibrary.shared)
+                .defaultAppStorage(AppPreferences.current))
         } else {
             window.contentView = NSHostingView(rootView: ProductionRootView(library: library))
         }

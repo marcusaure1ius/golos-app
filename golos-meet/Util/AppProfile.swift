@@ -28,7 +28,7 @@ nonisolated enum AppProfile: Equatable, Sendable {
             return .testing(testIdentifier)
         }
         let id = info["CFBundleIdentifier"] as? String
-        let marked = info[profileKey] != nil || info[identifierKey] != nil
+        let marked = info[profileKey] != nil || info[identifierKey] != nil || info["GolosAcceptanceRun"] != nil
         if !marked, id == normalBundleID,
            info["CFBundleDisplayName"] as? String != qaDisplayName,
            info["CFBundleName"] as? String != qaDisplayName { return .normal }

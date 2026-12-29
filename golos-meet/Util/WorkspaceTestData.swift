@@ -7,7 +7,7 @@ import Foundation
     static func prepare(projects: ProjectLibrary, documents: DocumentLibrary) async throws {
         guard UnifiedRuntime.smoke, AppRuntime.isTestHost,
               case .testing = AppRuntime.requireProfile(), AppPaths.appSupport == AppRuntime.testStorage,
-              let seed = ProcessInfo.processInfo.environment["GOLOS_MEET_UI_E2E_SEED"],
+              let seed = (AppRuntime.acceptance == nil ? ProcessInfo.processInfo.environment["GOLOS_MEET_UI_E2E_SEED"] : "workspace-agent"),
               ["workspace", "workspace-ready", "workspace-long", "workspace-agent"].contains(seed) else { return }
         let store = projects.store
         let snapshot = try await store.snapshot()
