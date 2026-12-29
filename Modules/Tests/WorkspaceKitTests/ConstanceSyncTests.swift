@@ -4,7 +4,10 @@ import XCTest
 
 @MainActor final class TestBoard: ConstanceAPI {
   let endpoint = try! ConstanceEndpoint("https://constance.test")
-  let environment = ConstanceEnvironment(id: UUID(), name: "Орбита")
+  let environment: ConstanceEnvironment
+  init(environmentID: UUID = UUID()) {
+    environment = ConstanceEnvironment(id: environmentID, name: "Орбита")
+  }
   lazy var columns = ["Запланировано", "Сейчас", "Готово"].enumerated().map {
     ConstanceColumn(id: UUID(), environmentId: environment.id, title: $0.element, position: $0.offset)
   }
@@ -257,6 +260,37 @@ import XCTest
     try await reopened.syncBoard(using: board)
     XCTAssertEqual(board.actions, ["create"])
     XCTAssertTrue(board.rows.last?.description?.contains("Секретный фрагмент") == true)
+  }
+
+  func testRemoteRemovalCannotEraseLocalSubtasksAndDraftLinksWithoutSpecificConsent() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    let task = m.work[0]
+    m.work[0].parts = [.init(name: "Вычитать договор")]
+    m.threads[0].attachments = [Attachment(task)]
+    board.rows.removeAll()
+    try await m.syncBoard(using: board)
+    let change = try review(m, task.id)
+    XCTAssertEqual(change.reason, .remoteRemoval)
+    XCTAssertThrowsError(try m.resolveBoardChange(change, keepingLocal: false))
+    XCTAssertEqual(m.work.first?.parts.count, 1)
+    XCTAssertEqual(m.threads[0].attachments.map(\.taskID), [task.id])
+    let first = try m.previewBoardRemoval(change)
+    XCTAssertEqual(first.affected, 1)
+    m.work[0].parts.append(.init(name: "Согласовать с юристом"))
+    XCTAssertThrowsError(try m.resolveBoardChange(change, keepingLocal: false, confirming: first))
+    XCTAssertEqual(m.work.first?.parts.count, 2)
+    let second = try m.previewBoardRemoval(change)
+    m.links = [Attachment(task)]
+    XCTAssertThrowsError(try m.resolveBoardChange(change, keepingLocal: false, confirming: second))
+    let actual = try m.previewBoardRemoval(change)
+    XCTAssertEqual(actual.affected, 2)
+    try m.resolveBoardChange(change, keepingLocal: false, confirming: actual)
+    XCTAssertTrue(m.work.isEmpty)
+    XCTAssertTrue(m.threads[0].attachments.isEmpty)
+    XCTAssertTrue(m.links.isEmpty)
+    XCTAssertThrowsError(try m.resolveBoardChange(change, keepingLocal: false, confirming: actual))
+    XCTAssertTrue(board.actions.isEmpty)
   }
 
   func testRestoreAbortsWhenOriginalCardReturnsBeforeNetworkReconnect() async throws {

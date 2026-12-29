@@ -35,8 +35,8 @@ struct TaskList: View {
       HStack {
         Text("Задачи").font(.system(size: 23, weight: .semibold))
         Spacer()
-        if !m.demo {
-          Icon("arrow.triangle.2.circlepath", m.constance == nil ? "Подключить Constance" : "Сверить с Constance") {
+        if !m.demo && m.constance == nil {
+          Icon("arrow.triangle.2.circlepath", "Подключить Constance") {
             m.openConstance()
           }
         }
@@ -53,6 +53,9 @@ struct TaskList: View {
             }.accessibilityLabel("Новая задача")
           }.buttonStyle(Pill())
         }
+      }
+      if !m.demo, let board = m.constance {
+        ConstanceStatus(board: board)
       }
       if m.adding { NewTaskForm() }
       if m.work.isEmpty && !m.adding {

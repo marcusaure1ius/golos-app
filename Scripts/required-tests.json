@@ -404,6 +404,7 @@
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testRemoteRemovalCannotEraseLocalSubtasksAndDraftLinksWithoutSpecificConsent",
         "testChangedColumnsWrongProjectAndUntrustedInputCannotReachWrite",
         "testDeniedKeychainExpiryStalePreviewAndDisconnectDuringReadAreSafe",
         "testHalfCompletedEditResumesWithMoveAndPreservesCivilDate",

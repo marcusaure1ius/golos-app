@@ -129,7 +129,29 @@ extension Model {
 
   /// Explicit inbound resolution. No external mutation, and no automatic
   /// deletion on missing rows. Retain local-only notes, links and subtasks.
-  func resolveBoardChange(_ item: ConstanceReplica.Review, keepingLocal: Bool) throws {
+  /// A board version says nothing about local subtasks or drafts. Bind
+  /// destructive consent to the exact local consequences as well.
+  struct BoardRemoval: Equatable {
+    let task: Work
+    let linkedTasks: [Int]
+    let linkedChats: [Int]
+    let linkedDraft: Bool
+    var affected: Int { linkedTasks.count + linkedChats.count + (linkedDraft ? 1 : 0) }
+  }
+
+  func previewBoardRemoval(_ item: ConstanceReplica.Review) throws -> BoardRemoval {
+    guard canSync, !synchronizing, item.reason == .remoteRemoval, item.peer == nil, item.record?.intent == nil,
+          item.config.project == uid, try constance?.review(item.id, work: work) == item,
+          let task = work.first(where: { $0.id == item.id }) else { throw ConstanceProblem.changed }
+    let references: (Attachment) -> Bool = { $0.taskID == item.id && ($0.ownerID == nil || $0.ownerID == self.uid) }
+    return BoardRemoval(task: task,
+      linkedTasks: work.filter { $0.id != item.id && $0.links?.contains(where: references) == true }.map(\.id),
+      linkedChats: threads.filter { $0.attachments.contains(where: references) }.map(\.id),
+      linkedDraft: links.contains(where: references))
+  }
+
+  func resolveBoardChange(_ item: ConstanceReplica.Review, keepingLocal: Bool,
+                          confirming removal: BoardRemoval? = nil) throws {
     guard !synchronizing, var replica = constance, replica.config.project == uid,
           try replica.review(item.id, work: work) == item else { throw ConstanceProblem.changed }
     if var record = item.record, let intent = record.intent {
@@ -161,7 +183,7 @@ extension Model {
       replica.records[item.id]?.conflicted = nil
       try saveBoard { work = updated; constance = replica }
     } else {
-      guard item.reason == .remoteRemoval else { throw ConstanceProblem.changed }
+      guard let removal, try previewBoardRemoval(item) == removal else { throw ConstanceProblem.changed }
       replica.records[item.id] = nil
       let oldThreads = threads, oldLinks = links
       do { try saveBoard { eraseTask(item.id); constance = replica } }

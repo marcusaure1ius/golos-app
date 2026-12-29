@@ -9,6 +9,36 @@ extension Model {
   }
 }
 
+struct ConstanceStatus: View {
+  @Environment(Model.self) private var m
+  let board: ConstanceReplica
+
+  private var summary: String {
+    if m.synchronizing { return "Идёт сверка…" }
+    if m.syncError != nil { return board.periodic ? "Ошибка сверки" : "Ошибка · автосверка выключена" }
+    guard let changes = try? board.reviews(for: m.work) else { return "Проверь параметры задач" }
+    let conflicts = changes.filter { $0.reason == .conflict || $0.reason == .remoteRemoval }.count
+    var labels = [String]()
+    if conflicts > 0 { labels.append("Проверить версии · \(conflicts)") }
+    if board.queued > 0 { labels.append("В очереди · \(board.queued)") }
+    labels.append(board.periodic ? "Каждые 5 минут" : "Сверка вручную")
+    return labels.joined(separator: "  ·  ")
+  }
+
+  var body: some View {
+    Button { m.openConstance() } label: {
+      HStack(spacing: 8) {
+        Glyph("arrow.triangle.2.circlepath", 15)
+        Text("Constance").fontWeight(.medium)
+        Text(summary).foregroundStyle(m.syncError == nil ? UI.muted : UI.danger)
+          .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 2)
+        Glyph("chevron.right", 12).foregroundStyle(UI.muted)
+      }.font(.system(size: 13)).padding(8).hover().padding(.horizontal, -8)
+    }.buttonStyle(Press()).tip("Открыть сверку с Constance").accessibilityIdentifier("tasks.constance")
+  }
+}
+
 struct ConstancePanel: View {
   @Environment(Model.self) var m
   @State private var address = ""
@@ -243,7 +273,7 @@ struct ConstancePanel: View {
         }
       }.buttonStyle(Pill(primary: true)).disabled(key.clean.isEmpty || m.synchronizing)
     } else if let item = selected {
-      ConstanceReviewView(item: item, close: { selected = nil })
+      ConstanceReviewView(item: item, close: { selected = nil }).id(item.id)
     } else if let reviews = try? replica.reviews(for: m.work) {
       if !reviews.isEmpty {
         Rule()
@@ -290,6 +320,7 @@ struct ConstanceReviewView: View {
   @Environment(Model.self) var m
   let item: ConstanceReplica.Review
   let close: () -> Void
+  @State private var removal: Model.BoardRemoval?
   @State private var showOutgoing = false
   @State private var grant: ConstanceGrant?
   @State private var checking = false
@@ -312,6 +343,17 @@ struct ConstanceReviewView: View {
           Button("Оставить на Mac") { resolve(true) }.buttonStyle(Pill())
         } else {
           Button("Снять с отправки") { resolve(false) }.buttonStyle(Pill())
+        }
+      } else if let removal {
+        Text("Удалить задачу «\(removal.task.name)» на этом Mac?").fontWeight(.semibold)
+        Text("Подзадачи тоже будут удалены (\(removal.task.parts.count)). Из других задач и черновиков исчезнут ссылки на эту карточку (\(removal.affected)). Отменить удаление нельзя.")
+          .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
+        HStack {
+          Button("Отмена") { self.removal = nil }.buttonStyle(Pill())
+          Button("Удалить задачу") {
+            do { try m.resolveBoardChange(item, keepingLocal: false, confirming: removal); close() }
+            catch { self.removal = nil; m.syncError = error.localizedDescription }
+          }.buttonStyle(Pill(danger: true)).accessibilityIdentifier("constance.delete.confirm")
         }
       } else if showOutgoing {
         if let fields = item.local {
@@ -356,7 +398,10 @@ struct ConstanceReviewView: View {
           Button(item.local == nil ? "Вернуть на Mac" : "Принять версию Constance") { resolve(false) }.buttonStyle(Pill())
         } else if item.reason == .remoteRemoval {
           Button("Оставить только на Mac") { resolve(true) }.buttonStyle(Pill())
-          Button("Удалить и на Mac") { resolve(false) }.buttonStyle(Pill(danger: true))
+          Button("Удалить и на Mac…") {
+            do { removal = try m.previewBoardRemoval(item) }
+            catch { m.syncError = error.localizedDescription }
+          }.buttonStyle(Pill(danger: true)).accessibilityIdentifier("constance.delete.preview")
         }
       }
     }.disabled(m.synchronizing)
