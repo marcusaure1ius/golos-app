@@ -24,6 +24,86 @@ import XCTest
     try await m.enableAutomation(preview, at: now)
   }
 
+  func testSilentChoicesStayOutOfAutomationBeforeAndDuringDelivery() async throws {
+    for duringDelivery in [false, true] {
+      let l = setup()
+      defer { l.pending?.cancel() }
+      let p = l.m
+      l.inboxTime = now
+      try await enable(p)
+      let added = entry
+      p.meetings.append(added)
+      let scan = try await p.analyzeProject(at: now)
+      p.insights = scan
+      let offers = scan.rows.filter { $0.links.contains { $0.meetingID == added.id } }
+      XCTAssertEqual(offers.count, 2)
+      guard offers.count == 2 else { return }
+      let no = InboxID.insight(project: p.uid, key: offers[0].id)
+      let later = InboxID.insight(project: p.uid, key: offers[1].id)
+      let decide = {
+        l.decline(no)
+        l.snooze(later, until: self.now.addingTimeInterval(600))
+      }
+      if !duringDelivery { decide() }
+      await p.processAutomations(at: now) { _, step in
+        if duringDelivery && step == .deliver { decide() }
+      }
+      XCTAssertTrue(l.inboxSettings.declined?.contains(no) == true)
+      XCTAssertNotNil(l.inboxSettings.snoozed?[later])
+      let run = try XCTUnwrap(p.automation.runs.first)
+      XCTAssertEqual(run.state, .done)
+      XCTAssertTrue(run.pending.isEmpty)
+      XCTAssertEqual(run.report?.missing, 0)
+      XCTAssertEqual(p.work.count, 1)
+      l.inboxTime = now.addingTimeInterval(610)
+      XCTAssertEqual(l.inboxEntries.filter { $0.id == later }.count, 1)
+    }
+  }
+
+  func testSnoozingAfterDeliveryHidesTheSuggestionUntilItIsDueAgain() async throws {
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let p = l.m
+    l.inboxTime = now
+    try await enable(p)
+    p.meetings.append(entry)
+    await p.processAutomations(at: now)
+    let run = try XCTUnwrap(p.automation.runs.first)
+    let rows = try await p.reviewRun(run.id)
+    let first = try XCTUnwrap(rows.first)
+    let id = InboxID.insight(project: p.uid, key: first.id)
+    l.snooze(id, until: now.addingTimeInterval(600))
+    let stillOpen = try await p.reviewRun(run.id)
+    XCTAssertEqual(stillOpen, Array(rows.dropFirst()))
+    l.inboxTime = now.addingTimeInterval(610)
+    let due = try await p.reviewRun(run.id)
+    XCTAssertEqual(due, rows)
+  }
+
+  func testPartialRecordingCatalogCanBeRetriedForTheSameMeeting() async throws {
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let p = l.m
+    try await enable(p)
+    let added = entry
+    p.meetings.append(added)
+    let unavailable = now.addingTimeInterval(15)
+    p.recordingSource = .init(availability: { _ in .scanned(latestUnavailable: unavailable) })
+    await p.processAutomations(at: unavailable)
+    let run = try XCTUnwrap(p.automation.runs.first)
+    XCTAssertEqual(run.state, .stopped)
+    XCTAssertEqual(run.reason, .sources)
+    XCTAssertNil(run.report)
+    XCTAssertTrue(run.pending.isEmpty)
+    p.recordingSource = .init()
+    try await p.runAutomationNow(.meeting, now: now.addingTimeInterval(60))
+    let updated = try XCTUnwrap(p.automation.run(run.id))
+    XCTAssertEqual(updated.state, .review)
+    XCTAssertEqual(updated.pending.count, 2)
+    XCTAssertEqual(p.automation.runs.count, 1)
+    XCTAssertEqual(p.work.count, 1)
+  }
+
   func testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary() async throws {
     let l = setup()
     defer { l.pending?.cancel() }

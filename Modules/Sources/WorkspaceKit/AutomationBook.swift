@@ -41,10 +41,22 @@ struct AutomationReport: Codable, Equatable, Sendable {
   let open: Int
   let done: Int
   let overdue: Int
-  let missing: Int
-  let conflicts: Int
   let limited: Bool
-  let choices: [String]
+  // Only opaque IDs cross a restart. An inbox decision can change after
+  // compare, including while an earlier delivery is being retried.
+  struct Candidate: Equatable, Codable, Sendable {
+    let key: String
+    let choice: String
+    let conflict: Bool
+  }
+  private(set) var candidates: [Candidate]
+  var missing: Int { candidates.count - conflicts }
+  var conflicts: Int { candidates.filter(\.conflict).count }
+  var choices: [String] { candidates.map(\.choice) }
+
+  mutating func omit(_ hidden: (String) -> Bool) {
+    candidates.removeAll { hidden($0.key) }
+  }
 
   init(_ scan: InsightScan, for event: String? = nil, skipping: Set<String> = []) {
     let tasks = scan.inputs.cards
@@ -57,11 +69,8 @@ struct AutomationReport: Codable, Equatable, Sendable {
       guard let event else { return true }
       return row.links.contains { $0.meetingToken == event }
     }
-    let count = rows.filter { $0.kind == .conflict }.count
-    conflicts = count
-    missing = rows.count - count
     limited = scan.limited
-    choices = rows.map(\.approvalID)
+    candidates = rows.map { Candidate(key: $0.id, choice: $0.approvalID, conflict: $0.kind == .conflict) }
   }
 
   func summary(for kind: AutomationKind) -> String {

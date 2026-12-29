@@ -24,13 +24,18 @@ extension Model {
     return result
   }
 
+  func hiddenFromAutomation(_ key: String) -> Bool {
+    guard let host else { return false }
+    let settings = host.inboxSettings
+    let id = InboxID.insight(project: uid, key: key)
+    return settings.accepted?.contains(id) == true || settings.declined?.contains(id) == true ||
+      settings.archived.contains(id) || (settings.snoozed?[id] ?? .distantPast) > host.inboxTime
+  }
+
   private func report(_ scan: InsightScan, event: String?) -> AutomationReport {
-    let settings = host?.inboxSettings
-    let skipped = Set(scan.rows.filter {
-      let id = InboxID.insight(project: uid, key: $0.id)
-      return settings?.accepted?.contains(id) == true || settings?.declined?.contains(id) == true
-    }.map(\.approvalID))
-    return AutomationReport(scan, for: event, skipping: skipped)
+    var result = AutomationReport(scan, for: event)
+    result.omit(hiddenFromAutomation)
+    return result
   }
 
   func previewAutomation(_ kind: AutomationKind, hour: Int = 9, now: Date = .now) async throws -> AutomationPreview {
@@ -196,13 +201,15 @@ extension Model {
             case .compare:
               let scan = try await analyzeProject(at: now, including: run.meeting)
               if let event = run.meeting {
-                guard scan.readMeetings.contains(event) else { throw InsightProblem.unreadable }
+                guard scan.inputs.available, scan.readMeetings.contains(event) else { throw InsightProblem.unreadable }
               }
               next.report = report(scan, event: run.meeting)
               next.inputDigest = try scan.inputs.digest(access: scan.accessRevision, memory: scan.memoryRevision)
             case .deliver:
               try await validateAutomationInputs(current)
-              guard let report = current.report else { throw InsightProblem.stale }
+              guard var report = current.report else { throw InsightProblem.stale }
+              report.omit(hiddenFromAutomation)
+              next.report = report
               next.state = report.choices.isEmpty ? .done : .review
             }
             try verify()
@@ -237,7 +244,7 @@ extension Model {
     guard automation.run(id) == run else { throw InsightProblem.stale }
     if let meeting = run.meeting, !latest.readMeetings.contains(meeting) { throw InsightProblem.denied }
     insights = latest
-    return latest.rows.filter { run.pending.contains($0.approvalID) }
+    return latest.rows.filter { run.pending.contains($0.approvalID) && !hiddenFromAutomation($0.id) }
   }
 }
 

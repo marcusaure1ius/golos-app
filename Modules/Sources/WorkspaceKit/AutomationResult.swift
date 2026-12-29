@@ -101,9 +101,9 @@ struct AutomationResult: View {
       Text("Сценарий на паузе. Возобнови его, чтобы подтвердить предложения.").foregroundStyle(UI.muted)
     } else {
       let valid = owner.insights?.matches(owner) == true
-      let available = valid ? offers : []
+      let available = valid ? offers.filter { !owner.hiddenFromAutomation($0.id) } : []
       if available.count < run.pending.count {
-        Text("Часть предложений устарела. Запусти новую проверку по текущим материалам.")
+        Text("Некоторые предложения отложены или больше не актуальны. Доступные предложения показаны здесь.")
           .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
       }
       ForEach(available) { row in

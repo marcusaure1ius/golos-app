@@ -9,12 +9,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
 # One deliberate defect, one independent observable consequence, one test.
 DEFECTS = [
+    ("Library", "    url = location\n    #if UITEST", "    url = location ?? WorkspaceStorage.defaultFile\n    #if UITEST",
+     "WorkspaceDurabilityTests.testImplicitWorkspaceNeverLoadsOrSavesAnyProfile"),
     ("ProjectBrief", "next.count <= 12", "next.count <= 13",
      "ProjectBriefTests.testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict"),
     ("ConstanceMCP", 'response["id"] as? String == id', 'response["id"] is String',
@@ -41,7 +44,8 @@ DEFECTS = [
 
 def run(work, tests, expect_failure=False):
     selector = "|".join(t.replace(".", "/") + "$" for t in tests)
-    result = subprocess.run(["swift", "test", "--package-path", str(work), "--filter", selector],
+    result = subprocess.run([sys.executable, str(ROOT.parent / "Scripts/test-modules.py"),
+                             "--package-path", str(work), "--filter", selector],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=400)
     log = result.stdout
     ok = result.returncode == (1 if expect_failure else 0)

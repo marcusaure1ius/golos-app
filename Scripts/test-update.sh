@@ -33,4 +33,4 @@ for path in working broken; do
   bash Scripts/sign-release.sh "$base/$path"
 done
 export GOLOS_UPDATE_TEST_DIR="$base"
-swift test --package-path Modules --filter SignedUpdateTests
+python3 Scripts/test-modules.py --package-path Modules --filter SignedUpdateTests

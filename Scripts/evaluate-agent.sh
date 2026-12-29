@@ -13,5 +13,5 @@ mkdir -p .build
 run=$(mktemp -d "$PWD/.build/agent-model.XXXXXXXX")
 export GOLOS_TRIAL_REPORT="$run/report.json"
 echo "Отчёт $GOLOS_TRIAL_REPORT"
-swift test --package-path Modules --filter 'ModelTrialTests.testSyntheticProvider'
+python3 Scripts/test-modules.py --package-path Modules --filter 'ModelTrialTests.testSyntheticProvider'
 python3 Scripts/agent-quality.py "$GOLOS_TRIAL_REPORT"

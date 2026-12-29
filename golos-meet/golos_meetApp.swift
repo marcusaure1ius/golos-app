@@ -66,7 +66,9 @@ struct UnifiedWorkspace: View {
     @ObservedObject private var documents = DocumentLibrary.shared
 
     var body: some View {
-        WorkspaceView(location: UnifiedRuntime.smoke ? AppRuntime.testStorage.appendingPathComponent("Workspace.json") : nil,
+        WorkspaceView(location: AppRuntime.isTestHost
+                        ? AppRuntime.testStorage.appendingPathComponent("Workspace.json")
+                        : WorkspaceStorage.defaultFile,
                       projects: projects.workspaceProjects,
                       knowledge: DocumentLibrary.chatKnowledge, documents: documents.chatIndex,
                       catalog: projects.workspaceCatalog, catalogLoaded: projects.isLoaded && projects.loadError == nil,

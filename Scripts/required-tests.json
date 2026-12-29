@@ -383,6 +383,9 @@
         "testWithdrawnDecisionCannotReturnThroughFallbackButOriginalMeetingIsStillReadable"
       ],
       "WorkspaceKitTests.AutomationFlowTests": [
+        "testSilentChoicesStayOutOfAutomationBeforeAndDuringDelivery",
+        "testSnoozingAfterDeliveryHidesTheSuggestionUntilItIsDueAgain",
+        "testPartialRecordingCatalogCanBeRetriedForTheSameMeeting",
         "testCancelDuringReadAndRevokeBeforeDeliveryCannotPublish",
         "testConcurrentEnableCannotSurviveDisable",
         "testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce",
@@ -455,6 +458,7 @@
         "testSameQuestionInThreeScopesDoesNotCarryEarlierEvidence"
       ],
       "WorkspaceKitTests.WorkspaceDurabilityTests": [
+        "testImplicitWorkspaceNeverLoadsOrSavesAnyProfile",
         "testAnUneditedStaleWindowCanCloseButEditingAfterCorruptLoadIsProtected",
         "testAnUnrelatedWorkspaceCannotBeReadThroughALink",
         "testClosingAnOlderCopyCannotDiscardLaterEdits",

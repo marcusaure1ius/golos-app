@@ -4,6 +4,29 @@ import XCTest
 /// Each Library represents an app window/process with its own pending saves.
 /// Use independent snapshots and check the recovered workflow, not raw keys.
 final class WorkspaceDurabilityTests: XCTestCase {
+  @MainActor func testImplicitWorkspaceNeverLoadsOrSavesAnyProfile() async throws {
+    if let home = ProcessInfo.processInfo.environment["GOLOS_TEST_HOME"] {
+      let support = URL(fileURLWithPath: home).appending(path: "Library/Application Support")
+      XCTAssertEqual(URL.applicationSupportDirectory.resolvingSymlinksInPath().path,
+                     support.resolvingSymlinksInPath().path)
+    }
+    let first = Library()
+    defer { first.pending?.cancel() }
+    // Stop before mutating anything if a regression bound a real file.
+    guard first.url == nil else { return XCTFail("An implicit workspace opened a disk profile") }
+    let original = first.m.uid
+    first.create("Локальная проверка", "")
+    first.m.threads[0].draft = "Черновик только в памяти"
+    XCTAssertNil(first.pending)
+    XCTAssertTrue(first.persist())
+    XCTAssertTrue(first.safeToRelease())
+    let second = Library(location: nil)
+    defer { second.pending?.cancel() }
+    XCTAssertNil(second.url)
+    XCTAssertFalse(second.projects.contains { $0.uid == original || $0.name == "Локальная проверка" })
+    XCTAssertTrue(second.projects.allSatisfy { $0.threads.allSatisfy { $0.draft != "Черновик только в памяти" } })
+  }
+
   @MainActor func testMenuBarCanKeepWritingWithWindowClosedWithoutOpeningAStaleProject() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

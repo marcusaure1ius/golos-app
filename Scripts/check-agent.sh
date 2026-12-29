@@ -15,7 +15,7 @@ case "${1:-}" in
   *) exit 2 ;;
 esac
 rc=0
-swift test --package-path Modules ${args[@]+"${args[@]}"} 2>&1 | tee .build/agent-tests.log || rc=$?
+python3 Scripts/test-modules.py --package-path Modules ${args[@]+"${args[@]}"} 2>&1 | tee .build/agent-tests.log || rc=$?
 python3 - <<'PY'
 import os
 from pathlib import Path

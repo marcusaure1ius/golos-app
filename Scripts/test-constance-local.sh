@@ -55,6 +55,6 @@ service="$(cat "$dir/port")"
 [[ "$service" =~ ^[0-9]+$ ]]
 echo "Constance $(git -C "$src" rev-parse --short HEAD), isolated PostgreSQL 17"
 GOLOS_TEST_CONSTANCE_PORT="$service" GOLOS_TEST_CONSTANCE_KEY="$key" \
-  swift test --package-path Modules --filter ConstanceIntegrationTests 2>&1 | tee "$dir/test.log"
+  python3 Scripts/test-modules.py --package-path Modules --filter ConstanceIntegrationTests 2>&1 | tee "$dir/test.log"
 grep -Eq "ConstanceIntegrationTests testRealBoardRoundTrip.*passed" "$dir/test.log"
 rm -f "$dir/test.log"

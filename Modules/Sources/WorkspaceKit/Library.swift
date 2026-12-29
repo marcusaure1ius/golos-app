@@ -304,6 +304,9 @@ struct Snapshot: Codable {
   init(location: URL? = nil, catalog: WorkspaceCatalog? = nil, knowledge: WorkspaceKnowledge? = nil) {
     self.knowledge = knowledge
     self.catalog = catalog
+    // A missing location means memory-only. Only the application entry
+    // point opts into the user's workspace. Tools, previews, unit tests
+    // and isolated sessions cannot inherit that choice implicitly.
     url = location
     #if UITEST
       if url == nil, ProcessInfo.processInfo.environment["FOCUS_ROUNDTRIP"] != nil {
@@ -311,15 +314,12 @@ struct Snapshot: Codable {
           path: "FocusUI-" + TestSession.runID.uuidString
         ).appending(path: "Workspace.json")
       }
-    #elseif !GALLERY
-      if url == nil {
-        url = WorkspaceStorage.defaultFile
-      }
     #endif
     var freezeDeadlines = false
     var input = url
     #if !UITEST && !GALLERY
-      if location == nil, let url, !FileManager.default.fileExists(atPath: url.path) {
+      if let url, url.standardizedFileURL == WorkspaceStorage.defaultFile.standardizedFileURL,
+         !FileManager.default.fileExists(atPath: url.path) {
         input = WorkspaceStorage.previousFiles(nextTo: url).first { FileManager.default.fileExists(atPath: $0.path) }
       }
     #endif
