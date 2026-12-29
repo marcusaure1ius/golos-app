@@ -63,7 +63,7 @@ review_revision() {
 revision=$(review_revision)
 swiftArgs=(--package-path Modules --disable-automatic-resolution)
 if [[ "$mode" == ui ]]; then swiftArgs+=(--filter 'WorkspaceVisualTests|pillStatesOnLightAndDarkBackgrounds'); fi
-"${clean[@]}" "${modules[@]}" /usr/bin/swift test "${swiftArgs[@]}" 2>&1 | tee "$out/modules.log"
+"${clean[@]}" "${modules[@]}" /usr/bin/python3 Scripts/test-modules.py "${swiftArgs[@]}" 2>&1 | tee "$out/modules.log"
 grep -q 'Test workspaceScreens.*passed' "$out/modules.log"
 grep -q 'Test pillStates.*passed' "$out/modules.log"
 if [[ "$revision" != "$(review_revision)" ]]; then

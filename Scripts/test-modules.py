@@ -22,7 +22,8 @@ def main():
         )
         support = home / "Library/Application Support"
         if Path(check.stdout.strip()).resolve() != support:
-            raise SystemExit("Foundation не использует временную домашнюю папку. Проверка остановлена.")
+            print("Foundation не использует временную домашнюю папку. Проверка остановлена.", file=sys.stderr)
+            return 74
         marker = support / "Golos Workspace/Workspace.json"
         marker.parent.mkdir(parents=True)
         marker.write_bytes(b"synthetic profile guard")
@@ -31,7 +32,9 @@ def main():
         if (not marker.is_file() or marker.is_symlink() or marker.read_bytes() != b"synthetic profile guard"
                 or marker.stat().st_ino != original.st_ino or marker.stat().st_mtime_ns != original.st_mtime_ns
                 or list(marker.parent.iterdir()) != [marker]):
-            raise SystemExit("Тесты обратились к стандартной папке профиля внутри изолированного запуска.")
+            print("Тесты изменили стандартную папку профиля внутри изолированного запуска.", file=sys.stderr)
+            return 74
+        print(f"GOLOS_TEST_HOME_GUARD_OK exit={result.returncode}", flush=True)
         return result.returncode
 
 

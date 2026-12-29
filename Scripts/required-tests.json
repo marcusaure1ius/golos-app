@@ -118,7 +118,7 @@
       "TranscriptMergerTests": 8,
       "UISettingsGenerationModelTests": 5,
       "UnifiedProjectTests": 2,
-      "UpdatePanelTests": 1,
+      "UpdatePanelTests": 2,
       "UpdateProgressRenderTests": 1,
       "WavRepairTests": 5,
       "WavWriterTests": 1,
@@ -133,6 +133,13 @@
       "MeetingAssignmentTests"
     ],
     "required": {
+      "UpdatePanelTests": [
+        "updaterReadsAndWritesOnlyTheHostTestDomain",
+        "panelFollowsNotesAndBoundsOverflow"
+      ],
+      "TalkRecordingIntegrationTests": [
+        "cancellingStartWaitsForBackendAndNeverPublishesLateReady"
+      ],
       "WorkspaceKnowledgeTests": [
         "changingOnlyMeetingTitleCannotRepublishRetractedManualNote",
         "correctedIndexedChunkCoversItsWholeUtteranceButNotTheAdjacentSpeaker",
@@ -306,6 +313,10 @@
     ]
   },
   "modules": {
+    "swiftRequired": [
+      "editingAShortcutInATestProfileLeavesTheOtherProfileUntouched",
+      "openingPreferencesDoesNotActivateTheMicrophoneOrTheGlobalShortcut"
+    ],
     "required": {
       "UpdateTests.UpdateTests": [
         "testAtomicSwapAndRollbackPreserveSiblings",

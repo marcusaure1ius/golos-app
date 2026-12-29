@@ -42,28 +42,51 @@ DEFECTS = [
 ]
 
 
+def matches_result(log, code, tests, expect_failure):
+    # A watchdog error is a failed experiment, even if an assertion fired
+    # before the guard noticed the filesystem change.
+    if code != (1 if expect_failure else 0) or not log.rstrip().endswith(f"GOLOS_TEST_HOME_GUARD_OK exit={code}"):
+        return False
+    observed = re.findall(r"(?m)^Test Case '(-\[[^\]]+\])' (failed|passed|skipped) \(", log)
+    expected = {(f"-[WorkspaceKitTests.{suite} {name}]", "failed" if expect_failure else "passed")
+                for suite, name in (test.split(".") for test in tests)}
+    if set(observed) != expected or len(observed) != len(tests):
+        return False
+    return not expect_failure or all(
+        any(ident in line and "error:" in line and re.search(r"\bXCT(Assert\w*|Fail|Unwrap)\b|\] : failed - ", line)
+            for line in log.splitlines()) for ident, _ in expected
+    )
+
+
+def verify_detector():
+    probe = ["ExampleTests.testExample"]
+    failure = ("error: -[WorkspaceKitTests.ExampleTests testExample] : XCTAssertEqual failed\n"
+               "Test Case '-[WorkspaceKitTests.ExampleTests testExample]' failed (0.01 seconds).\n")
+    complete = failure + "GOLOS_TEST_HOME_GUARD_OK exit=1\n"
+    if not matches_result(complete, 1, probe, True):
+        raise SystemExit("Проверка не распознала падение контрольного теста.")
+    for log, code in [(failure, 1), (failure + "Ошибка изоляции\n", 1), (complete, 74),
+                      (complete.replace("XCTAssertEqual", "build"), 1),
+                      (complete.replace(" failed (", " skipped ("), 1),
+                      (complete + "Ошибка изоляции\n", 1)]:
+        if matches_result(log, code, probe, True):
+            raise SystemExit("Проверка приняла незавершённый контрольный запуск.")
+
+
 def run(work, tests, expect_failure=False):
     selector = "|".join(t.replace(".", "/") + "$" for t in tests)
     result = subprocess.run([sys.executable, str(ROOT.parent / "Scripts/test-modules.py"),
                              "--package-path", str(work), "--filter", selector],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=400)
     log = result.stdout
-    ok = result.returncode == (1 if expect_failure else 0)
-    for test in tests:
-        suite, name = test.split(".")
-        ident = f"-[WorkspaceKitTests.{suite} {name}]"
-        status = "failed" if expect_failure else "passed"
-        ok &= log.count(f"Test Case '{ident}' {status} (") == 1
-        if expect_failure:
-            ok &= any(ident in line and "error:" in line and re.search(r"\bXCT(Assert\w*|Fail|Unwrap)\b|\] : failed - ", line)
-                      for line in log.splitlines())
-    if not ok:
+    if not matches_result(log, result.returncode, tests, expect_failure):
         print(log[-4000:])
         raise SystemExit("Неподтверждённая проверка " + ", ".join(tests))
     print("Обнаружена ошибка" if expect_failure else "Контрольный запуск прошёл", ", ".join(tests), flush=True)
 
 
 def main():
+    verify_detector()
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"
         work.mkdir()

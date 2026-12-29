@@ -5,6 +5,28 @@ import Testing
 @testable import DictationKit
 
 extension DictationCoordinatorTests {
+    @MainActor @Test func editingAShortcutInATestProfileLeavesTheOtherProfileUntouched() throws {
+        let domains = ["simulated", "test"].map { "golos-prefs-" + $0 + "-" + UUID().uuidString }
+        let a = try #require(UserDefaults(suiteName: domains[0]))
+        let b = try #require(UserDefaults(suiteName: domains[1]))
+        defer {
+            a.removePersistentDomain(forName: domains[0])
+            b.removePersistentDomain(forName: domains[1])
+        }
+        a.set(61, forKey: "hotkey.keycode")
+        b.set(60, forKey: "hotkey.keycode")
+        let other = DictationFeature(preferences: a)
+        let test = DictationFeature(preferences: b)
+        #expect(other.appSettings.hotkeyKeycode == 61 && test.appSettings.hotkeyKeycode == 60)
+        test.appSettings.hotkeyKeycode = 59
+        test.appSettings.deviceUid = "test-device"
+        #expect(b.integer(forKey: "hotkey.keycode") == 59)
+        #expect(a.integer(forKey: "hotkey.keycode") == 61)
+        #expect(a.object(forKey: "audio.deviceUid") == nil)
+        #expect(DictationFeature(preferences: b).appSettings.deviceUid == "test-device")
+        #expect(other.appSettings.hotkeyKeycode == 61 && other.appSettings.deviceUid.isEmpty)
+    }
+
     @MainActor @Test func openingPreferencesDoesNotActivateTheMicrophoneOrTheGlobalShortcut() throws {
         let suite = "golos-prefs-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

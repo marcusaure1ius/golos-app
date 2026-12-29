@@ -18,13 +18,13 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var timer: Timer?
     private var pendingOffer = false
-    var automatic = UserDefaults.standard.object(forKey: "updates.automatic") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(automatic, forKey: "updates.automatic") }
+    var automatic = AppPreferences.current.object(forKey: "updates.automatic") as? Bool ?? true {
+        didSet { AppPreferences.current.set(automatic, forKey: "updates.automatic") }
     }
-    var previews = UserDefaults.standard.object(forKey: "updates.preview") as? Bool ??
+    var previews = AppPreferences.current.object(forKey: "updates.preview") as? Bool ??
         (Bundle.main.object(forInfoDictionaryKey: "GolosPreviewUpdates") as? Bool ?? false) {
         didSet {
-            UserDefaults.standard.set(previews, forKey: "updates.preview")
+            AppPreferences.current.set(previews, forKey: "updates.preview")
             available = nil
             check()
         }
@@ -63,7 +63,7 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
     }
 
     private func periodicCheck() {
-        let last = UserDefaults.standard.double(forKey: "updates.checked")
+        let last = AppPreferences.current.double(forKey: "updates.checked")
         guard automatic, Date().timeIntervalSince1970 - last > 86400, window?.isVisible != true else { return }
         check(background: true)
     }
@@ -82,7 +82,7 @@ final class AppUpdateController: NSObject, NSWindowDelegate {
                     try GitHubUpdates.check(current: current, previews: includePreviews)
                 }.value
                 finishCheck(with: release)
-                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "updates.checked")
+                AppPreferences.current.set(Date().timeIntervalSince1970, forKey: "updates.checked")
                 if background && automatic && available != nil && window?.isVisible != true {
                     pendingOffer = true
                     offerIfReady()

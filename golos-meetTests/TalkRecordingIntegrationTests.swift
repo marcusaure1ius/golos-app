@@ -55,6 +55,7 @@ private actor RecordingReplies {
         if delayed { await withCheckedContinuation { continuation = $0 } }
         if failing { throw URLError(.cannotOpenFile) }
     }
+    var waitingForRelease: Bool { continuation != nil }
     func release() { continuation?.resume(); continuation = nil }
     func stop() async throws { stops += 1 }
 }
@@ -137,9 +138,13 @@ private actor RecordingReplies {
         #expect(status.observation == .stopped && f.legacyStarts == 0)
         await f.close()
     }
-    private func wait(_ predicate: () async -> Bool) async {
-        for _ in 0..<6000 { if await predicate() { return }; await Task.yield() }
-        #expect(await predicate(), "Production-coordinator сценарий не достиг ожидаемого состояния")
+    private func wait(at source: SourceLocation = #_sourceLocation, _ predicate: () async -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            if await predicate() { return }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await predicate(), "Координатор записи не достиг ожидаемого состояния", sourceLocation: source)
     }
     private func cycle(_ f: RecordingFixture, present: Bool) async throws {
         let old = await f.replies.count
@@ -266,9 +271,13 @@ private actor RecordingReplies {
         let f = try RecordingFixture(); f.sys.delayed = true
         await wait { await f.replies.count == 1 }; try await f.replies.reply()
         await wait { f.observer.observation.presence == .present(rooms: ["alpha"]) }
-        f.coordinator.pulse(); await wait { f.sys.starts == 1 }
-        #expect(f.state.phase == .starting && f.state.live == nil)
+        // starts increments before the asynchronous PCM write. Releasing the
+        // track then can signal a continuation that does not exist yet.
+        f.coordinator.pulse()
+        await wait { f.sys.waitingForRelease }
+        #expect(f.sys.starts == 1 && f.state.phase == .starting && f.state.live == nil)
         f.coordinator.toggleRecording(); await wait { f.sys.stops > 0 }
+        #expect(f.sys.waitingForRelease && f.recorder.isRecording && f.state.live == nil)
         f.sys.release(); await wait { !f.recorder.isRecording }
         #expect(f.state.live == nil); #expect(try f.meta().preserveAudio == true)
         f.coordinator.pulse(); #expect(f.folders.count == 1)

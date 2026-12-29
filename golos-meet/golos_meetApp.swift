@@ -23,6 +23,11 @@ struct golos_meetApp: App {
             exit(0)
         }
     }()
+    init() {
+        if case .success = AppRuntime.profileResolution {
+            DictationFeature.usePreferences(AppPreferences.current)
+        }
+    }
     private let launchGuard = Self.instance
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @ObservedObject private var state = AppLibraryState.shared
@@ -33,6 +38,7 @@ struct golos_meetApp: App {
                 // The workspace observes its project library. Resolve it only
                 // after validating the profile, before any access to SQLite.
                 UnifiedWorkspace(state: state, projects: ProjectLibrary.shared)
+                    .defaultAppStorage(AppPreferences.current)
             } else if let library = state.library {
                 ProductionRootView(library: library)
             } else if let error = state.configurationError {

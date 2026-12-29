@@ -17,6 +17,23 @@ import Testing
         return try #require(result)
     }
 
+    @Test func updaterReadsAndWritesOnlyTheHostTestDomain() throws {
+        guard case .testing = AppRuntime.requireProfile() else {
+            Issue.record("Тест требует изолированного профиля")
+            return
+        }
+        let store = AppPreferences.current
+        let key = "updates.automatic"
+        let old = store.object(forKey: key)
+        defer { if let old { store.set(old, forKey: key) } else { store.removeObject(forKey: key) } }
+        store.set(false, forKey: key)
+        let controller = AppUpdateController()
+        #expect(!controller.automatic)
+        controller.automatic = true
+        #expect(store.bool(forKey: key))
+        #expect(AppUpdateController().automatic)
+    }
+
     @Test func panelFollowsNotesAndBoundsOverflow() async throws {
         let controller = AppUpdateController()
         let panel = controller.makeWindow()
@@ -28,10 +45,18 @@ import Testing
         for (name, notes) in [("short", sentence), ("previous", paragraph),
                               ("medium", Array(repeating: "Строка описания", count: 10).joined(separator: "\n")),
                               ("long", String(repeating: paragraph + "\n", count: 6)), ("again", sentence)] {
+            // SwiftUI may update the hosting view on a later AppKit turn.
+            // Wait for an actual resize, independently of the expected height.
+            let before = view.bounds.height
             controller.finishCheck(with: try release(notes))
-            await Task.yield()
-            panel.layoutIfNeeded()
-            view.layoutSubtreeIfNeeded()
+            let deadline = ContinuousClock.now + .seconds(2)
+            repeat {
+                try await Task.sleep(for: .milliseconds(5))
+                panel.layoutIfNeeded()
+                view.layoutSubtreeIfNeeded()
+            } while before == view.bounds.height && ContinuousClock.now < deadline
+            #expect(view.bounds.height != before, "Окно не изменило размер для описания \(name)")
+            #expect(abs(view.fittingSize.height - view.bounds.height) <= 1)
             heights.append(view.bounds.height)
             if let path = ProcessInfo.processInfo.environment["GOLOS_PANEL_RENDER"] {
                 for dark in [false, true] {

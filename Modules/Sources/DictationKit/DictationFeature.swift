@@ -15,7 +15,24 @@ import AVFoundation
         default: .dictation
         }
     }
-    public static let shared = DictationFeature()
+    private static var instance: DictationFeature?
+
+    /// Bind @AppStorage before constructing any of the dictation panes.
+    /// A standalone module test never inherits the host's preferences.
+    public static func usePreferences(_ preferences: UserDefaults) {
+        if let instance { precondition(instance.preferences === preferences); return }
+        instance = DictationFeature(preferences: preferences)
+    }
+
+    public static var shared: DictationFeature {
+        if let instance { return instance }
+        guard let preferences = UserDefaults(suiteName: "golos.dictation.isolated." + UUID().uuidString) else {
+            preconditionFailure("Cannot isolate dictation preferences")
+        }
+        let feature = DictationFeature(preferences: preferences)
+        instance = feature
+        return feature
+    }
     public let models = SpeechModelInstaller()
 
     func warmInstalledModel() async {
@@ -24,7 +41,11 @@ import AVFoundation
     }
     @Published private(set) var globalShortcutEnabled = false
     private let preferences: UserDefaults
-    init(preferences: UserDefaults = .standard) { self.preferences = preferences }
+    let appSettings: AppSettings
+    init(preferences: UserDefaults) {
+        self.preferences = preferences
+        appSettings = AppSettings(preferences: preferences)
+    }
     // Older builds wrote voice.enabled when the user merely opened settings
     // or dictated a draft. Only the dedicated switch can opt into a system hook.
     private static let globalShortcutKey = "voice.globalShortcut"

@@ -33,6 +33,9 @@ def verified(profile, raw):
         missing = {suite+"."+fn for suite, names in manifest["required"].items() for fn in names} - passed
         require(not missing, "Нет успешной проверки " + ", ".join(sorted(missing)))
         swift = set(re.findall(check, log))
+        missing = set(manifest["swiftRequired"]) - swift
+        require(not missing, "Нет успешной проверки " + ", ".join(sorted(missing)))
+        require(re.findall(r"(?m)^GOLOS_TEST_HOME_GUARD_OK exit=(-?\d+)$", log) == ["0"], "Нет подтверждения проверки изоляции.")
         require(len(passed) >= 247 and len(swift) >= 128, "Сократился набор тестов модулей.")
         count = len(passed) + len(swift)
     else:
