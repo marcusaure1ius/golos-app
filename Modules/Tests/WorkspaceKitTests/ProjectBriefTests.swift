@@ -72,6 +72,26 @@ import XCTest
     XCTAssertFalse(f.message.answer.contains("Лимит заявок равен 12"))
   }
 
+  func testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict() {
+    let links = (1...13).map { Attachment(Minutes(name: "Материал \($0)", text: "Параграф \($0)")) }
+    var brief = ProjectBrief()
+    for i in 0..<11 { brief.row("Факт", "Содержание", [links[i]]) }
+    XCTAssertEqual(brief.refs.count, 11)
+    brief.row("Сравнение", "Нужны обе ссылки", [links[11], links[12]])
+    XCTAssertEqual(brief.lines.count, 11)
+    XCTAssertEqual(brief.refs, Array(links.prefix(11)))
+    XCTAssertTrue(brief.limited)
+    brief.row("Последний", "Совпадающая и новая ссылка", [links[0], links[11]])
+    XCTAssertEqual(brief.refs, Array(links.prefix(12)))
+    XCTAssertTrue(brief.lines.last?.hasSuffix("[1] [12]") == true)
+
+    var initial = ProjectBrief()
+    initial.include(.init(text: "Два разных решения", sources: links))
+    XCTAssertTrue(initial.lines.isEmpty)
+    XCTAssertTrue(initial.refs.isEmpty)
+    XCTAssertTrue(initial.limited)
+  }
+
   func testLongContextIsBoundedAndCitationsComeFromCurrentUserSelection() async throws {
     let f = AgentFixture()
     f.m.about = String(repeating:"очень длинная строка ", count: 5000)

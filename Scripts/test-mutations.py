@@ -15,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
 # One deliberate defect, one independent observable consequence, one test.
 DEFECTS = [
+    ("ProjectBrief", "next.count <= 12", "next.count <= 13",
+     "ProjectBriefTests.testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict"),
+    ("ConstanceMCP", 'response["id"] as? String == id', 'response["id"] is String',
+     "ConstanceTransportTests.testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"),
+    ("AnalysisCheckpoint", "try inputs.digest(access: permission, memory: revision) == run.inputDigest",
+     "run.inputDigest != nil",
+     "AutomationFlowTests.testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce"),
     ("AgentScope", "guard !used, let access,", "guard let access,",
      "ProjectBriefTests.testPermitRejectsExtraMissingAndReplayedConsent"),
     ("AgentChanges", "model.work == before, let (i,j)", "let (i,j)",

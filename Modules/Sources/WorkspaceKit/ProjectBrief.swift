@@ -37,7 +37,7 @@ struct ProjectBrief {
   private var bytes = 0
 
   mutating func include(_ conflict: LocalAnswer) {
-    guard refs.isEmpty, conflict.text.utf8.count + bytes + 2 < 11_000 else { limited = true; return }
+    guard refs.isEmpty, conflict.sources.count <= 12, conflict.text.utf8.count + bytes + 2 < 11_000 else { limited = true; return }
     refs = conflict.sources
     bytes += conflict.text.utf8.count + 2
     lines.append(conflict.text)
