@@ -28,13 +28,14 @@ import Testing
         #expect(second.themeMode == .dark, "Выбранная тема сохранилась после перезапуска")
     }
 
-    /// Рендер экрана настроек с обеими темами меню — по явному запросу
-    /// (GOLOS_MEET_RENDER_UI_E2E). SettingsScreen читает UISettings.shared;
-    /// в test host это изолированный тестовый домен.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["GOLOS_MEET_RENDER_UI_E2E"].map { !$0.isEmpty } == true))
-    func renderSettingsThemeStates() throws {
-        let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["GOLOS_MEET_RENDER_UI_E2E"]!)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    /// Always mount the standalone settings screen. Optional export must not
+    /// decide whether CI discovers a missing SwiftUI environment dependency.
+    @Test func renderSettingsThemeStates() throws {
+        try #require(AppRuntime.isTestHost)
+        let root = ProcessInfo.processInfo.environment["GOLOS_MEET_RENDER_UI_E2E"].flatMap {
+            $0.isEmpty ? nil : URL(fileURLWithPath: $0)
+        }
+        if let root { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
         let original = UISettings.shared.themeMode
         defer { UISettings.shared.themeMode = original }
         for (name, mode) in [("e09-theme-auto", UISettings.ThemeMode.auto),
@@ -56,10 +57,11 @@ import Testing
                 let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 let data = try #require(bitmap.representation(using: .png, properties: [:]))
-                try data.write(to: root.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                #expect(bitmap.pixelsWide >= 860 && bitmap.pixelsHigh >= 700 && !data.isEmpty)
+                if let root { try data.write(to: root.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")) }
                 window.contentView = nil
             }
         }
-        print("UI-E2E renders: \(root.path)")
+        if let root { print("UI-E2E renders: \(root.path)") }
     }
 }

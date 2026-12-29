@@ -260,6 +260,7 @@ struct Popup<Caption: View, Items: View>: View {
 }
 /// Share the workspace menu, keyboard dismissal and hover states with embedded panes.
 public struct WorkspaceChoice<Value: Hashable>: View {
+  @Environment(Layers.self) private var layers: Layers?
   private let title: String
   @Binding private var selection: Value
   private let choices: [Value]
@@ -272,13 +273,28 @@ public struct WorkspaceChoice<Value: Hashable>: View {
     self.choices = choices
     self.label = label
   }
+  private var caption: some View {
+    HStack(spacing: 7) {
+      Text(label(selection)).lineLimit(1)
+      Glyph("chevron.down", 11)
+    }.padding(.horizontal, 10).padding(.vertical, 6).background(UI.faint, in: Capsule())
+  }
   public var body: some View {
-    Popup(title, width: width) {
-      HStack(spacing: 7) {
-        Text(label(selection)).lineLimit(1)
-        Glyph("chevron.down", 11)
-      }.padding(.horizontal, 10).padding(.vertical, 6).background(UI.faint, in: Capsule())
-    } items: {
+    if layers == nil {
+      // Standalone settings and document hosts have no workspace overlay.
+      Menu {
+        Picker(title, selection: $selection) {
+          ForEach(choices, id: \.self) { value in Text(label(value)).tag(value) }
+        }.pickerStyle(.inline)
+      } label: { caption }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel(title).accessibilityValue(label(selection))
+    } else {
+      workspacePopup
+    }
+  }
+  private var workspacePopup: some View {
+    Popup(title, width: width) { caption } items: {
       if choices.count > 8 {
         ScrollView { LazyVStack(spacing: 1) { rows }.padding(.trailing, 10) }
           .frame(height: 244)

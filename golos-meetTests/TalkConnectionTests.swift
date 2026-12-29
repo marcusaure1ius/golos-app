@@ -161,13 +161,14 @@ private actor PendingTalkCheck {
     }
 
     @Test func checkedKeychainRoundTripUsesIsolatedService() throws {
-        #expect(AppRuntime.isTestHost)
-        let store = TalkKeychainStore()
-        defer { try? store.save(nil) }
-        try store.save(original)
-        #expect(try store.load() == original)
-        try store.save(nil)
-        #expect(try store.load() == nil)
+        try withTestKeychain {
+            let store = TalkKeychainStore()
+            defer { try? store.save(nil) }
+            try store.save(original)
+            #expect(try store.load() == original)
+            try store.save(nil)
+            #expect(try store.load() == nil)
+        }
     }
     @Test func profileReplyForReplacedPATDoesNotClaimCurrentConnectionVerified() async {
         let pending = PendingTalkCheck(), store = MemoryTalkStore(original)
