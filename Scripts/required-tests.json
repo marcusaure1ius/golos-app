@@ -46,8 +46,8 @@
       "KnowledgeQuestionServiceTests": 34,
       "KnowledgeSearchNativeTests": 0,
       "KnowledgeSearchTests": 13,
-      "LocalDocumentExtractorOCRRetryTests": 17,
-      "LocalDocumentExtractorTests": 13,
+      "LocalDocumentExtractorOCRRetryTests": 19,
+      "LocalDocumentExtractorTests": 14,
       "LocalIndexingNativeTests": 0,
       "LocalIndexingServiceTests": 7,
       "MeetingAssignmentRuntimeTests": 9,
@@ -241,7 +241,12 @@
       "DocumentFormatImportTests": [
         "actualLocalExtractorFeedsPersistedChunks"
       ],
+      "LocalDocumentExtractorOCRRetryTests": [
+        "sharedImageCanLoseOneReaderWithoutReusingTextAfterCompletion",
+        "concurrentUnrelatedScanJobsReturnAllThirtyTwoIndependentResults"
+      ],
       "LocalDocumentExtractorTests": [
+        "concurrentDistinctScansDoNotShareTheirRecognizedLanguageOrText",
         "PDFRetainsOneBasedPageLocations",
         "concurrentOCRDoesNotOccupyTheCooperativePool",
         "extractionErrorStillAttachesExactInputAndOriginalError",
@@ -436,6 +441,7 @@
       "WorkspaceKitTests.ProjectBriefTests": [
         "testExplicitParagraphOutranksProjectFactsAndNeverRestoresWithdrawnText",
         "testLongContextIsBoundedAndCitationsComeFromCurrentUserSelection",
+        "testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict",
         "testPermitRejectsExtraMissingAndReplayedConsent",
         "testRefreshAfterDeletionDropsPreviousAnswersAndCorrectedText",
         "testSameQuestionInThreeScopesDoesNotCarryEarlierEvidence"

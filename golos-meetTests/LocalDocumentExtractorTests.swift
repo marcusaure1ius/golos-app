@@ -128,6 +128,15 @@ import Testing
         try await checkScan(text: text, forceRetry: false)
     }
 
+    @Test func concurrentDistinctScansDoNotShareTheirRecognizedLanguageOrText() async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for text in ["Решение: запуск проекта в ноябре", "Project Alpha budget approved"] {
+                group.addTask { try await self.checkScan(text: text, forceRetry: false) }
+            }
+            try await group.waitForAll()
+        }
+    }
+
     @Test func realVisionCanReadRussianOnFinalAttemptAfterAcceleratorFailure() async throws {
         try await checkScan(text: "Решение: запуск проекта в ноябре", forceRetry: true)
     }
@@ -150,7 +159,7 @@ import Testing
             let result: ExtractedDocument
             if forceRetry {
                 let extractor = LocalDocumentExtractor(ocr: { _ in throw DocumentExtractionError.ocrUnavailable },
-                    retryPause: .zero, finalOCR: { try LocalDocumentExtractor.systemOCR($0, preferCPU: true) })
+                    retryPause: .zero, finalOCR: { try await LocalDocumentExtractor.systemOCR($0, preferCPU: true) })
                 result = try await extractor.extract(from: url)
             } else {
                 result = try await extractWithEvidence(from: url)

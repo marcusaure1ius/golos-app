@@ -33,6 +33,12 @@ nonisolated enum DocumentExtractionError: LocalizedError, Equatable {
 }
 
 typealias OCRWork = @Sendable (CGImage) throws -> String
+typealias AsyncOCRWork = @Sendable (CGImage) async throws -> String
+
+private nonisolated enum OCRWorker: Sendable {
+    case blocking(OCRWork)
+    case native(AsyncOCRWork)
+}
 
 /// Blocking framework work must not occupy Swift's cooperative executor.
 /// A separate serial queue preserves this actor's ordering; other extractor
@@ -165,6 +171,55 @@ nonisolated final class OCRCapacity: Sendable {
     }
 }
 
+/// A batch can contain the same scan from several folders. Compiling a new
+/// Vision model for each copy concurrently can evict its own system resources.
+/// Only requests for identical bytes with the default engine and timeout can
+/// join. No completed text, URLs or project references survive a flight.
+actor OCRImageFlights {
+    private typealias Waiter = CheckedContinuation<String, any Error>
+    private struct Flight {
+        let token: UUID
+        let task: Task<Void, Never>
+        var readers: [UUID: Waiter]
+    }
+    private var flights: [String: Flight] = [:]
+
+    func waiting(for digest: String) -> Int { flights[digest]?.readers.count ?? 0 }
+
+    func read(_ digest: String, work: @escaping @Sendable () async throws -> String) async throws -> String {
+        let id = UUID()
+        try Task.checkCancellation()
+        let text: String = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiter in
+                if flights[digest] != nil {
+                    flights[digest]?.readers[id] = waiter
+                    return
+                }
+                let token = UUID()
+                let task = Task {
+                    let result: Result<String, any Error>
+                    do { result = .success(try await work()) }
+                    catch { result = .failure(error) }
+                    guard flights[digest]?.token == token else { return }
+                    let finished = flights.removeValue(forKey: digest)
+                    finished?.readers.values.forEach { $0.resume(with: result) }
+                }
+                flights[digest] = Flight(token: token, task: task, readers: [id: waiter])
+            }
+        } onCancel: {
+            Task { await self.leave(digest, id: id) }
+        }
+        try Task.checkCancellation()
+        return text
+    }
+
+    private func leave(_ digest: String, id: UUID) {
+        guard let waiter = flights[digest]?.readers.removeValue(forKey: id) else { return }
+        if flights[digest]?.readers.isEmpty == true { flights.removeValue(forKey: digest)?.task.cancel() }
+        waiter.resume(throwing: CancellationError())
+    }
+}
+
 /// File parsing and OCR are serialized per instance off the main actor. No network dependency.
 /// OCR runs with retries: Vision on macOS 27 fails transiently (CRImageReaderError,
 /// e5rtError, timeouts — issue #56); a fresh request usually succeeds. Retries and
@@ -191,8 +246,10 @@ actor LocalDocumentExtractor {
     static let maxInFlightSystemOCRCalls = 12
     private nonisolated static let systemOCRCapacity = OCRCapacity(maxInFlightSystemOCRCalls)
 
-    private nonisolated let ocr: OCRWork
-    private nonisolated let finalOCR: OCRWork
+    private nonisolated static let scans = OCRImageFlights()
+    private let sharedScans: Bool
+    private nonisolated let ocr: OCRWorker
+    private nonisolated let finalOCR: OCRWorker
     private nonisolated let retryPause: Duration
     private nonisolated let attemptTimeout: Duration
     private nonisolated let systemLimit: OCRCapacity?
@@ -216,9 +273,11 @@ actor LocalDocumentExtractor {
     private nonisolated let ocrQueue = DispatchQueue(label: "com.golos.meet.document-ocr", qos: .utility, attributes: .concurrent)
 
     init(ocr: OCRWork? = nil, retryPause: Duration? = nil, attemptTimeout: Duration? = nil,
-         testCapacity: OCRCapacity? = nil, finalOCR: OCRWork? = nil) {
-        self.ocr = ocr ?? { try Self.systemOCR($0) }
-        self.finalOCR = finalOCR ?? ocr ?? { try Self.systemOCR($0, preferCPU: true) }
+         testCapacity: OCRCapacity? = nil, finalOCR: AsyncOCRWork? = nil) {
+        self.sharedScans = ocr == nil && finalOCR == nil && retryPause == nil && attemptTimeout == nil
+        self.ocr = ocr.map(OCRWorker.blocking) ?? .native { try await Self.systemOCR($0) }
+        self.finalOCR = finalOCR.map(OCRWorker.native) ?? ocr.map(OCRWorker.blocking)
+            ?? .native { try await Self.systemOCR($0, preferCPU: true) }
         self.systemLimit = ocr == nil ? Self.systemOCRCapacity : testCapacity
         self.retryPause = retryPause ?? Self.ocrRetryPause
         self.attemptTimeout = attemptTimeout ?? Self.ocrAttemptTimeout
@@ -227,23 +286,25 @@ actor LocalDocumentExtractor {
     /// If a compiled accelerator resource is missing, new automatic Vision
     /// requests may keep reusing that same broken resource. On the last
     /// bounded attempt prefer CPU wherever the request actually supports it.
-    nonisolated static func systemOCR(_ image: CGImage, preferCPU: Bool = false) throws -> String {
-        let request = VNRecognizeTextRequest()
+    nonisolated static func systemOCR(_ image: CGImage, preferCPU: Bool = false) async throws -> String {
+        // A fresh Swift Vision request also creates a new processing session.
+        // A legacy VNImageRequestHandler could reuse a purged ANE resource
+        // for every retry, even after selecting CPU for the final attempt.
+        var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
-        let supported = try request.supportedRecognitionLanguages()
-        request.recognitionLanguages = ["ru-RU", "en-US"].filter(supported.contains)
+        request.recognitionLanguages = ["ru-RU", "en-US"].map { Locale.Language(identifier: $0) }
         request.automaticallyDetectsLanguage = true
-        if preferCPU, let stages = try? request.supportedComputeStageDevices {
-            for (stage, devices) in stages {
+        if preferCPU {
+            for (stage, devices) in request.supportedComputeStageDevices {
                 for case let .cpu(cpu) in devices {
                     request.setComputeDevice(.cpu(cpu), for: stage)
                     break
                 }
             }
         }
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        let results = try await request.perform(on: image)
+        return results.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 
     /// Collapse consecutive page numbers so warnings stay readable.
@@ -359,8 +420,13 @@ actor LocalDocumentExtractor {
                   ] as CFDictionary) else { throw DocumentExtractionError.invalidDocument }
             progress?(0, 1)
             do {
-                var budget = FileBudget(remainingWait: capacityWait)
-                blocks = [ExtractedTextBlock(text: try await recognize(image, budget: &budget), location: .init(page: 1))]
+                let text: String
+                if sharedScans {
+                    text = try await Self.scans.read(hash) { try await self.readImage(image) }
+                } else {
+                    text = try await readImage(image)
+                }
+                blocks = [ExtractedTextBlock(text: text, location: .init(page: 1))]
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -403,6 +469,11 @@ actor LocalDocumentExtractor {
         return result
     }
 
+    private func readImage(_ image: CGImage) async throws -> String {
+        var budget = FileBudget(remainingWait: capacityWait)
+        return try await recognize(image, budget: &budget)
+    }
+
     /// Retry transient OCR failures on this actor's private executor (issue #101,
     /// pattern from #57): Vision on macOS 27 fails intermittently, so a short
     /// pause and a fresh request usually recover. Cancellation is never retried.
@@ -438,7 +509,7 @@ actor LocalDocumentExtractor {
     /// so its result is dropped by the gate when it eventually returns.
     /// Waiting for a free process-wide slot has a separate cumulative
     /// deadline for the whole file. It must never multiply by page count.
-    private func boundedOCR(_ image: CGImage, budget: inout FileBudget, ocr: @escaping OCRWork) async throws -> String {
+    private func boundedOCR(_ image: CGImage, budget: inout FileBudget, ocr: OCRWorker) async throws -> String {
         let slots = budget.slots
         guard slots.tryAcquire() else { throw CapacityExhausted() }
         if let systemLimit, !systemLimit.tryAcquire() {
@@ -460,8 +531,7 @@ actor LocalDocumentExtractor {
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, any Error>) in
                 gate.start(continuation)
                 ocrQueue.asyncAfter(deadline: .now() + Self.dispatchInterval(attemptTimeout), execute: timer)
-                ocrQueue.async { [ocr, gate, slots, systemLimit] in
-                    let result = gate.isFinished ? nil : Result { try ocr(image) }
+                let finish: @Sendable (Result<String, Error>?) -> Void = { [gate, slots, systemLimit] result in
                     // The underlying worker has returned. Hand the permits
                     // back before waking a new attempt, even after timeout.
                     slots.release()
@@ -470,6 +540,18 @@ actor LocalDocumentExtractor {
                     case .success(let text): gate.resume(returning: text)
                     case .failure(let error): gate.resume(throwing: error)
                     case nil: break
+                    }
+                }
+                switch ocr {
+                case .blocking(let run):
+                    ocrQueue.async {
+                        finish(gate.isFinished ? nil : Result { try run(image) })
+                    }
+                case .native(let run):
+                    Task.detached(priority: .utility) {
+                        guard !gate.isFinished else { finish(nil); return }
+                        do { finish(.success(try await run(image))) }
+                        catch { finish(.failure(error)) }
                     }
                 }
             }

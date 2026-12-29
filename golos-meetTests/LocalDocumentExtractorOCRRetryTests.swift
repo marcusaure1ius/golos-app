@@ -23,6 +23,62 @@ import Testing
         try #require(slots.waitingCount == count)
     }
 
+    @Test func sharedImageCanLoseOneReaderWithoutReusingTextAfterCompletion() async throws {
+        let flights = OCRImageFlights()
+        let (stream, stop) = AsyncStream<Void>.makeStream()
+        defer { stop.finish() }
+        func wait(_ count: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while await flights.waiting(for: "same") != count, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            try #require(await flights.waiting(for: "same") == count)
+        }
+        let original = Task {
+            try await flights.read("same") {
+                for await _ in stream { break }
+                try Task.checkCancellation()
+                return "первый скан"
+            }
+        }
+        try await wait(1)
+        let second = Task { try await flights.read("same") { "не должно запускаться" } }
+        try await wait(2)
+        let different = try await flights.read("different") { "другой скан" }
+        #expect(different == "другой скан")
+        original.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await original.value }
+        try await wait(1)
+        stop.finish()
+        #expect(try await second.value == "первый скан")
+        try await wait(0)
+        #expect(try await flights.read("same") { "новый результат" } == "новый результат")
+    }
+
+    @Test func concurrentUnrelatedScanJobsReturnAllThirtyTwoIndependentResults() async throws {
+        try await withFolder { root in
+            let url = root.appendingPathComponent("пакет.png")
+            try writePNG(url)
+            let slots = OCRCapacity(4)
+            let values = try await withThrowingTaskGroup(of: String.self) { group in
+                for id in 0..<32 {
+                    group.addTask {
+                        let job = LocalDocumentExtractor(ocr: { _ in
+                            Thread.sleep(forTimeInterval: 0.008)
+                            return "scan-\(id)"
+                        }, testCapacity: slots)
+                        return try await job.extract(from: url).blocks.first?.text ?? ""
+                    }
+                }
+                var texts = [String]()
+                for try await text in group { texts.append(text) }
+                return texts
+            }
+            #expect(Set(values) == Set((0..<32).map { "scan-\($0)" }))
+            #expect(slots.waitingCount == 0)
+        }
+    }
+
     @Test func cancelledOrExpiredVisionWaitersNeverConsumeAnotherCallersSlot() async throws {
         let slots = OCRCapacity(1)
         try #require(slots.tryAcquire())
