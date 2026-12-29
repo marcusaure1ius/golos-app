@@ -88,7 +88,8 @@ struct ProjectForm: View {
         HStack(spacing: 0) {
           Glyph("folder", 16).frame(width: 40, height: 40).background(UI.faint)
           Border().frame(height: 40)
-          TextField("Например, запуск продукта", text: $name).focused($focus).padding(
+          // Keep the 14 pt placeholder on the editor baseline as focus moves.
+          TextField("Например, запуск продукта", text: $name).focused($focus).frame(minHeight: 17).padding(
             .horizontal, 10
           ).accessibilityLabel("Название проекта")
         }.clipShape(RoundedRectangle(cornerRadius: 12)).overlay(
