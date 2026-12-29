@@ -13,7 +13,7 @@ struct AutomationPanel: View {
         HStack(spacing: 10) {
           GlyphLabel("Проект", systemImage: "folder").foregroundStyle(UI.muted)
           WorkspaceChoice("Проект для автоматизаций", selection: Binding(
-            get: { owner.uid }, set: { target = $0 }), choices: projects.map(\.uid), width: 286) { id in
+            get: { owner.uid }, set: { owner.runOrigin = nil; target = $0 }), choices: projects.map(\.uid), width: 286) { id in
             projects.first { $0.uid == id }.map { library.projectLabel($0) } ?? "Проект недоступен"
           }.accessibilityIdentifier("automation.project")
         }

@@ -201,6 +201,57 @@ import XCTest
     XCTAssertEqual(p.work.count, 1)
   }
 
+  func testMeetingResultIsNotCurrentTaskCountAndPreservesBothSearchScopes() async throws {
+    let l = setup()
+    let p = l.m, other = l.projects[1]
+    try await enable(p)
+    let meeting = entry
+    p.meetings.append(meeting)
+    await l.runDueAutomations(at: now.addingTimeInterval(5))
+    let run = try XCTUnwrap(p.automation.runs.first)
+    let id = InboxID.automation(project: p.uid, run: run.id)
+    func entryRow() throws -> InboxEntry { try XCTUnwrap(l.inboxEntries.first { $0.id == id }) }
+    let row = try entryRow()
+    XCTAssertTrue(row.title.contains(meeting.name))
+    XCTAssertFalse(row.text.contains("Открыто задач"))
+    XCTAssertTrue(row.text.contains("2 поручения"))
+    l.move(1)
+    p.scope = "Только встреча"
+    p.scopeMeeting = meeting.id
+    other.scope = "Только задачи"
+    other.threads[0].draft = "Черновик на прежнем месте"
+    other.inbox = true
+    l.openEntry(id)
+    XCTAssertTrue(l.m === p)
+    XCTAssertEqual(p.scope, "Только встреча")
+    XCTAssertEqual(p.scopeMeeting, meeting.id)
+    let proposals = try await p.reviewRun(run.id)
+    try await l.confirmInsight(try XCTUnwrap(proposals.first), runID: run.id)
+    XCTAssertEqual(try entryRow().text.contains("Создано задач — 1"), true)
+    try p.finishReview(run.id)
+    let completed = try entryRow()
+    XCTAssertTrue(completed.text.contains("Создано задач — 1"))
+    XCTAssertTrue(completed.text.contains("Пропущено — 1"))
+    XCTAssertFalse(completed.text.contains("без задач"))
+    XCTAssertFalse(completed.text.contains("Открыто задач"))
+    l.returnFromInboxRun(p)
+    XCTAssertTrue(l.m === other)
+    XCTAssertTrue(other.inbox)
+    XCTAssertFalse(p.settings)
+    XCTAssertEqual(other.scope, "Только задачи")
+    XCTAssertEqual(other.threads[0].draft, "Черновик на прежнем месте")
+    XCTAssertEqual(l.inboxFocus, id)
+    XCTAssertNil(p.selectedRun)
+    XCTAssertNil(p.runOrigin)
+    l.inboxSettings.archived.insert(id)
+    l.openEntry(id)
+    XCTAssertTrue(l.m === p)
+    l.returnFromInboxRun(p)
+    XCTAssertTrue(l.m === other)
+    XCTAssertTrue(l.inboxSettings.archived.contains(id))
+    XCTAssertEqual(l.inboxFocus, id)
+  }
+
   func testFailedDeliveryRestartAndRetryRetainsProgressApprovalsAndNoUserTextInJournal() async throws {
     let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

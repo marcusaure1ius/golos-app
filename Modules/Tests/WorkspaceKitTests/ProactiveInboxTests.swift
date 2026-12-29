@@ -85,8 +85,10 @@ import XCTest
       let draft = "Объясни условие"
       m.threads[original].draft = draft
       m.attach(Attachment(m.work[0]))
-      let bytes = try JSONEncoder().encode(m.threads[original])
-      m.threads[original] = try JSONDecoder().decode(Conversation.self, from: bytes)
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: url) }
+      try JSONEncoder().encode(m.threads[original]).write(to: url, options: .withoutOverwriting)
+      m.threads[original] = try JSONDecoder().decode(Conversation.self, from: Data(contentsOf: url))
       m.threads[original].attachments.removeLast()
       XCTAssertEqual(m.notice(for: m.threads[original]), row.discussion)
       m.threads[original].attachments.remove(at: removed)

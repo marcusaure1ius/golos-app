@@ -6,13 +6,22 @@ struct AutomationResult: View {
   let run: AutomationRun
   @State private var offers = [ProjectInsight]()
   @State private var error: String?
+  @State private var failedOffer: String?
   @State private var saving = false
   @State private var checking = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Button { owner.selectedRun = nil } label: {
-        GlyphLabel("К сценариям", systemImage: "arrow.left").padding(6).hover().padding(.leading, -6)
+      HStack(spacing: 18) {
+        if owner.runOrigin != nil {
+          Button { library.returnFromInboxRun(owner) } label: {
+            GlyphLabel("Ко входящим", systemImage: "arrow.left").padding(6).hover().padding(.leading, -6)
+          }.accessibilityIdentifier("automation.backToInbox")
+        }
+        Button { owner.selectedRun = nil } label: {
+          GlyphLabel("К сценариям", systemImage: owner.runOrigin == nil ? "arrow.left" : "checklist")
+            .padding(6).hover().padding(.leading, -6)
+        }
       }.buttonStyle(Press())
       Rule()
       Text(run.kind.title).font(.system(size: 19, weight: .semibold))
@@ -20,9 +29,11 @@ struct AutomationResult: View {
       if let key = run.meeting, let name = InsightScan.Inputs(owner).title(for: key) {
         Text(name).fontWeight(.medium).lineLimit(2)
       }
-      if let error { Text(error).foregroundStyle(UI.danger) }
-      if let report = run.report, run.delivered {
-        Text(report.summary(for: run.kind)).font(.system(size: 15, weight: .medium))
+      if let error, failedOffer == nil || !visibleOffers.contains(where: { $0.id == failedOffer }) {
+        Text(error).foregroundStyle(UI.danger)
+      }
+      if run.report != nil, run.delivered, run.reason == nil {
+        Text(run.resultSummary).font(.system(size: 15, weight: .medium))
           .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
       }
       if run.state == .review { review }
@@ -80,6 +91,7 @@ struct AutomationResult: View {
     }
     .task(id: run) {
       error = nil
+      failedOffer = nil
       offers = []
       library.inboxSettings.read.insert(.automation(project: owner.uid, run: run.id))
       guard run.state == .review else { return }
@@ -94,14 +106,19 @@ struct AutomationResult: View {
     }
   }
 
+  private var visibleOffers: [ProjectInsight] {
+    guard !checking, run.state == .review, owner.automation.rule(run.kind)?.mode == .active,
+          owner.insights?.matches(owner) == true else { return [] }
+    return offers.filter { !owner.hiddenFromAutomation($0.id) }
+  }
+
   @ViewBuilder private var review: some View {
     Rule()
     if checking { ProgressView().controlSize(.small) }
     else if owner.automation.rule(run.kind)?.mode == .paused {
       Text("Сценарий на паузе. Возобнови его, чтобы подтвердить предложения.").foregroundStyle(UI.muted)
     } else {
-      let valid = owner.insights?.matches(owner) == true
-      let available = valid ? offers.filter { !owner.hiddenFromAutomation($0.id) } : []
+      let available = visibleOffers
       if available.count < run.pending.count {
         Text("Некоторые предложения отложены или больше не актуальны. Доступные предложения показаны здесь.")
           .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
@@ -113,7 +130,7 @@ struct AutomationResult: View {
           ForEach(row.evidence.indices, id: \.self) { i in
             let proof = row.evidence[i]
             Button {
-              guard owner.canCite(row.links) else { report(InsightProblem.stale); return }
+              guard owner.canCite(row.links) else { report(InsightProblem.stale, row: row); return }
               library.visit(owner) { owner.settings = false; owner.view(proof.source) }
             } label: {
               InsightQuote(item: proof)
@@ -125,16 +142,18 @@ struct AutomationResult: View {
             Task {
               defer { saving = false }
               do { try await library.confirmInsight(row, runID: run.id) }
-              catch { report(error) }
+              catch { report(error, row: row) }
             }
           }.buttonStyle(Pill(primary: true)).disabled(saving).accessibilityIdentifier("automation.approve")
+          if failedOffer == row.id, let error { Text(error).foregroundStyle(UI.danger).fixedSize(horizontal: false, vertical: true) }
         }
         Rule()
       }
     }
   }
 
-  private func report(_ problem: Error) {
+  private func report(_ problem: Error, row: ProjectInsight? = nil) {
+    failedOffer = row?.id
     error = (problem as? InsightProblem ?? .unreadable).localizedDescription
   }
 }

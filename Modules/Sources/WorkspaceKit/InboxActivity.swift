@@ -139,12 +139,18 @@ extension Library {
     var folders = [InboxEntry]()
     for item in projects where !item.demo {
       if item.allowsAnalysis {
+        var meetingTitles = [String: String]()
+        if item.automation.runs.contains(where: { $0.meeting != nil }) {
+          for record in item.recordings { meetingTitles[Attachment(record).meetingToken] = record.name }
+          for manual in item.meetings { meetingTitles[Attachment(manual).meetingToken] = manual.name }
+        }
         for run in item.automation.runs where (run.delivered && run.state != .cancelled) || run.state == .stopped {
           let id = InboxID.automation(project: item.uid, run: run.id)
           let date = run.started.formatted(.dateTime.locale(Locale(identifier: "ru_RU")).day().month(.wide).hour().minute())
-          let summary = run.reason?.label ?? run.report?.summary ?? run.state.label
-          suggestions.append(InboxEntry(id: id, owner: item, title: run.kind.title + " · " + date,
-                                       text: summary, label: run.state == .stopped ? "Проверить запуск" : "Открыть результат", reference: nil))
+          let subject = run.meeting.flatMap { meetingTitles[$0] }
+          let title = [run.kind.title, subject, date].compactMap { $0 }.joined(separator: " · ")
+          suggestions.append(InboxEntry(id: id, owner: item, title: title,
+                                       text: run.resultSummary, label: run.state == .stopped ? "Проверить запуск" : "Открыть результат", reference: nil))
         }
       }
       if inboxSettings.suggestions != false, let scan = item.insights, scan.matches(item) {
@@ -234,12 +240,26 @@ extension Library {
     }
   }
 
+  func returnFromInboxRun(_ owner: Model) {
+    guard owner === m, let origin = owner.runOrigin, let run = owner.selectedRun else { return }
+    let entry = InboxID.automation(project: owner.uid, run: run)
+    owner.selectedRun = nil
+    owner.settings = false
+    if let index = projects.firstIndex(where: { $0.uid == origin }), index != active {
+      move(index, preservingScope: true)
+    }
+    inboxFocus = entry
+    m.inbox = true
+  }
+
   func openEntry(_ id: InboxID, discuss: Bool = false) {
     guard let entry = inboxEntries.first(where: { $0.id == id }) else { return }
     if case .automation(_, let run) = id, let project = entry.owner {
       inboxSettings.read.insert(id)
+      let origin = m.uid
       visit(project) {
         project.selectedRun = run
+        project.runOrigin = origin
         project.browse(.preferences(.automations))
       }
       return

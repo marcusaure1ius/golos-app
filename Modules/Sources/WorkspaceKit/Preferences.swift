@@ -35,6 +35,7 @@ public enum PreferencePage: String, CaseIterable {
 }
 
 struct Preferences: View {
+  @Environment(Library.self) private var library
   @Environment(\.recordContent) var records
   @Environment(Model.self) var m
   @Environment(Layers.self) var layers
@@ -45,7 +46,10 @@ struct Preferences: View {
   var body: some View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 0) {
-        Button { m.settings = false } label: {
+        Button {
+          if m.runOrigin != nil && page == .automations { library.returnFromInboxRun(m) }
+          else { m.settings = false }
+        } label: {
           GlyphLabel("Вернуться в приложение", systemImage: "arrow.left")
             .frame(maxWidth: .infinity, alignment: .leading).padding(8).hover()
         }.padding(.horizontal, 8).padding(.top, 43)

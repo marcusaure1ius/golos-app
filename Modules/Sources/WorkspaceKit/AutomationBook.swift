@@ -190,6 +190,32 @@ struct AutomationRun: Identifiable, Equatable, Codable, Sendable {
   var terminal: Bool { state == .done || state == .cancelled }
   var delivered: Bool { completed.contains(.deliver) }
   var meeting: String? { kind == .meeting ? event : nil }
+  /// A run describes a past observation. The current task count belongs to
+  /// the board. Show decisions separately so a created card is never reported
+  /// as a new missing task after approval.
+  var resultSummary: String {
+    if let reason { return reason.label }
+    guard let report, delivered else { return state.label }
+    var lines: [String] = []
+    if kind == .daily || receipts.isEmpty {
+      lines.append("На момент проверки\n" + report.summary(for: kind))
+    } else if report.limited {
+      lines.append("Проверена только часть материалов.")
+    }
+    if !receipts.isEmpty {
+      let cards = receipts.filter { $0.created != nil }.count
+      let resolved = receipts.filter { $0.approved && $0.created == nil }.count
+      let skipped = receipts.filter { !$0.approved }.count
+      var status: [String] = []
+      if cards > 0 { status.append("Создано задач — \(cards)") }
+      if resolved > 0 { status.append("Проверено расхождений — \(resolved)") }
+      if skipped > 0 { status.append("Пропущено — \(skipped)") }
+      if !pending.isEmpty { status.append("Осталось проверить — \(pending.count)") }
+      lines.append(status.joined(separator: " · "))
+    }
+    return lines.joined(separator: "\n")
+  }
+
   mutating func stop(_ reason: Reason) {
     self.reason = reason
     stops.append(reason)

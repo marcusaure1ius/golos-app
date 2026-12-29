@@ -170,7 +170,8 @@ struct Conversation: Identifiable, Codable {
   var automation = AutomationBook() { didSet { save?() } }
   var runningAutomation = false
   var automationError: InsightProblem?
-  var selectedRun: UUID?
+  var runOrigin: UUID?
+  var selectedRun: UUID? { didSet { if selectedRun != oldValue { runOrigin = nil } } }
   var insights: InsightScan?
   var scanningInsights = false
   var validatingNotice = false
@@ -259,7 +260,9 @@ struct Conversation: Identifiable, Codable {
   var compact = false
   var search = false
   var preference: PreferencePage = .general
-  var settings = false
+  var settings = false {
+    didSet { if !settings && runOrigin != nil { selectedRun = nil } }
+  }
   var materialNavigation = WorkspaceNavigation()
   var materialRevision = 0
   var wasLinked = false

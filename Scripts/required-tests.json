@@ -398,6 +398,7 @@
         "testWithdrawnDecisionCannotReturnThroughFallbackButOriginalMeetingIsStillReadable"
       ],
       "WorkspaceKitTests.AutomationFlowTests": [
+        "testMeetingResultIsNotCurrentTaskCountAndPreservesBothSearchScopes",
         "testPreviewJournalRestoresActiveAndArchivedProjectsWithoutInventingDecisions",
         "testSilentChoicesStayOutOfAutomationBeforeAndDuringDelivery",
         "testSnoozingAfterDeliveryHidesTheSuggestionUntilItIsDueAgain",

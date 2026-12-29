@@ -176,7 +176,7 @@ extension Library {
   }
   func visit(_ owner: Model, perform: () -> Void) {
     guard let index = projects.firstIndex(where: { $0 === owner }) else { return }
-    if owner !== m { move(index) }
+    if owner !== m { move(index, preservingScope: true) }
     owner.inbox = false
     perform()
   }
@@ -195,38 +195,65 @@ struct Inbox: View {
           Icon("sidebar.left", "Показать меню") { m.sidebar() }
         }
         Icon("chevron.left", "Вернуться в чат") { m.inbox = false }
-        Text("Входящие").fontWeight(.medium)
-        Spacer()
-        if !archived, library.unread > 0 {
-          Button("Прочитать все") { library.readAll() }.padding(7).hover()
-        }
-        Button(archived ? "Входящие" : "Архив") { deferred = false; archived.toggle() }.padding(7).hover()
-        Icon("sidebar.right", m.right ? "Скрыть панель" : "Показать панель") { m.toggleRight() }
-      }.bar()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          Text("Все проекты").font(.system(size: 13)).foregroundStyle(UI.muted)
-          let waiting = library.allInboxEntries.filter { (library.inboxSettings.snoozed?[$0.id] ?? .distantPast) > library.inboxTime }
-          InboxHeading(archived: archived, deferred: $deferred, count: waiting.count)
-          let rows = deferred ? waiting : library.inboxEntries.filter { library.inboxSettings.archived.contains($0.id) == archived }
-          if rows.isEmpty && deferred {
-            Text("Нет отложенных предложений.").foregroundStyle(UI.muted)
-          } else if rows.isEmpty && !library.projects.contains(where: { project in project.letters.contains { $0.dismissed == archived } }) {
-            Text(archived ? "Архив пуст" : "Новых сообщений нет.").foregroundStyle(UI.muted)
-            if !archived {
-              Button("Настроить уведомления") { m.browse(.preferences(.notifications)) }
-                .foregroundStyle(UI.blue).padding(.horizontal, 6).padding(.vertical, 4).hover().padding(.leading, -6)
+        Text("Входящие").fontWeight(.medium).fixedSize()
+        Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+          HStack {
+            if !archived, library.unread > 0 {
+              Button("Прочитать все") { library.readAll() }.padding(7).hover()
+            }
+            Button(archived ? "Входящие" : "Архив") { deferred = false; archived.toggle() }.padding(7).hover()
+          }.fixedSize()
+          HStack(spacing: 4) {
+            if !archived, library.unread > 0 {
+              Icon("checkmark.circle", "Прочитать все") { library.readAll() }
+            }
+            Icon(archived ? "tray" : "archivebox", archived ? "Входящие" : "Архив") {
+              deferred = false
+              archived.toggle()
             }
           }
-          ForEach(rows) { entry in
-            Rule()
-            InboxRow(entry: entry, archived: archived, deferred: deferred)
-          }
-          if !deferred {
-            ForEach(library.projects, id: \.uid) { project in messages(project) }
-          }
-        }.frame(maxWidth: 736, alignment: .leading).padding(25).frame(maxWidth: .infinity)
+        }
+        Icon("sidebar.right", m.right ? "Скрыть панель" : "Показать панель") { m.toggleRight() }
+      }.bar()
+      ScrollViewReader { proxy in
+        entries.task {
+          guard let target = library.inboxFocus else { return }
+          archived = library.inboxSettings.archived.contains(target)
+          deferred = false
+          await Task.yield()
+          guard !Task.isCancelled, library.inboxFocus == target else { return }
+          proxy.scrollTo(target, anchor: .center)
+          library.inboxFocus = nil
+        }
       }
+    }
+  }
+
+  private var entries: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        Text("Все проекты").font(.system(size: 13)).foregroundStyle(UI.muted)
+        let waiting = library.allInboxEntries.filter { (library.inboxSettings.snoozed?[$0.id] ?? .distantPast) > library.inboxTime }
+        InboxHeading(archived: archived, deferred: $deferred, count: waiting.count)
+        let rows = deferred ? waiting : library.inboxEntries.filter { library.inboxSettings.archived.contains($0.id) == archived }
+        if rows.isEmpty && deferred {
+          Text("Нет отложенных предложений.").foregroundStyle(UI.muted)
+        } else if rows.isEmpty && !library.projects.contains(where: { project in project.letters.contains { $0.dismissed == archived } }) {
+          Text(archived ? "Архив пуст" : "Новых сообщений нет.").foregroundStyle(UI.muted)
+          if !archived {
+            Button("Настроить уведомления") { m.browse(.preferences(.notifications)) }
+              .foregroundStyle(UI.blue).padding(.horizontal, 6).padding(.vertical, 4).hover().padding(.leading, -6)
+          }
+        }
+        ForEach(rows) { entry in
+          Rule()
+          InboxRow(entry: entry, archived: archived, deferred: deferred).id(entry.id)
+        }
+        if !deferred {
+          ForEach(library.projects, id: \.uid) { project in messages(project) }
+        }
+      }.frame(maxWidth: 736, alignment: .leading).padding(25).frame(maxWidth: .infinity)
     }
   }
   private func messages(_ m: Model) -> some View {
