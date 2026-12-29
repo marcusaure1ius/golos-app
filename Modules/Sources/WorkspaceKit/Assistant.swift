@@ -15,6 +15,28 @@ struct Turn {
 }
 
 extension Model {
+  var briefMenuTitle: String {
+    switch scope {
+    case "Только задачи": "Сводка по задачам"
+    case "Только встреча": "Сводка по встрече"
+    default: "Сводка проекта"
+    }
+  }
+
+  func startProjectBrief() {
+    guard !validatingNotice, !importing else { return }
+    if scope == "Только встреча", !meetings.contains(where: { $0.id == scopeMeeting }) {
+      warning = "Сначала выбери встречу в области поиска."
+      return
+    }
+    newChat()
+    threads[current].draft = "Дай сводку по проекту"
+    threads[current].replyMode = .local
+    // The project menu may narrow a cross-project query for one turn.
+    // Never overwrite a saved scope or discard an explicit meeting.
+    sendVerified(using: .local, projectBrief: true)
+  }
+
   func send(using override: ReplyMode? = nil) {
     guard !validatingNotice else { return }
     let thread = threads[current]
@@ -40,7 +62,8 @@ extension Model {
     }
   }
 
-  private func sendVerified(using override: ReplyMode?) {
+  private func sendVerified(using override: ReplyMode?, projectBrief: Bool = false) {
+    let scope = projectBrief && self.scope == "Все проекты" ? "Весь проект" : self.scope
     let i = current
     let thread = threads[i]
     let question = thread.draft.clean

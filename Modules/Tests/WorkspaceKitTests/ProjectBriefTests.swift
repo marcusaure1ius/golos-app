@@ -5,6 +5,40 @@ import XCTest
 /// Go through a real turn. The server-facing fixture contains a second owner's
 /// valid-looking evidence, deliberately using the same title and paragraph id.
 @MainActor final class ProjectBriefTests: XCTestCase {
+  func testMenuBriefNeverWidensTheChosenScopeOrMutatesFollowingQuestions() async throws {
+    let f = AgentFixture()
+    f.m.scope = "Только задачи"
+    f.m.threads[f.m.current].draft = "Сохранить отдельно"
+    f.m.startProjectBrief()
+    let id = try XCTUnwrap(f.m.threads[f.m.current].messages.last?.id)
+    await f.m.answerTasks[id]?.value
+    XCTAssertEqual(f.m.defaultScope, "Только задачи")
+    XCTAssertEqual(f.m.scope, "Только задачи")
+    XCTAssertEqual(f.message.responseScope, "Только задачи")
+    XCTAssertFalse(f.message.citations.isEmpty)
+    XCTAssertTrue(f.message.citations.allSatisfy { $0.taskID != nil })
+    XCTAssertEqual(f.m.threads.first?.draft, "Сохранить отдельно")
+    f.m.scopeMeeting = f.m.meetings[1].id
+    f.m.scope = "Только встреча"
+    f.m.startProjectBrief()
+    let next = try XCTUnwrap(f.m.threads[f.m.current].messages.last?.id)
+    await f.m.answerTasks[next]?.value
+    XCTAssertEqual(f.m.scopeMeeting, f.m.meetings[1].id)
+    XCTAssertEqual(f.m.defaultScope, "Только задачи")
+    XCTAssertEqual(f.m.scope, "Только встреча")
+    XCTAssertEqual(Set(f.message.citations.compactMap(\.meetingID)), [f.m.meetings[1].id])
+    XCTAssertTrue(f.message.citations.allSatisfy { $0.meetingID != nil })
+    f.m.scope = "Все проекты"
+    f.m.startProjectBrief()
+    let last = try XCTUnwrap(f.m.threads[f.m.current].messages.last?.id)
+    await f.m.answerTasks[last]?.value
+    XCTAssertEqual(f.m.defaultScope, "Только задачи")
+    XCTAssertEqual(f.m.scope, "Все проекты")
+    XCTAssertEqual(f.message.responseScope, "Весь проект")
+    XCTAssertNil(f.message.status)
+    XCTAssertFalse(f.message.answer.contains("ЧУЖОЙ"))
+  }
+
   func testSameQuestionInThreeScopesDoesNotCarryEarlierEvidence() async throws {
     let f = AgentFixture()
     let question = "Дай сводку по проекту"

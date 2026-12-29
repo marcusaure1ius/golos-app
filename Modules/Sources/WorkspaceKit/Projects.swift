@@ -77,13 +77,9 @@ struct ProjectRow: View {
                 p.selectedRun = nil
                 p.browse(.preferences(.automations))
               }
-              OptionRow("list.bullet", "Сводка проекта") {
+              OptionRow("list.bullet", p.briefMenuTitle) {
                 library.move(index)
-                p.newChat()
-                p.threads[p.current].draft = "Дай сводку по проекту"
-                p.threads[p.current].replyMode = .local
-                p.scope = "Весь проект"
-                p.send(using: .local)
+                p.startProjectBrief()
               }
             }
             OptionRow("pencil", "Переименовать проект") {

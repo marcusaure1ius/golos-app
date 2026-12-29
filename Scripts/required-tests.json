@@ -431,6 +431,7 @@
         "testIdenticalNamesDifferentRevisionsRequireBothLinksAndClarification"
       ],
       "WorkspaceKitTests.ProactiveInboxTests": [
+        "testDiscussAfterSendingReturnsToTheOriginalMessageWithoutReplacingAnotherDraft",
         "testChangedMeetingRevocationAndWriteConflictBlockCreation",
         "testRevokedMemoryCannotBeDiscussedOrSentFromExistingDraft",
         "testSameNamesCrossProjectCountExcerptsAndDiscussRetainsBothOriginalSources",
@@ -439,6 +440,7 @@
         "testWithdrawnPassagesAndForeignMemoryCannotBeUsedEvenIfTheTextStillMatches"
       ],
       "WorkspaceKitTests.ProjectBriefTests": [
+        "testMenuBriefNeverWidensTheChosenScopeOrMutatesFollowingQuestions",
         "testExplicitParagraphOutranksProjectFactsAndNeverRestoresWithdrawnText",
         "testLongContextIsBoundedAndCitationsComeFromCurrentUserSelection",
         "testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict",

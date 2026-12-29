@@ -71,6 +71,36 @@ import XCTest
     XCTAssertEqual(l.unread, 2)
   }
 
+  func testDiscussAfterSendingReturnsToTheOriginalMessageWithoutReplacingAnotherDraft() async throws {
+    let l = workspace()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    seed(m)
+    await l.refreshInsights(at: now, force: true)
+    let row = try missing(l)
+    try await l.discussInsight(row)
+    let original = m.current
+    m.threads[original].draft = "Что обещала Лена?"
+    m.send(using: .local)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while m.validatingNotice && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    let message = try XCTUnwrap(m.threads[original].messages.first)
+    await m.answerTasks[message.id]?.value
+    XCTAssertEqual(message.notice, row.discussion)
+    m.threads[original].draft = "Дальше по теме"
+    m.newChat()
+    let next = m.current
+    m.threads[next].draft = "Другая тема"
+    let count = m.threads.count
+    try await l.discussInsight(row)
+    XCTAssertEqual(m.current, original)
+    XCTAssertEqual(m.focusedAnswer, message.id)
+    XCTAssertEqual(m.threads.count, count)
+    XCTAssertEqual(m.threads[original].draft, "Дальше по теме")
+    XCTAssertTrue(m.threads[original].attachments.isEmpty)
+    XCTAssertEqual(m.threads[next].draft, "Другая тема")
+  }
+
   func testSnoozeDeclineReindexAndRestartDoNotResurfaceDismissedAdvice() async throws {
     let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

@@ -63,9 +63,16 @@ extension Library {
     visit(project) {
       if let index = project.threads.firstIndex(where: { $0.alertID == id && $0.alertText == row.discussion }) {
         project.show(index)
-      } else {
-        project.newChat()
+        return
       }
+      for (index, thread) in project.threads.enumerated() {
+        if let sent = thread.messages.last(where: { $0.alertID == id && $0.notice == row.discussion }) {
+          project.show(index)
+          project.focusedAnswer = sent.id
+          return
+        }
+      }
+      project.newChat()
       for link in row.links { project.attach(link) }
       project.threads[project.current].alertText = row.discussion
       project.threads[project.current].alertID = id
