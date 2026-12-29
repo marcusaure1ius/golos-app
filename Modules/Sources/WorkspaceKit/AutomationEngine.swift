@@ -94,7 +94,7 @@ extension Model {
     try updateBook { book in
       guard let i = book.runs.firstIndex(where: { $0.id == id && $0.state == .stopped }),
             book.rule(book.runs[i].kind)?.mode == .active else { throw InsightProblem.stale }
-      if book.runs[i].reason == .changed {
+      if book.runs[i].reason == .changed || book.runs[i].report?.needsComparison == true {
         // Explicitly start a fresh comparison after invalidation. A retry
         // of an unchanged delivery must never run the comparison twice.
         book.runs[i].completed.removeAll { $0 == .compare }
@@ -207,7 +207,7 @@ extension Model {
               next.inputDigest = try scan.inputs.digest(access: scan.accessRevision, memory: scan.memoryRevision)
             case .deliver:
               try await validateAutomationInputs(current)
-              guard var report = current.report else { throw InsightProblem.stale }
+              guard var report = current.report, !report.needsComparison else { throw InsightProblem.stale }
               report.omit(hiddenFromAutomation)
               next.report = report
               next.state = report.choices.isEmpty ? .done : .review

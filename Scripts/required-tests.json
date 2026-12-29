@@ -385,6 +385,7 @@
         "testWithdrawnDecisionCannotReturnThroughFallbackButOriginalMeetingIsStillReadable"
       ],
       "WorkspaceKitTests.AutomationFlowTests": [
+        "testPreviewJournalRestoresActiveAndArchivedProjectsWithoutInventingDecisions",
         "testSilentChoicesStayOutOfAutomationBeforeAndDuringDelivery",
         "testSnoozingAfterDeliveryHidesTheSuggestionUntilItIsDueAgain",
         "testPartialRecordingCatalogCanBeRetriedForTheSameMeeting",

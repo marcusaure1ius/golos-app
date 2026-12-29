@@ -50,9 +50,41 @@ struct AutomationReport: Codable, Equatable, Sendable {
     let conflict: Bool
   }
   private(set) var candidates: [Candidate]
-  var missing: Int { candidates.count - conflicts }
-  var conflicts: Int { candidates.filter(\.conflict).count }
-  var choices: [String] { candidates.map(\.choice) }
+  // The first preview recorded totals and approval hashes, without the
+  // per-insight keys. Keep that history intact. Never guess an ID from the
+  // order of the choices or allow an incomplete comparison to send it.
+  private struct Previous: Codable, Equatable, Sendable {
+    let choices: [String]
+    let missing: Int
+    let conflicts: Int
+  }
+  private var previous: Previous?
+  var needsComparison: Bool { previous != nil }
+  var missing: Int { previous?.missing ?? (candidates.count - conflicts) }
+  var conflicts: Int { previous?.conflicts ?? candidates.filter(\.conflict).count }
+  var choices: [String] { previous?.choices ?? candidates.map(\.choice) }
+
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    open = try fields.decode(Int.self, forKey: .open)
+    done = try fields.decode(Int.self, forKey: .done)
+    overdue = try fields.decode(Int.self, forKey: .overdue)
+    limited = try fields.decode(Bool.self, forKey: .limited)
+    if fields.contains(.candidates) {
+      candidates = try fields.decode([Candidate].self, forKey: .candidates)
+      previous = try fields.decodeIfPresent(Previous.self, forKey: .previous)
+    } else {
+      candidates = []
+      previous = try Previous(from: decoder)
+    }
+    if let previous {
+      guard candidates.isEmpty, previous.conflicts >= 0,
+            previous.conflicts <= previous.choices.count,
+            previous.missing == previous.choices.count - previous.conflicts else {
+        throw DecodingError.dataCorruptedError(forKey: .previous, in: fields, debugDescription: "Invalid report totals")
+      }
+    }
+  }
 
   mutating func omit(_ hidden: (String) -> Bool) {
     candidates.removeAll { hidden($0.key) }

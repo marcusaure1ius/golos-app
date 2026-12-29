@@ -24,6 +24,57 @@ import XCTest
     try await m.enableAutomation(preview, at: now)
   }
 
+  func testPreviewJournalRestoresActiveAndArchivedProjectsWithoutInventingDecisions() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appending(path: "snapshot.json")
+    let l = setup()
+    defer { l.pending?.cancel() }
+    try await enable(l.m)
+    l.m.meetings.append(entry)
+    await l.m.processAutomations(at: now.addingTimeInterval(3))
+    let run = try XCTUnwrap(l.m.automation.runs.first)
+    XCTAssertEqual(run.state, .review)
+    // Persisted schema before per-candidate snooze checks. Use the former
+    // wire payload, not a round trip of the new Swift implementation.
+    var active = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ProjectData(l.m))) as? [String: Any])
+    var book = try XCTUnwrap(active["automation"] as? [String: Any])
+    var rows = try XCTUnwrap(book["runs"] as? [[String: Any]])
+    rows[0]["report"] = ["open": 5, "done": 1, "overdue": 2, "limited": true,
+                         "missing": 1, "conflicts": 1, "choices": ["old-A", "old-B"]] as [String: Any]
+    book["runs"] = rows
+    active["automation"] = book
+    var archived = active
+    let other = UUID()
+    archived["uid"] = other.uuidString
+    rows[0]["project"] = other.uuidString
+    rows[0]["id"] = UUID().uuidString
+    book["runs"] = rows
+    archived["automation"] = book
+    let bytes = try JSONSerialization.data(withJSONObject: ["projects": [active], "active": 0, "archived": [archived]])
+    try bytes.write(to: url)
+    for _ in 0..<2 {
+      let migrated = Library(location: url)
+      defer { migrated.pending?.cancel() }
+      XCTAssertFalse(migrated.blocked)
+      XCTAssertEqual(migrated.m.uid, run.project)
+      XCTAssertEqual(migrated.archived.first?.uid, other)
+      for model in migrated.projects + migrated.archived {
+        let restored = try XCTUnwrap(model.automation.runs.first)
+        XCTAssertEqual(restored.state, .review)
+        XCTAssertTrue(restored.receipts.isEmpty)
+        XCTAssertEqual(restored.pending, ["old-A", "old-B"])
+        XCTAssertEqual(restored.report?.missing, 1)
+        XCTAssertEqual(restored.report?.conflicts, 1)
+        XCTAssertEqual(restored.report?.limited, true)
+        XCTAssertEqual(restored.report?.overdue, 2)
+        XCTAssertEqual(model.work.map(\.id), [7])
+      }
+      XCTAssertTrue(migrated.persist())
+    }
+  }
+
   func testSilentChoicesStayOutOfAutomationBeforeAndDuringDelivery() async throws {
     for duringDelivery in [false, true] {
       let l = setup()
