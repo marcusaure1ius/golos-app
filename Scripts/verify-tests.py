@@ -15,6 +15,37 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def verify_argument_cases(log):
+    # A green test method with one missing combination is still a regression.
+    # Check the actual calls, independently of the argument arrays in Swift.
+    required = {
+        "aMeetingEditedTwiceDuringNavigationCanOnlyResumeAgainstTheCurrentHead": {
+            f"retracted → {r}, deadline → {d}" for r in ("true", "false") for d in ("true", "false")
+        },
+        "legacy257CanRecoverByExplicitManualRetirementsWithoutDiscardingHistory": {
+            'mode → "correction"', 'mode → "retraction"'
+        },
+        "errorsAndInsufficientEvidenceHaveExplicitStateAndRetryPreparesNewConsent": {
+            f'type → "{t}"' for t in ("noKey", "network", "invalid", "invented", "empty", "insufficient")
+        },
+        "finalTransportGateRejectsChangesAfterConsent": {
+            f'change → "{c}"' for c in ("policy", "policyABA", "owners", "ownersABA", "revision",
+                                       "deleted", "file", "recreate", "model", "modelABA")
+        },
+        "durableQueueFenceRejectsLateTransportWithoutRelyingOnTaskCancellation": {
+            f'kind → "{k}"' for k in ("cancel", "newRun", "modelABA", "ownerABA", "policyABA",
+                                     "revision", "sourceABA", "parentManual")
+        },
+    }
+    for name, cases in required.items():
+        starts = re.findall(rf"(?m)^◇ Test case passing \d+ arguments? (.+?) to {name}\(.*\) started\.$", log)
+        counts = re.findall(rf"(?m)^✔ Test {name}\(.*\) with (\d+) test cases passed after ", log)
+        missing = cases - set(starts)
+        require(not missing, name + " · пропущены условия " + ", ".join(sorted(missing)))
+        require(counts == [str(len(starts))] and len(set(starts)) == len(starts),
+                name + " · неполные или повторные варианты проверки.")
+
+
 def verified(profile, raw):
     manifest = REQUIRED["modules" if profile == "modules" else "host"]
     log = re.sub(r"\x1b\[[0-9;]*m", "", raw).replace("\u200b", "")
@@ -61,6 +92,7 @@ def verified(profile, raw):
             require(not missing, suite + " · отсутствуют " + ", ".join(sorted(missing)))
             require(len(passed) >= floor, f"Сократился набор {suite} · {len(passed)} из {floor}.")
             count += len(passed)
+        verify_argument_cases(log)
         known = [line for line in log.splitlines() if " recorded a known issue" in line]
         require(len(known) == 12 and all("SQLiteFixtureScope.swift:" in line for line in known),
                 "Изменились отрицательные проверки обработки ошибок SQLite.")
@@ -87,7 +119,12 @@ def main():
         log.replace("WorkspaceKitTests.DocumentHighlightTests", "WorkspaceKitTests.UnrelatedTests"),
         log.replace("aSingleCompleteInstallationIsUsedWithoutCopyingOrMixing", "differentPassingTest")
     ] if is_module else [
-        log.replace("unchangedEditCannotCreateAnotherVersionOrManualPriority", "unrelatedCheck")
+        log.replace("unchangedEditCannotCreateAnotherVersionOrManualPriority", "unrelatedCheck"),
+        log.replace("retracted → true, deadline → true", "retracted → false, deadline → true"),
+        log.replace('change → "ownersABA"', 'change → "owners"'),
+        log.replace('kind → "policyABA"', 'kind → "modelABA"'),
+        log.replace('mode → "retraction"', 'mode → "correction"'),
+        log.replace('type → "noKey"', 'type → "network"')
     ]
     for broken in controls + ["✔ Test run with 1 test in 1 suite passed after 0.01 seconds.\n** TEST SUCCEEDED **",
                    log.replace(target, "unexpectedReplacement"),
