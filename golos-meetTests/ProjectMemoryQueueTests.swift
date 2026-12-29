@@ -145,9 +145,17 @@ private actor QueueDeadlineClock {
         try await f.meeting("mixed", count: 25, owners: [p])
         await f.worker.start(); await f.worker.waitUntilIdle()
         let job = try await f.job("mixed")
-        let saved = try await f.base.history.history(projectID: p).entries.map(\.event.id)
+        // The first 12 fragments have no evidence. Every single one of the
+        // remaining 12 + 1 must survive, including the last partial batch.
+        let events = try await f.base.history.history(projectID: p).entries.map(\.event)
+        let saved = events.map(\.id)
         #expect(job.completeCoverage && job.state == .insufficient)
-        #expect(!saved.isEmpty && saved.count < 25)
+        #expect(f.base.spy.calls == 3 && events.count == 13 && Set(saved).count == 13)
+        #expect(Set(events.flatMap(\.evidenceChunkIDs)).count == 13)
+        for index in 12..<25 {
+            let expected = "Релиз mixed_MARKER_\(index)"
+            #expect(events.filter { $0.statement.text.hasSuffix(expected) }.count == 1)
+        }
         #expect(job.message.contains("сохранены"))
         let calls = f.base.spy.calls
         await f.worker.stop()

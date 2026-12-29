@@ -3,6 +3,36 @@ import AppKit
 import XCTest
 @testable import WorkspaceKit
 final class Regression: XCTestCase {
+  func testConstrainedMenuCanReachEveryRowInBothDirections() {
+    // Independently count which entire 27-pt rows can be seen between the
+    // two controls (including their 4-pt fades), without using a trackpad.
+    for height: CGFloat in [76, 121, 199, 210, 351, 570] {
+      for down in [true, false] {
+        let count = 18
+        let content = CGFloat(count * 27)
+        var offset: CGFloat = down ? 0 : max(0, content - height)
+        var seen = Set<Int>()
+        for _ in 0..<100 {
+          let view = ComposerMenuViewport(top: offset, height: height, content: content)
+          let lower = offset + (view.above ? 20 : 0)
+          let upper = offset + height - (view.below ? 20 : 0)
+          for index in 0..<count where CGFloat(index * 27) >= lower && CGFloat((index + 1) * 27) <= upper {
+            seen.insert(index)
+          }
+          let next = view.page(down: down)
+          if !(down ? view.below : view.above) {
+            XCTAssertEqual(next, offset)
+            break
+          }
+          XCTAssertTrue(down ? next > offset : next < offset)
+          offset = next
+        }
+        XCTAssertEqual(seen, Set(0..<count))
+        XCTAssertEqual(offset, down ? max(0, content - height) : 0)
+      }
+    }
+  }
+
   @MainActor func testComposerMenusLeaveTheUnsentDraftVisible() {
     let layers = Layers()
     let window = CGSize(width: 960, height: 635)

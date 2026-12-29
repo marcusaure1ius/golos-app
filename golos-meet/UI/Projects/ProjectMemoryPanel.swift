@@ -171,7 +171,7 @@ struct ProjectMemoryPanel: View {
                     }
                 }.frame(maxWidth: .infinity).padding(.vertical, 42)
             }
-            if model.queue.jobs.contains(where:{ $0.state == .insufficient }) { status("Некоторые материалы требуют проверки", "Для части фрагментов не хватило подтверждений. Подробности есть в очереди.") }
+            if model.queue.jobs.contains(where:{ $0.state == .insufficient }) { status("Некоторые материалы требуют проверки", "Для части фрагментов не хватило подтверждений. Подробности на вкладке «Обработка».") }
             if model.headsLimited { status("В обзоре 50 записей", "Ранние записи доступны в истории.") }
             if model.queue.jobs.contains(where:{ !$0.completeCoverage }) || model.queue.backpressured {
                 status("Часть материалов ещё не обработана", "Обзор может быть неполным.")

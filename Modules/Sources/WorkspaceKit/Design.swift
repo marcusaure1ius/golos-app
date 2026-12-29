@@ -152,38 +152,70 @@ struct ComposerBounds: PreferenceKey {
   }
 }
 
+/// Keep one full menu row in common between pages, even between two scroll controls.
+struct ComposerMenuViewport: Equatable {
+  let top: CGFloat
+  let height: CGFloat
+  let content: CGFloat
+
+  static let control: CGFloat = 16
+  static let fade: CGFloat = 4
+  var maximum: CGFloat { max(0, content - height) }
+  var above: Bool { top > 0.5 }
+  var below: Bool { top + 0.5 < maximum }
+  func page(down: Bool) -> CGFloat {
+    let stride = max(1, height - 2 * (Self.control + Self.fade) - 27)
+    return min(maximum, max(0, top + (down ? stride : -stride)))
+  }
+}
+
 private struct ScrollingComposerMenu: View {
   let menu: AnyView
   let height: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var position = ScrollPosition(edge: .top)
+  @State private var viewport = ComposerMenuViewport(top: 0, height: 0, content: 1)
 
-  private struct Edges: Equatable {
-    var above = false
-    var below = true
+  private func scrollControl(down: Bool) -> some View {
+    Button {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+        position.scrollTo(y: viewport.page(down: down))
+      }
+    } label: {
+      Glyph("chevron.down", 12).rotationEffect(.degrees(down ? 0 : 180))
+        .foregroundStyle(UI.muted)
+        .frame(maxWidth: .infinity).frame(height: ComposerMenuViewport.control)
+        .contentShape(Rectangle()).hover(false, 6)
+    }
+    .buttonStyle(Press())
+    .accessibilityLabel(down ? "Прокрутить меню вниз" : "Прокрутить меню вверх")
   }
 
-  @State private var edges = Edges()
   var body: some View {
     ScrollView {
       menu.controlSize(.small).fixedSize(horizontal: false, vertical: true)
     }
     .fixedSize(horizontal: true, vertical: false).frame(height: height)
-    .onScrollGeometryChange(for: Edges.self) { geometry in
-      Edges(above: geometry.visibleRect.minY > 1,
-            below: geometry.visibleRect.maxY + 1 < geometry.contentSize.height)
-    } action: { _, newValue in edges = newValue }
+    .scrollPosition($position)
+    .onScrollGeometryChange(for: ComposerMenuViewport.self) { geometry in
+      .init(top: geometry.visibleRect.minY, height: geometry.containerSize.height,
+            content: geometry.contentSize.height)
+    } action: { _, newValue in viewport = newValue }
     .mask {
       VStack(spacing: 0) {
-        if edges.above {
-          LinearGradient(colors: [.clear, .clear, .black], startPoint: .top, endPoint: .bottom)
-            .frame(height: 14)
+        if viewport.above {
+          Color.clear.frame(height: ComposerMenuViewport.control)
+          LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: ComposerMenuViewport.fade)
         }
         Color.black
-        if edges.below {
-          LinearGradient(colors: [.black, .clear, .clear], startPoint: .top, endPoint: .bottom)
-            .frame(height: 14)
+        if viewport.below {
+          LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: ComposerMenuViewport.fade)
+          Color.clear.frame(height: ComposerMenuViewport.control)
         }
       }
     }
+    .overlay(alignment: .top) { if viewport.above { scrollControl(down: false) } }
+    .overlay(alignment: .bottom) { if viewport.below { scrollControl(down: true) } }
   }
 }
 

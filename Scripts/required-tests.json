@@ -764,6 +764,7 @@
         "testPreciseCueAndMembershipAreCheckedAgainForEveryTap"
       ],
       "WorkspaceKitTests.Regression": [
+        "testConstrainedMenuCanReachEveryRowInBothDirections",
         "testComposerMenusLeaveTheUnsentDraftVisible",
         "testUnifiedFlows",
         "testWorkspace"
