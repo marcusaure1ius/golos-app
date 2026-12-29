@@ -154,9 +154,12 @@ extension AgentRun {
       return
     }
     if explicit, let memory {
-      for fact in memory.current {
+      // An explicit selection asks for its actual passage. Only a deliberate
+      // correction can supersede that passage, never an inferred summary.
+      for fact in memory.current where fact.manual {
         guard let links = model.verifiedLinks(for: fact),
-              links.allSatisfy({ $0.identity == link.identity }) else { continue }
+              links.allSatisfy({ $0.identity == link.identity &&
+                (link.segmentKey == nil || $0.segmentKey == link.segmentKey) }) else { continue }
         brief.row(fact.kind.label, link.name + " — " + fact.presentation, links)
         return
       }
@@ -167,6 +170,7 @@ extension AgentRun {
         let parts = try await knowledge.read(scope.project, doc)
         try check()
         if let part = parts.first(where: { chunk in
+          (link.segmentKey == nil || chunk.id == link.segmentKey) &&
           !withdrawn.contains { $0.covers(Attachment(doc, passage: chunk)) }
         }) {
           brief.row("Документ", doc.title + " — " + part.text, [Attachment(doc, passage: part)])
@@ -181,7 +185,9 @@ extension AgentRun {
         let read = try await model.readTranscript(entry)
         try check()
         if let line = read.lines.first(where: { line in
-          !withdrawn.contains { $0.covers(Attachment(entry, line: line, revision: read.revision)) }
+          let source = Attachment(entry, line: line, revision: read.revision)
+          return (link.segmentKey == nil || link.segmentKey == source.segmentKey) &&
+            !withdrawn.contains { $0.covers(source) }
         }) {
           let ref = Attachment(entry, line: line, revision: read.revision)
           let part = AgentLine(text: line.text, date: entry.date, source: ref, speaker: line.speaker)

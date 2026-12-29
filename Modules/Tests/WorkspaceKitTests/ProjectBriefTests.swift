@@ -59,6 +59,19 @@ import XCTest
     XCTAssertEqual(f.calls, 2)
   }
 
+  func testExplicitParagraphOutranksProjectFactsAndNeverRestoresWithdrawnText() async throws {
+    let f = AgentFixture()
+    f.connect(corrected: true)
+    let passage = WorkspacePassage(id: "p3", location: "Стр. 3", text: "Другая страница")
+    try await f.send("Что известно о проекте?", selected: [Attachment(f.doc, passage: passage)], cloud: false)
+    XCTAssertNil(f.message.status)
+    XCTAssertEqual(f.message.citations.map(\.segmentKey), ["p3"])
+    XCTAssertFalse(f.message.answer.contains("Лимит заявок"))
+    try await f.send("Что известно о проекте?", selected: [Attachment(f.doc)], cloud: false)
+    XCTAssertTrue(f.message.answer.contains("Лимит заявок равен 23"))
+    XCTAssertFalse(f.message.answer.contains("Лимит заявок равен 12"))
+  }
+
   func testLongContextIsBoundedAndCitationsComeFromCurrentUserSelection() async throws {
     let f = AgentFixture()
     f.m.about = String(repeating:"очень длинная строка ", count: 5000)
