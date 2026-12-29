@@ -161,6 +161,10 @@ struct AgentPlanInput: Sendable {
       add("Сохранить факт из источника в памяти проекта", sources, note)
     }
     if AgentScope.requestsNote(query) || AgentScope.requestsUpdate(query) { return result }
+    if query.requestsBrief {
+      add("Подготовить сводку в выбранной области", .init(.projectContext))
+      return result
+    }
     if !attached && query.comparesMemoryWithSources {
       add("Сопоставить память и первоисточники", .init(.searchMemory), sources)
       return result

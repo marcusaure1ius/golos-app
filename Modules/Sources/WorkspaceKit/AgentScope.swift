@@ -84,6 +84,7 @@ struct AgentScope {
       if linked && model.knowledge?.memory != nil { tools.insert(.searchMemory) }
       if meetingCount != nil { tools.insert(.compareTasks) }
     }
+    if turn.query.requestsBrief && (tasks || turn.selected) { tools.insert(.projectContext) }
     if docs { tools.insert(.readDocument) }
     if meetings || docs { tools.insert(.searchSources) }
     if tasks && update { tools.insert(.updateTask) }
@@ -101,6 +102,7 @@ struct AgentScope {
               .init(.listTasks, "all"), .init(.compareTasks)]
     }
     if update { return [.init(.listTasks, "all"), .init(.updateTask)] }
+    if turn.query.requestsBrief && !wantsMemory { return [.init(.projectContext)] }
     if !turn.selected && turn.query.comparesMemoryWithSources && !wantsMemory {
       return [.init(.searchMemory), .init(.searchSources)]
     }

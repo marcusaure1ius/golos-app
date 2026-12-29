@@ -48,7 +48,7 @@ extension AgentRun {
     sections.append(text)
   }
 
-  static func literal(_ raw: String) -> String {
+  nonisolated static func literal(_ raw: String) -> String {
     raw.split(whereSeparator: \.isNewline).joined(separator: " ").reduce(into: "") { result, c in
       if "\\*_~\u{60}[]<>|".contains(c) { result.append("\\") }
       result.append(c)

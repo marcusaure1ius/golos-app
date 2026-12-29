@@ -1,0 +1,92 @@
+import Foundation
+import XCTest
+@testable import WorkspaceKit
+
+/// Go through a real turn. The server-facing fixture contains a second owner's
+/// valid-looking evidence, deliberately using the same title and paragraph id.
+@MainActor final class ProjectBriefTests: XCTestCase {
+  func testSameQuestionInThreeScopesDoesNotCarryEarlierEvidence() async throws {
+    let f = AgentFixture()
+    let question = "Дай сводку по проекту"
+    try await f.send(question, cloud: false)
+    let all = f.message
+    XCTAssertNil(all.status)
+    XCTAssertTrue(all.answer.contains("Тестовый проект"))
+    XCTAssertTrue(all.answer.contains("Юля"))
+    XCTAssertTrue(all.answer.contains("Лимит заявок равен 12"))
+    XCTAssertTrue(all.citations.contains { $0.taskID != nil })
+    XCTAssertTrue(all.citations.contains { $0.meetingID == f.m.meetings.last?.id })
+    XCTAssertTrue(all.citations.contains { $0.document == f.doc })
+    XCTAssertFalse(all.answer.contains("ЧУЖОЙ"))
+    XCTAssertTrue(all.detail?.contains("проект") == true)
+    f.m.scope = "Только задачи"
+    try await f.send(question, cloud: false)
+    XCTAssertNil(f.message.status)
+    XCTAssertFalse(f.message.citations.isEmpty)
+    XCTAssertTrue(f.message.citations.allSatisfy { $0.taskID != nil })
+    XCTAssertFalse(f.message.answer.contains("Тестовый проект"))
+    XCTAssertFalse(f.message.answer.contains("Лимит заявок"))
+    f.m.scope = "Весь проект"
+    let meeting = f.m.meetings[1]
+    try await f.send(question, selected: [Attachment(meeting)], cloud: false)
+    XCTAssertTrue(f.message.answer.contains("Проверю данные"))
+    XCTAssertEqual(Set(f.message.citations.compactMap(\.meetingID)), [meeting.id])
+    XCTAssertTrue(f.message.citations.allSatisfy { $0.meetingID == meeting.id })
+    XCTAssertFalse(f.message.answer.contains("Лимит заявок"))
+    XCTAssertFalse(f.message.answer.contains("Тестовый проект"))
+    XCTAssertEqual(f.calls, 0)
+  }
+
+  func testRefreshAfterDeletionDropsPreviousAnswersAndCorrectedText() async throws {
+    let f = AgentFixture()
+    f.connect(corrected: true)
+    f.stepJSON = #"{"plan":"get_project_context"}"#
+    try await f.send("Собери контекст проекта")
+    XCTAssertTrue(f.message.answer.contains("Лимит заявок равен 23"))
+    XCTAssertFalse(f.message.answer.contains("Лимит заявок равен 12"))
+    XCTAssertFalse(f.message.answer.contains("ЧУЖОЙ"))
+    f.m.availableDocuments = []
+    f.m.meetings.removeAll()
+    f.m.work.removeAll()
+    try await f.send("Собери контекст проекта")
+    XCTAssertNil(f.message.status)
+    XCTAssertFalse(f.message.answer.contains("Лимит заявок"))
+    XCTAssertFalse(f.message.answer.contains("Проверю данные"))
+    XCTAssertTrue(f.message.citations.isEmpty)
+    XCTAssertEqual(f.calls, 2)
+  }
+
+  func testLongContextIsBoundedAndCitationsComeFromCurrentUserSelection() async throws {
+    let f = AgentFixture()
+    f.m.about = String(repeating:"очень длинная строка ", count: 5000)
+    let minutes = (0..<12).map { i in
+      Minutes(name: "Встреча \(i)", text: "Женя — Поставка \(i). " + String(repeating:"слово ", count: 1000))
+    }
+    f.m.meetings = minutes
+    try await f.send("Обзор проекта", cloud: false)
+    XCTAssertLessThanOrEqual(f.message.answer.utf8.count, 12288)
+    XCTAssertLessThanOrEqual(f.message.citations.count, 12)
+    try await f.send("Обзор проекта", selected: minutes.map(Attachment.init), cloud: false)
+    XCTAssertNil(f.message.status)
+    XCTAssertTrue(f.message.answer.contains("Поставка 0"))
+    XCTAssertLessThanOrEqual(f.message.answer.utf8.count, 12288)
+    XCTAssertTrue(f.message.citations.allSatisfy { $0.meetingID != nil })
+    XCTAssertFalse(f.message.answer.contains("очень длинная"))
+  }
+
+  func testPermitRejectsExtraMissingAndReplayedConsent() async throws {
+    let f = AgentFixture()
+    let run = try await f.run("Покажи открытые задачи проекта")
+    for approvals: Set<UUID> in [[], [f.other], [f.other, f.m.uid]] {
+      XCTAssertThrowsError(try run.permit.consume(approvals)) {
+        XCTAssertEqual($0 as? AgentFailure, .restricted)
+      }
+    }
+    _ = try await run.runCloud(approved: [f.m.uid])
+    do {
+      _ = try await run.runCloud(approved: [f.m.uid])
+      XCTFail("Один и тот же запрос был отправлен повторно")
+    } catch { XCTAssertEqual(error as? AgentFailure, .restricted) }
+    XCTAssertEqual(f.calls, 1)
+  }
+}

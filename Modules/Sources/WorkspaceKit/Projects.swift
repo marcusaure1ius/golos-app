@@ -67,6 +67,16 @@ struct ProjectRow: View {
                 }
               }
             }
+            if !p.demo {
+              OptionRow("list.bullet", "Сводка проекта") {
+                library.move(index)
+                p.newChat()
+                p.threads[p.current].draft = "Дай сводку по проекту"
+                p.threads[p.current].replyMode = .local
+                p.scope = "Весь проект"
+                p.send(using: .local)
+              }
+            }
             OptionRow("pencil", "Переименовать проект") {
               library.editing = p
               library.creating = true
