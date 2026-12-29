@@ -152,6 +152,41 @@ struct ComposerBounds: PreferenceKey {
   }
 }
 
+private struct ScrollingComposerMenu: View {
+  let menu: AnyView
+  let height: CGFloat
+
+  private struct Edges: Equatable {
+    var above = false
+    var below = true
+  }
+
+  @State private var edges = Edges()
+  var body: some View {
+    ScrollView {
+      menu.controlSize(.small).fixedSize(horizontal: false, vertical: true)
+    }
+    .fixedSize(horizontal: true, vertical: false).frame(height: height)
+    .onScrollGeometryChange(for: Edges.self) { geometry in
+      Edges(above: geometry.visibleRect.minY > 1,
+            below: geometry.visibleRect.maxY + 1 < geometry.contentSize.height)
+    } action: { _, newValue in edges = newValue }
+    .mask {
+      VStack(spacing: 0) {
+        if edges.above {
+          LinearGradient(colors: [.clear, .clear, .black], startPoint: .top, endPoint: .bottom)
+            .frame(height: 14)
+        }
+        Color.black
+        if edges.below {
+          LinearGradient(colors: [.black, .clear, .clear], startPoint: .top, endPoint: .bottom)
+            .frame(height: 14)
+        }
+      }
+    }
+  }
+}
+
 struct Overlays: View {
   let railWidth: CGFloat
   var composer: Anchor<CGRect>? = nil
@@ -164,8 +199,7 @@ struct Overlays: View {
       ViewThatFits(in: .vertical) {
         menu.fixedSize(horizontal: false, vertical: true)
         menu.controlSize(.small).fixedSize(horizontal: false, vertical: true)
-        ScrollView { menu.controlSize(.small).fixedSize(horizontal: false, vertical: true) }
-          .fixedSize(horizontal: true, vertical: false).frame(height: available)
+        ScrollingComposerMenu(menu: menu, height: available)
       }.frame(maxHeight: available).fixedSize(horizontal: false, vertical: true)
     } else {
       menu.fixedSize(horizontal: false, vertical: true)

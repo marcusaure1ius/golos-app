@@ -247,10 +247,15 @@ nonisolated enum MemoryQueueSQL {
         guard try db.rows("SELECT state FROM memory_queue_work WHERE sequence=?", bindings: [String(lease.job.sequence)]).first?.first == "running" else { throw MemoryQueueError.stale }
         try db.execute("INSERT INTO memory_queue_batches VALUES (?,?,?,?,?,?,?,?,?)", bindings: [lease.job.projectID.uuidString,lease.job.source.rawValue,lease.job.input,lease.job.cycle,String(lease.job.completedChunks),String(lease.count),selectedKey,outcome,try MemoryEncoding.encode(ids)])
         let cursor = lease.job.completedChunks + lease.count
-        let insufficient = try db.rows("SELECT 1 FROM memory_queue_batches WHERE project_id=? AND source_key=? AND input=? AND cycle=? AND outcome='insufficient' LIMIT 1", bindings: [lease.job.projectID.uuidString,lease.job.source.rawValue,lease.job.input,lease.job.cycle]).isEmpty == false
+        let outcomes = Set(try db.rows(
+            "SELECT DISTINCT outcome FROM memory_queue_batches WHERE project_id=? AND source_key=? AND input=? AND cycle=?",
+            bindings: [lease.job.projectID.uuidString, lease.job.source.rawValue, lease.job.input, lease.job.cycle]
+        ).compactMap(\.first))
+        let insufficient = outcomes.contains("insufficient")
+        let message = insufficient ? (outcomes.count > 1 ? MemoryQueueJob.mixedEvidence : MemoryQueueJob.noEvidence) : ""
         let otherPending = Int(try db.rows("SELECT COUNT(*) FROM memory_queue_work WHERE state IN ('queued','partial','running') AND sequence!=?", bindings: [String(lease.job.sequence)]).first?.first ?? "") ?? 0
         let state: MemoryQueueState = cursor < lease.job.totalChunks ? (otherPending >= 128 ? .backpressured : .partial) : insufficient ? .insufficient : .completed
-        try db.execute("UPDATE memory_queue_work SET cursor=?,state=?,generation=?,selected_key=?,dependencies=?,attempt=NULL,message=? WHERE sequence=?", bindings: [String(cursor),state.rawValue,UUID().uuidString,selectedKey,try MemoryEncoding.encode(deps),insufficient ? "В материале недостаточно подтверждений для записи в память." : "",String(lease.job.sequence)])
+        try db.execute("UPDATE memory_queue_work SET cursor=?,state=?,generation=?,selected_key=?,dependencies=?,attempt=NULL,message=? WHERE sequence=?", bindings: [String(cursor),state.rawValue,UUID().uuidString,selectedKey,try MemoryEncoding.encode(deps),message,String(lease.job.sequence)])
         try Task.checkCancellation()
     }
 }

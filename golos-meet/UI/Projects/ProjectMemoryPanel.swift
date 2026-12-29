@@ -171,7 +171,7 @@ struct ProjectMemoryPanel: View {
                     }
                 }.frame(maxWidth: .infinity).padding(.vertical, 42)
             }
-            if model.queue.jobs.contains(where:{ $0.state == .insufficient }) { status("Некоторые материалы требуют проверки", "В них не удалось найти подтверждение для записи.") }
+            if model.queue.jobs.contains(where:{ $0.state == .insufficient }) { status("Некоторые материалы требуют проверки", "Для части фрагментов не хватило подтверждений. Подробности есть в очереди.") }
             if model.headsLimited { status("В обзоре 50 записей", "Ранние записи доступны в истории.") }
             if model.queue.jobs.contains(where:{ !$0.completeCoverage }) || model.queue.backpressured {
                 status("Часть материалов ещё не обработана", "Обзор может быть неполным.")
@@ -249,7 +249,14 @@ struct ProjectMemoryPanel: View {
                         Text(job.state.panelTitle).font(.system(size:13,weight:.semibold))
                         Text("Готово \(job.completedChunks) из " + Self.counted(job.totalChunks, "фрагмента", "фрагментов", "фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
                         if job.state == .insufficient {
-                            Text("В материале недостаточно подтверждений для записи в память.").font(.system(size:12))
+                            let known = [MemoryQueueJob.mixedEvidence, MemoryQueueJob.noEvidence]
+                            Text(known.contains(job.message) ? job.message : "Не все фрагменты удалось подтвердить.").font(.system(size:12))
+                        } else if job.state == .denied {
+                            let names = model.deniedOwnerNames(for: job)
+                            let list = names.map { "«\($0)»" }.joined(separator: ", ")
+                            Text(names.isEmpty ? "Проверь разрешения проектов, которым принадлежит материал." :
+                                (names.count == 1 ? "Только локальная обработка в проекте " : "Только локальная обработка в проектах ") + list + ".")
+                                .font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
                         } else if !job.message.isEmpty {
                             Text(job.message.replacingOccurrences(of:"batch",with:"набор фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
                         }
@@ -521,8 +528,12 @@ struct ProjectMemoryPanel: View {
         return Self.sourceLabel(source, model.sourceTitles[source], ref?.title, ref?.document?.originalName)
     }
     private func openPolicies(_ job: MemoryQueueJob? = nil) {
-        let raw = job.map { model.sourceOwners[$0.source] ?? [] } ?? Set(model.sourceOwners.values.flatMap { $0 })
-        owners = model.request?.ownerProjectIDs ?? Set(model.heads.flatMap { $0.entry.event.ownerProjectIDs }).union(raw).union(model.projectID.map { [$0] } ?? [])
+        if let job {
+            owners = model.permissionOwners(for: job)
+        } else {
+            let raw = Set(model.sourceOwners.values.flatMap { $0 })
+            owners = model.request?.ownerProjectIDs ?? Set(model.heads.flatMap { $0.entry.event.ownerProjectIDs }).union(raw).union(model.projectID.map { [$0] } ?? [])
+        }
         // A policy change invalidates a prepared consent, so cancel it with an
         // explicit notice; without a pending action, close quietly.
         if model.request != nil || model.correction != nil || model.busy { model.cancelAction() } else { model.invalidateActions() }

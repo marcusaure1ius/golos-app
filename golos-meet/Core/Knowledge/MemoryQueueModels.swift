@@ -4,6 +4,8 @@ nonisolated enum MemoryQueueState: String, Codable, Sendable {
     case queued, running, partial, backpressured, waiting, denied, needsConsent, completed, insufficient, failed, limited, cancelled, stale
 }
 nonisolated struct MemoryQueueJob: Identifiable, Equatable, Sendable {
+    static let mixedEvidence = "Подтверждённые записи сохранены. Для части фрагментов не хватило подтверждений."
+    static let noEvidence = "В материале недостаточно подтверждений для записи в память."
     let sequence: Int64
     let projectID: UUID
     let source: EmbeddingSourceKey

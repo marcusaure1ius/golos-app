@@ -138,11 +138,33 @@ private actor QueueDeadlineClock {
         await f.cleanup()
     }
 
+    @Test func partialEvidenceKeepsVerifiedFactsAndDistinguishesAnEntirelyEmptyResult() async throws {
+        let f = try QueueFixture(), p = try await f.base.project()
+        f.insufficient = true
+        f.onCall = { [weak f] _ in f?.insufficient = false }
+        try await f.meeting("mixed", count: 25, owners: [p])
+        await f.worker.start(); await f.worker.waitUntilIdle()
+        let job = try await f.job("mixed")
+        let saved = try await f.base.history.history(projectID: p).entries.map(\.event.id)
+        #expect(job.completeCoverage && job.state == .insufficient)
+        #expect(!saved.isEmpty && saved.count < 25)
+        #expect(job.message.contains("сохранены"))
+        let calls = f.base.spy.calls
+        await f.worker.stop()
+        let restart = f.replacementWorker()
+        await restart.start(); await restart.waitUntilIdle()
+        #expect(try await f.job("mixed").message == job.message)
+        #expect(try await f.base.history.history(projectID: p).entries.map(\.event.id) == saved)
+        #expect(f.base.spy.calls == calls)
+        await restart.stop(); await f.cleanup()
+    }
+
     @Test func insufficientCoveragePersistsAndRestartDoesNotAskModelAgain() async throws {
         let f = try QueueFixture(); let p = try await f.base.project(); f.insufficient = true
         try await f.meeting("long",count:25,owners:[p]); await f.worker.start(); await f.worker.waitUntilIdle()
         let job = try await f.job("long")
         #expect(job.state == .insufficient && job.completeCoverage && job.completedChunks == 25 && f.base.spy.calls == 3)
+        #expect(!job.message.contains("сохранены"))
         #expect(try await f.base.history.history(projectID:p).entries.isEmpty)
         await f.worker.stop(); f.insufficient = false
         let restart = f.replacementWorker(); await restart.start(); await restart.waitUntilIdle()

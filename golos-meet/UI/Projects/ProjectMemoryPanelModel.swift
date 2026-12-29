@@ -260,6 +260,15 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
         request = nil; sending = nil
         inspected = nil; meetingStarts = [:]; inspectedState = nil; correction = nil; relatedEvents = []; retiredEvents = []; linksLimited = false; destination = nil
     }
+    func permissionOwners(for job: MemoryQueueJob) -> Set<UUID> {
+        (sourceOwners[job.source] ?? []).union([job.projectID])
+    }
+
+    func deniedOwnerNames(for job: MemoryQueueJob) -> [String] {
+        let ids = permissionOwners(for: job)
+        return projects.filter { ids.contains($0.id) && $0.cloudPolicy == .localOnly }.map(\.name)
+    }
+
     private func invalidate() { invalidateActions(); heads = []; history = []; queue = .init(); sourceTitles = [:]; sourceOwners = [:]; stale = true; stamp = nil; watchedSources = [] }
     func reload(before: Int64? = nil) {
         readPage(before: before, retries: 2)
