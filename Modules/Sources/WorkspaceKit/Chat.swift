@@ -333,7 +333,7 @@ struct Chat: View {
     // the actual field editor lays out this font on a 19pt baseline.
     let rows = t.draft.split(maxSplits: 5, omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
     return VStack(alignment: .leading, spacing: 10) {
-      if let note = m.notice(for: t) {
+      if let note = m.draftBanner(for: t) {
         HStack {
           Text(note).font(.system(size: 13)).lineLimit(4)
           Spacer()

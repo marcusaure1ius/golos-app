@@ -195,8 +195,8 @@ extension Model {
     let target = current
     threads[target].draft = previous.question
     threads[target].alertText = previous.notice
-    threads[target].alertID = previous.alertID
     threads[target].attachments = previous.selectedSources ?? previous.files
+    threads[target].alertID = previous.alertID
     if threads[target].attachments.isEmpty, let previousScope = previous.responseScope, previousScope != "Только встреча" {
       scope = previousScope
     }

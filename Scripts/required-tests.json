@@ -464,6 +464,7 @@
         "testIdenticalNamesDifferentRevisionsRequireBothLinksAndClarification"
       ],
       "WorkspaceKitTests.ProactiveInboxTests": [
+        "testRemovingOneConflictSourceReleasesOnlyTheNoticeAndCanSendOrDiscussAgain",
         "testDiscussAfterSendingReturnsToTheOriginalMessageWithoutReplacingAnotherDraft",
         "testChangedMeetingRevocationAndWriteConflictBlockCreation",
         "testRevokedMemoryCannotBeDiscussedOrSentFromExistingDraft",

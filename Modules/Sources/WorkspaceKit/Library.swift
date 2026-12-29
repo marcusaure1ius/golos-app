@@ -20,7 +20,7 @@ struct Attachment: Codable, Hashable {
   func refers(to doc: LocalDoc) -> Bool {
     url == doc.url && localRevision != nil && localRevision == doc.revision
   }
-  enum Identity: Hashable {
+  enum Identity: Hashable, Codable {
     case task(Int, UUID?), taskList(UUID?), manual(UUID), recording(String), document(UUID, UUID), file(URL), sample(Detail)
   }
   var identity: Identity {

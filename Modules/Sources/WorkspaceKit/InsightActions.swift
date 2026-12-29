@@ -61,7 +61,7 @@ extension Library {
     }
     let id = InboxID.insight(project: row.project, key: row.id)
     visit(project) {
-      if let index = project.threads.firstIndex(where: { $0.alertID == id && $0.alertText == row.discussion }) {
+      if let index = project.threads.firstIndex(where: { $0.alertID == id && project.notice(for: $0) == row.discussion }) {
         project.show(index)
         return
       }

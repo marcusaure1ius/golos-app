@@ -78,7 +78,11 @@ struct Conversation: Identifiable, Codable {
   var draft = ""
   var attachments: [Attachment] = [] {
     didSet {
-      if let alertID, !attachments.contains(where: alertID.matches) { alertText = nil }
+      if case .insight = alertID {
+        let retained = Set(attachments.map(\.identity))
+        let required = insightSources ?? oldValue.map(\.identity)
+        if required.isEmpty || !required.allSatisfy(retained.contains) { alertText = nil }
+      } else if let alertID, !attachments.contains(where: alertID.matches) { alertText = nil }
       // Attaching a one-off file from Finder also runs through this observer.
       // Removing it later must not silently bring back a cloud selection.
       if replyMode == .direct && !attachments.isEmpty ||
@@ -90,7 +94,15 @@ struct Conversation: Identifiable, Codable {
   var pinned = false
   var topic: Int?
   var alertText: String? { didSet { if alertText == nil { alertID = nil } } }
-  var alertID: InboxID?
+  // The notification depends only on its original sources. Extra files in
+  // the draft can be added and removed independently, including after relaunch.
+  private(set) var insightSources: [Attachment.Identity]?
+  var alertID: InboxID? {
+    didSet {
+      if case .insight = alertID { insightSources = attachments.map(\.identity) }
+      else { insightSources = nil }
+    }
+  }
   var replyMode: ReplyMode?
   var token: UUID? = UUID()
   struct Exchange: Identifiable, Codable {

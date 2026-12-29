@@ -57,6 +57,12 @@ extension Model {
     }
   }
 
+  func draftBanner(for thread: Conversation) -> String? {
+    if let text = notice(for: thread) { return text }
+    guard case .insight = thread.alertID else { return nil }
+    return "Обнови предложение во входящих или убери уведомление, чтобы продолжить с выбранными материалами."
+  }
+
   /// A draft follows current data. A sent exchange retains what the user saw.
   func notice(for thread: Conversation) -> String? {
     guard let id = thread.alertID else { return thread.alertText }

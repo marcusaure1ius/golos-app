@@ -66,9 +66,47 @@ import XCTest
     XCTAssertEqual(l.unread, 2)
     b.docs[0].text = "Лимит заявок равен 21."
     XCTAssertNil(b.notice(for: b.threads[b.current]))
+    XCTAssertNotNil(b.draftBanner(for: b.threads[b.current]))
     await rejected(l, conflict)
     await l.refreshInsights(at: now, force: true)
     XCTAssertEqual(l.unread, 2)
+  }
+
+  func testRemovingOneConflictSourceReleasesOnlyTheNoticeAndCanSendOrDiscussAgain() async throws {
+    for removed in [0, 1] {
+      let l = workspace()
+      defer { l.pending?.cancel() }
+      let m = l.m
+      seed(m)
+      await l.refreshInsights(at: now)
+      let row = try XCTUnwrap(l.inboxEntries.compactMap(\.insight).first { $0.links.contains(where: \.fromIndex) })
+      try await l.discussInsight(row)
+      let original = m.current
+      let draft = "Объясни условие"
+      m.threads[original].draft = draft
+      m.attach(Attachment(m.work[0]))
+      let bytes = try JSONEncoder().encode(m.threads[original])
+      m.threads[original] = try JSONDecoder().decode(Conversation.self, from: bytes)
+      m.threads[original].attachments.removeLast()
+      XCTAssertEqual(m.notice(for: m.threads[original]), row.discussion)
+      m.threads[original].attachments.remove(at: removed)
+      XCTAssertNil(m.threads[original].alertID)
+      XCTAssertNil(m.threads[original].alertText)
+      XCTAssertEqual(m.threads[original].draft, draft)
+      XCTAssertEqual(m.threads[original].attachments, [row.links[1 - removed]])
+      try await l.discussInsight(row)
+      XCTAssertNotEqual(m.current, original)
+      XCTAssertEqual(m.threads[m.current].attachments, row.links)
+      XCTAssertEqual(m.notice(for: m.threads[m.current]), row.discussion)
+      m.show(original)
+      m.send(using: .local)
+      let message = try XCTUnwrap(m.threads[original].messages.first)
+      await m.answerTasks[message.id]?.value
+      XCTAssertEqual(message.question, draft)
+      XCTAssertEqual(message.files, [row.links[1 - removed]])
+      XCTAssertNil(message.alertID)
+      XCTAssertNil(message.notice)
+    }
   }
 
   func testDiscussAfterSendingReturnsToTheOriginalMessageWithoutReplacingAnotherDraft() async throws {
