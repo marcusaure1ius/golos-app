@@ -61,6 +61,18 @@ actor MeetingAssignmentEvidenceReader {
         inputs = MeetingAssignmentInputReader(store: store, meetingsRoot: meetingsRoot, documentsRoot: documentsRoot)
         reader = KnowledgeSearchSourceReader(store: store, meetingsRoot: meetingsRoot, documentsRoot: documentsRoot)
     }
+    func confirmation(meetingID: String, projectID: UUID, generation: String) async throws -> MeetingAssignmentInputs {
+        let initial = try await inputs.capture(additionalIDs: [meetingID])
+        guard let decision = initial.checkpoint.decisions[meetingID], decision.origin == .proposal,
+              decision.generation == generation else { throw MeetingAssignmentError.stale }
+        // Reopen both immutable fragments, including bytes not yet reflected in the index.
+        _ = try await open(meetingID: meetingID, projectID: projectID, context: false)
+        _ = try await open(meetingID: meetingID, projectID: projectID, context: true)
+        let final = try await inputs.capture(additionalIDs: [meetingID])
+        guard initial.checkpoint == final.checkpoint,
+              initial.fingerprints[meetingID] == final.fingerprints[meetingID] else { throw MeetingAssignmentError.stale }
+        return final
+    }
     func open(meetingID: String, projectID: UUID, context: Bool) async throws -> KnowledgeSearchDestination {
         let state = try await store.assignmentRuntimeSnapshot()
         guard let work = state.work[meetingID], work.state == .current,

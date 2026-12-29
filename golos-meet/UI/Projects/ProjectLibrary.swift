@@ -67,6 +67,17 @@ final class ProjectLibrary: ObservableObject {
         KnowledgeIndexEvents.post(.projects)
     }
 
+    func confirm(_ proposal: InboxMeetingProposal, using evidence: MeetingAssignmentEvidenceReader) async throws {
+        guard isReady, let generation = proposal.generation else { throw MeetingAssignmentError.stale }
+        isSaving = true
+        defer { isSaving = false; finishReloadIfNeeded() }
+        let meetingID = proposal.meetingID, projectID = proposal.projectID
+        let proof = try await evidence.confirmation(meetingID: meetingID, projectID: projectID, generation: generation)
+        try await store.assignMeeting(meetingID, to: [projectID], confirming: proof)
+        snapshot.meetingProjects[meetingID] = [projectID]
+        KnowledgeIndexEvents.post(.projects)
+    }
+
     func assign(meetingID: String, projectIDs: Set<UUID>) async throws {
         guard isReady else { throw ProjectStoreError.database("Library unavailable") }
         isSaving = true

@@ -9,6 +9,7 @@ struct InboxMeetingProposal: Equatable {
     let meetingID: String
     let projectID: UUID
     let projectName: String
+    var generation: String? = nil
 }
 
 /// Предложение read-model без имени проекта (имя даёт ProjectLibrary по пути).
@@ -42,7 +43,7 @@ enum InboxProposalResolver {
         for id in meetingIDs {
             guard let proposal = proposal(for: id, snapshot: snapshot) else { continue }
             result[id] = InboxMeetingProposal(meetingID: id, projectID: proposal.projectID,
-                                              projectName: path(proposal.projectID))
+                                              projectName: path(proposal.projectID), generation: snapshot.decisions[id]?.generation)
         }
         return result
     }

@@ -140,9 +140,10 @@ struct MeetingsScreen: View {
         confirmError = nil
         Task {
             do {
-                try await projects.assign(meetingID: proposal.meetingID, projectIDs: [proposal.projectID])
+                guard let assignments else { throw MeetingAssignmentError.stale }
+                try await projects.confirm(proposal, using: assignments.evidence)
             } catch {
-                confirmError = "Не удалось подтвердить предложение. Откройте встречу и выберите проект вручную."
+                confirmError = "Предложение изменилось. Открой встречу и проверь проект."
             }
         }
     }

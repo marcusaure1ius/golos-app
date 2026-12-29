@@ -178,7 +178,11 @@ import Testing
             #expect(ProjectMeetingScope.inbox.contains("b", snapshot: f.projects.snapshot))
 
             // Подтверждение с карточки — принятый store API (как «Выбрать проекты»).
-            try await f.projects.assign(meetingID: "a", projectIDs: [project.id])
+            let card = try #require(InboxProposalResolver.proposals(meetingIDs: ["a"], snapshot: snapshot,
+                                                              path: { _ in "Янтарь" })["a"])
+            let evidence = MeetingAssignmentEvidenceReader(store: f.store, meetingsRoot: f.meetings, documentsRoot: f.copies)
+            let proof = try await evidence.confirmation(meetingID: "a", projectID: project.id, generation: try #require(card.generation))
+            try await f.projects.confirm(card, using: evidence)
             let after = try await f.store.assignmentRuntimeSnapshot()
             #expect(f.projects.snapshot.meetingProjects["a"] == [project.id])
             #expect(after.decisions["a"]?.origin == .manual)
@@ -186,6 +190,14 @@ import Testing
             // Встреча исчезла из Входящих и появилась в проекте.
             #expect(ProjectMeetingScope.inbox.contains("a", snapshot: f.projects.snapshot) == false)
             #expect(ProjectMeetingScope.project(project.id).contains("a", snapshot: f.projects.snapshot))
+            // Replayed stale action at both boundaries, including a writer racing after the file check.
+            let other = try await f.store.createProject(name: "Кварц")
+            try await f.projects.assign(meetingID: "a", projectIDs: [other.id])
+            await #expect(throws: MeetingAssignmentError.stale) { try await f.projects.confirm(card, using: evidence) }
+            await #expect(throws: MeetingAssignmentError.stale) {
+                try await f.store.assignMeeting("a", to: [project.id], confirming: proof)
+            }
+            #expect(try await f.store.snapshot().meetingProjects["a"] == [other.id])
         } catch { await f.cleanup(); throw error }
         await f.cleanup()
     }

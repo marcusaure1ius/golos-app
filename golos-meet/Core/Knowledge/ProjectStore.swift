@@ -352,12 +352,23 @@ actor ProjectStore {
 
     /// An empty set explicitly returns the meeting to Inbox. The manual decision
     /// remains recorded so a later automatic classifier cannot overwrite it.
-    func assignMeeting(_ meetingID: String, to projectIDs: Set<UUID>) throws {
+    func assignMeeting(_ meetingID: String, to projectIDs: Set<UUID>, confirming proof: MeetingAssignmentInputs? = nil) throws {
         guard !meetingID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !meetingID.contains("\0") else {
             throw ProjectStoreError.invalidMeetingID
         }
         let db = try open()
         try db.transaction {
+            try Task.checkCancellation()
+            if let proof {
+                guard let decision = proof.checkpoint.decisions[meetingID], decision.origin == .proposal,
+                      let candidate = decision.result?.evidence.filter({ $0.support?.blocked != true })
+                        .max(by: { $0.similarity < $1.similarity }),
+                      projectIDs == [candidate.projectID],
+                      try assignmentCheckpoint(db) == proof.checkpoint,
+                      let job = try readAssignmentWork(db).first(where: { $0.meetingID == meetingID }),
+                      job.state == .current, job.input == proof.fingerprints[meetingID]
+                else { throw MeetingAssignmentError.stale }
+            }
             for id in projectIDs { try requireProject(id, db: db) }
             try db.execute("INSERT INTO meeting_decisions (meeting_id, origin, generation, payload) VALUES (?, 'manual', ?, '') ON CONFLICT(meeting_id) DO UPDATE SET origin = 'manual', generation = excluded.generation, payload = ''",
                            bindings: [meetingID, UUID().uuidString])
