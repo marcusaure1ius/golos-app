@@ -59,12 +59,15 @@ struct AutomationResult: View {
         Text("Решения").font(.system(size: 16, weight: .semibold))
         ForEach(run.receipts, id: \.choice) { receipt in
           HStack(spacing: 12) {
+            if let index = run.report?.choices.firstIndex(of: receipt.choice) {
+              Text("№\(index + 1)").monospacedDigit().foregroundStyle(UI.muted)
+            }
             Text(receipt.date.formatted(.dateTime.locale(Locale(identifier: "ru_RU")).day().month().hour().minute()))
               .foregroundStyle(UI.muted)
             if let id = receipt.created {
               if let task = owner.work.first(where: { $0.id == id }) {
                 Button("Создана задача \(task.code)") {
-                  library.visit(owner) { owner.settings = false; owner.view(Attachment(task)) }
+                  library.openRunSource(Attachment(task), from: owner, run: run.id)
                 }.foregroundStyle(UI.blue)
               } else { Text("Созданная задача больше недоступна") }
             } else { Text(receipt.approved ? "Расхождение проверено" : "Предложение пропущено") }
@@ -149,13 +152,14 @@ struct AutomationResult: View {
       ForEach(available) { offer in
         let row = offer.row
         VStack(alignment: .leading, spacing: 10) {
-          Text(row.title).font(.system(size: 16, weight: .semibold))
+          let number = run.report?.choices.firstIndex(of: row.approvalID)
+          Text((number.map { "№\($0 + 1) · " } ?? "") + row.title).font(.system(size: 16, weight: .semibold))
           Text(row.reason).foregroundStyle(UI.muted)
           ForEach(row.evidence.indices, id: \.self) { i in
             let proof = row.evidence[i]
             Button {
               guard owner.canReview(offer) else { report(InsightProblem.stale, row: row); return }
-              library.visit(owner) { owner.settings = false; owner.view(proof.source) }
+              library.openRunSource(proof.source, from: owner, run: run.id)
             } label: {
               InsightQuote(item: proof)
             }.buttonStyle(Press())

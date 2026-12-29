@@ -47,8 +47,7 @@ struct Preferences: View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 0) {
         Button {
-          if m.runOrigin != nil && page == .automations { library.returnFromInboxRun(m) }
-          else { m.settings = false }
+          m.closePreferences()
         } label: {
           GlyphLabel("Вернуться в приложение", systemImage: "arrow.left")
             .frame(maxWidth: .infinity, alignment: .leading).padding(8).hover()

@@ -78,6 +78,7 @@ extension Model {
   }
 
   func browse(_ target: WorkspaceDestination, recordingID: String? = nil) {
+    runReturn = nil
     if case .preferences(let page) = target {
       preference = page
       settings = true

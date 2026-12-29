@@ -161,7 +161,7 @@ struct Conversation: Identifiable, Codable {
   var name = "ML-модели"
   var about = ""
   var demo = true
-  var inbox = false
+  var inbox = false { didSet { if inbox { runReturn = nil } } }
   var letters = Notice.samples { didSet { save?() } }
   var docs: [LocalDoc] = [] { didSet { save?() } }
   var preview: LocalDoc?
@@ -178,6 +178,11 @@ struct Conversation: Identifiable, Codable {
   }
   var runningAutomation = false
   var automationError: InsightProblem?
+  struct RunReturn {
+    let run: UUID
+    let inbox: UUID?
+  }
+  var runReturn: RunReturn?
   var runOrigin: UUID?
   var selectedRun: UUID? { didSet { if selectedRun != oldValue { runOrigin = nil } } }
   var insights: InsightScan?
@@ -269,7 +274,10 @@ struct Conversation: Identifiable, Codable {
   var search = false
   var preference: PreferencePage = .general
   var settings = false {
-    didSet { if !settings && runOrigin != nil { selectedRun = nil } }
+    didSet {
+      if settings { runReturn = nil }
+      else if runOrigin != nil { selectedRun = nil }
+    }
   }
   var materialNavigation = WorkspaceNavigation()
   var materialRevision = 0
@@ -326,6 +334,7 @@ struct Conversation: Identifiable, Codable {
     }
   }
   func open(_ page: Detail) {
+    runReturn = nil
     if page == .files && prepareMaterials?(.projectSources(uid)) == true { return }
     if linked && page == .files {
       browse(.projectSources(uid))
@@ -342,6 +351,7 @@ struct Conversation: Identifiable, Codable {
     search = false
   }
   func close(_ page: Detail) {
+    if pane == page { runReturn = nil }
     tabs.removeAll { $0 == page }
     if tabs.isEmpty {
       right = false
@@ -352,7 +362,7 @@ struct Conversation: Identifiable, Codable {
   }
   func toggleRight() {
     expanded = false
-    if right { right = false } else { open(pane) }
+    if right { runReturn = nil; right = false } else { open(pane) }
   }
   func cancelPart() {
     draftPart = ""
@@ -415,6 +425,7 @@ struct Conversation: Identifiable, Codable {
     adding = true
   }
   func show(_ i: Int) {
+    runReturn = nil
     focusedAnswer = nil
     material = nil
     search = false
@@ -431,7 +442,27 @@ struct Conversation: Identifiable, Codable {
   func syncTopic() {
     if right, let i = work.firstIndex(where: { $0.id == threads[current].topic }) { select(i) }
   }
+  func closePreferences() {
+    if preference == .automations, runOrigin != nil, selectedRun != nil, let host, host.m === self {
+      host.returnFromInboxRun(self)
+    } else { settings = false }
+  }
+
+  func returnToRun() {
+    guard let target = runReturn else { return }
+    runReturn = nil
+    guard automation.run(target.run) != nil else {
+      warning = "Этого запуска больше нет в журнале."
+      return
+    }
+    selectedRun = target.run
+    runOrigin = target.inbox
+    browse(.preferences(.automations))
+  }
+
   func back() {
+    if settings { closePreferences(); return }
+    if runReturn != nil { returnToRun(); return }
     if material != nil { material = nil; return }
     if inbox {
       inbox = false
@@ -444,6 +475,7 @@ struct Conversation: Identifiable, Codable {
   }
   func forward() {
     if let next = future.popLast() {
+      runReturn = nil
       history.append(next)
       syncTopic()
     }

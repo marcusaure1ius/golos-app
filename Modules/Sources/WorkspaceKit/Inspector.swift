@@ -71,6 +71,13 @@ struct Inspector: View {
         ) { m.expanded.toggle() }
         Icon("sidebar.right", "Скрыть правую панель") { m.toggleRight() }
       }.font(.system(size: 13)).bar()
+      if m.runReturn != nil {
+        Button { m.returnToRun() } label: {
+          GlyphLabel("К результату сценария", systemImage: "arrow.left")
+            .padding(6).hover()
+        }.buttonStyle(Press()).font(.system(size: 14)).accessibilityIdentifier("automation.backToRun")
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 8)
+      }
       GeometryReader { g in
         ScrollViewReader { scroll in
         ScrollView {

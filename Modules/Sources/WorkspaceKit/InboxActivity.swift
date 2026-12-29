@@ -240,6 +240,20 @@ extension Library {
     }
   }
 
+  func openRunSource(_ source: Attachment, from owner: Model, run: UUID) {
+    guard owner.selectedRun == run, owner.automation.run(run) != nil, owner.canCite([source]),
+          source.ownerID == nil || source.ownerID == owner.uid else {
+      m.warning = "Источник больше недоступен. Проверь результат ещё раз."
+      return
+    }
+    let target = Model.RunReturn(run: run, inbox: owner.runOrigin)
+    visit(owner) {
+      owner.settings = false
+      owner.view(source)
+      owner.runReturn = target
+    }
+  }
+
   func returnFromInboxRun(_ owner: Model) {
     guard owner === m, let origin = owner.runOrigin, let run = owner.selectedRun else { return }
     let entry = InboxID.automation(project: owner.uid, run: run)

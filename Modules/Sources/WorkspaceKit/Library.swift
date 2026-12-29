@@ -517,6 +517,7 @@ struct Snapshot: Codable {
   func move(_ index: Int, preservingScope: Bool = false) {
     guard projects.indices.contains(index) else { return }
     let old = m
+    old.runReturn = nil
     old.material = nil
     old.settings = false
     old.search = false

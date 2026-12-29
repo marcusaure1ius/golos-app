@@ -35,11 +35,15 @@ struct Press: ButtonStyle {
       }
       if model.settings {
         if DictationPreferences.cancelShortcutCapture() { return nil }
-        model.settings = false
+        model.closePreferences()
         return nil
       }
       if model.material != nil && !(window.firstResponder is NSTextView) { model.material = nil; return nil }
       if model.cancelEditor() { return nil }
+      if model.runReturn != nil && !(window.firstResponder is NSTextView) {
+        model.returnToRun()
+        return nil
+      }
       if model.expanded && !(window.firstResponder is NSTextView) {
         model.expanded = false
         return nil

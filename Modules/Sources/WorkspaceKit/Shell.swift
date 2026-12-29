@@ -91,7 +91,8 @@ import DictationKit
             WorkspaceAction.requestedPage = nil
             m.preference = page
             m.settings = true
-          } else { m.settings.toggle() }
+          } else if m.settings { m.closePreferences() }
+          else { m.settings = true }
         }
       }
       .onDisappear {
@@ -505,11 +506,13 @@ struct Root: View {
         m.search = false
       } else if m.settings {
         if DictationPreferences.cancelShortcutCapture() { return }
-        m.settings = false
+        m.closePreferences()
       } else if m.material != nil {
         m.material = nil
       } else if m.cancelEditor() {
         return
+      } else if m.runReturn != nil {
+        m.returnToRun()
       } else if m.expanded {
         m.expanded = false
       } else {
@@ -529,7 +532,7 @@ struct Sidebar: View {
         Color.clear.frame(width: 75)
         Icon("sidebar.left", "Скрыть меню") { m.sidebar() }
         Spacer(minLength: 0)
-        Icon("chevron.left", "Назад", 12) { m.back() }.disabled(m.history.count < 2 && !m.inbox && m.material == nil)
+        Icon("chevron.left", "Назад", 12) { m.back() }.disabled(m.history.count < 2 && !m.inbox && m.material == nil && m.runReturn == nil)
         Icon("chevron.right", "Вперёд", 12) { m.forward() }.disabled(m.future.isEmpty)
       }.foregroundStyle(UI.muted).padding(.horizontal, 10).frame(height: UI.bar)
         .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
