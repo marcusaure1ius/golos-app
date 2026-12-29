@@ -21,6 +21,9 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     var expected: ConstanceCard?
     var phase = Phase.queued
     var approvedAt = Date()
+    // This device has not attempted the POST. An indeterminate POST has
+    // strictly different recovery options, including after an upgrade.
+    var heldBeforePost: Bool?
     var receipt: UUID?
     var grantStamp: Data?
   }
@@ -35,6 +38,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     let record: Record?
     let links: [Attachment]
     let peer: ConstanceFields?
+    let matches: [ConstanceCard]?
     let reason: Reason
     enum Reason: String, Sendable {
       case new = "Только в Голосе"
@@ -68,7 +72,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     let reason: Review.Reason
     if let intent = record?.intent {
       reason = intent.phase == .queued ? .approved : .unknown
-    } else if current == peer || (record?.unconfirmedMarker != nil && peer == nil) { return nil }
+    } else if current == peer || (ignored.contains(id) && peer == nil) { return nil }
     else if record?.remoteID == nil {
       if ignored.contains(id) { return nil }
       reason = .new
@@ -76,7 +80,8 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     else if record?.conflicted == true || peer != record?.base { reason = .conflict }
     else if current == nil { reason = .localRemoval }
     else { reason = .modified }
-    return .init(config: config, id: id, code: task?.code ?? "T-\(id)", local: current, record: record, links: task?.links ?? [], peer: peer, reason: reason)
+    return .init(config: config, id: id, code: task?.code ?? "T-\(id)", local: current, record: record, links: task?.links ?? [], peer: peer,
+                 matches: record?.intent?.phase == .creating ? unassigned : nil, reason: reason)
   }
 
   func reviews(for work: [Work]) throws -> [Review] {
@@ -99,6 +104,11 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     // Keep the old ID until a new creation is visibly acknowledged. The
     // original row may return between approving a restore and reconnecting.
     record.intent = Intent(wanted: preview.local, expected: record.remote)
+    if let marker = record.unconfirmedMarker, record.remote == nil {
+      // Recognise a late receipt on the next read before any new POST.
+      record.intent?.id = marker
+      record.unconfirmedMarker = nil
+    }
     records[preview.id] = record
   }
 
@@ -182,6 +192,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       for (id, row) in next {
         guard let intent = row.intent, intent.expected == nil, intent.wanted != nil,
               intent.receipt == nil, row.remote == nil else { continue }
+        if intent.phase == .queued { next[id]?.intent?.heldBeforePost = true }
         next[id]?.intent?.phase = .creating
         unassigned = anonymous
       }

@@ -159,6 +159,18 @@ extension Model {
     try saveBoard { constance = replica }
   }
 
+  /// A different card may have appeared between the preview and this
+  /// decision. A fresh GET must agree on every candidate and the local row.
+  /// This only withdraws the approval. Sending requires another confirmation.
+  func rejectBoardMatches(_ item: ConstanceReplica.Review, using api: any ConstanceAPI) async throws {
+    guard item.record?.intent?.heldBeforePost == true, item.record?.intent?.phase == .creating,
+          item.config == constance?.config else { throw ConstanceProblem.uncertain }
+    try await syncBoard(using: api, sendApproved: false)
+    try resolveBoardChange(item, keepingLocal: false)
+    // Import the other cards now the last match has been dismissed.
+    try await syncBoard(using: api, sendApproved: false)
+  }
+
   /// Explicit inbound resolution. No external mutation, and no automatic
   /// deletion on missing rows. Retain local-only notes, links and subtasks.
   /// A board version says nothing about local subtasks or drafts. Bind
@@ -188,9 +200,11 @@ extension Model {
           try replica.review(item.id, work: work) == item else { throw ConstanceProblem.changed }
     if var record = item.record, let intent = record.intent {
       if intent.phase == .creating {
-        guard keepingLocal else { throw ConstanceProblem.uncertain }
+        guard keepingLocal || (intent.heldBeforePost == true && intent.receipt == nil && record.remote == nil)
+        else { throw ConstanceProblem.uncertain }
         record.unconfirmedMarker = intent.id
-        replica.ignored.insert(item.id)
+        if keepingLocal { replica.ignored.insert(item.id) }
+        else { replica.ignored.remove(item.id) }
       }
       record.intent = nil
       replica.records[item.id] = record

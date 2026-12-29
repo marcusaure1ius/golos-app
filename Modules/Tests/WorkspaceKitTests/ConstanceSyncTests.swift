@@ -210,6 +210,37 @@ import XCTest
     XCTAssertEqual(try review(m, 2).reason, .conflict)
   }
 
+  func testUnrelatedIncomingCardCanBeRuledOutBeforeFirstPostWithoutAutomaticRetry() async throws {
+    for removed in [true, false] {
+      let board = TestBoard()
+      let m = try board.connected()
+      m.work.append(.init(id: 2, name: "Местная задача"))
+      try m.approveBoardChange(review(m, 2))
+      let marker = try XCTUnwrap(m.constance?.records[2]?.intent?.id)
+      board.rows.append(.init(id: UUID(), columnId: board.columns[1].id, title: "Соседняя задача",
+                              description: "Автор с доски", plannedDate: nil, updatedAt: "2"))
+      await failure(.uncertain) { try await m.syncBoard(using: board) }
+      let old = try review(m, 2)
+      if removed { board.rows.removeLast() } else { board.rows[1].title = "Соседняя правка" }
+      try await m.syncBoard(using: board, sendApproved: false)
+      XCTAssertThrowsError(try m.resolveBoardChange(old, keepingLocal: false))
+      let reopened = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+      let current = try review(reopened, 2)
+      try await reopened.rejectBoardMatches(current, using: board)
+      try await reopened.syncBoard(using: board)
+      XCTAssertTrue(board.actions.isEmpty)
+      XCTAssertEqual(try review(reopened, 2).reason, .new)
+      XCTAssertEqual(reopened.work.map(\.name), ["Смета", "Местная задача"] + (removed ? [] : ["Соседняя правка"]))
+      try reopened.approveBoardChange(review(reopened, 2))
+      try await reopened.syncBoard(using: board)
+      try await reopened.syncBoard(using: board)
+      XCTAssertEqual(board.actions, ["create"])
+      XCTAssertEqual(board.rows.last?.metadata.marker, marker)
+      XCTAssertEqual(board.rows.last?.title, "Местная задача")
+      XCTAssertEqual(reopened.constance?.records[2]?.remoteID, board.rows.last?.id)
+    }
+  }
+
   func testSecondClientCannotReplayAnUnmarkedCreateOverAnEditedRemote() async throws {
     let board = TestBoard()
     let a = try board.connected()
@@ -323,6 +354,8 @@ import XCTest
     board.uncertainBeforeCreate = true
     await failure(.uncertain) { try await m.syncBoard(using: board) }
     board.uncertainBeforeCreate = false
+    await failure(.uncertain) { try await m.rejectBoardMatches(review(m, 2), using: board) }
+    XCTAssertThrowsError(try m.resolveBoardChange(review(m, 2), keepingLocal: false))
     m.work.append(.init(id: 3, name: "Независимая"))
     try m.approveBoardChange(review(m, 3))
     await failure(.uncertain) { try await m.syncBoard(using: board) }

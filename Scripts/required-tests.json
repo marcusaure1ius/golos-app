@@ -410,6 +410,7 @@
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testUnrelatedIncomingCardCanBeRuledOutBeforeFirstPostWithoutAutomaticRetry",
         "testReceiptSurvivesMarkerRemovalBetweenCreateAndTheFirstRead",
         "testSecondClientCannotReplayAnUnmarkedCreateOverAnEditedRemote",
         "testPersistenceFailureDoesNotClearTheAPIKeyOrTheOpenEditor",

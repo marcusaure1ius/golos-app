@@ -340,7 +340,7 @@ struct ConstanceReviewView: View {
       if queued {
         if item.record?.intent?.phase == .creating {
           Text("Чтобы не создать дубль, Голос остановил отправку. Нажми «Сверить» или оставь задачу на Mac.").foregroundStyle(UI.muted)
-          if item.record?.intent?.receipt == nil, let cards = m.constance?.unassigned, !cards.isEmpty {
+          if item.record?.intent?.receipt == nil, let cards = item.matches, !cards.isEmpty {
             Text("На доске появились карточки без идентификатора Голоса. Выбери совпадение, чтобы сравнить правки. Связь сохранится только на этом Mac.").foregroundStyle(UI.muted)
             ForEach(cards) { card in
               if let fields = try? card.value(item.config.mapping) {
@@ -351,6 +351,21 @@ struct ConstanceReviewView: View {
                 }.buttonStyle(Pill()).disabled(m.synchronizing)
               }
             }
+          }
+          if item.record?.intent?.heldBeforePost == true {
+            Text("Если совпадений нет, Голос ещё раз сверит доску. Для отправки понадобится новое подтверждение.")
+              .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
+            Button(checking ? "Сверяю доску…" : "Совпадений нет") {
+              checking = true
+              Task {
+                defer { checking = false }
+                do {
+                  try await m.rejectBoardMatches(item, using: m.boardAPI())
+                  close()
+                } catch { m.syncError = (error as? ConstanceProblem ?? .unavailable).localizedDescription }
+              }
+            }.buttonStyle(Pill(primary: true)).disabled(checking || m.synchronizing)
+              .accessibilityIdentifier("constance.no-match")
           }
           Button("Оставить на Mac") { resolve(true) }.buttonStyle(Pill())
         } else {
