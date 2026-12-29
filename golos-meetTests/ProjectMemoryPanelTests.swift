@@ -569,6 +569,41 @@ import Testing
         #expect(ProjectMemoryPanel.sourceLabel(call, "  Обсуждение сметы  ", "версия 1") == "Обсуждение сметы")
     }
 
+    @Test func unchangedEditCannotCreateAnotherVersionOrManualPriority() async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project()
+        _ = try await f.base.document(owners: [p])
+        await f.worker.start()
+        await f.worker.waitUntilIdle()
+        try await f.open(p)
+        let event = try #require(f.model.heads.first?.entry.event)
+        let initialVersion = try await f.base.store.memoryPanelStamp()
+        f.model.edit(event, retract: false)
+        #expect(f.model.editForm?.valid == false)
+        f.model.reviewEdit()
+        try await f.settle()
+        #expect(f.model.correction == nil)
+        f.model.publishCorrection()
+        try await f.settle()
+        #expect(f.model.savedID == nil)
+        #expect(f.model.heads.first?.id == event.id)
+        #expect(try await f.base.store.memoryPanelStamp() == initialVersion)
+        f.model.edit(event, retract: false)
+        f.model.editForm?.text = "  \(event.statement.text)\n"
+        let date = try #require(event.statement.deadline?.earliest)
+        f.model.editForm?.earliest = date.addingTimeInterval(3_600)
+        #expect(f.model.editForm?.hasChanges == false)
+        #expect(f.model.editForm?.valid == false)
+        f.model.editForm?.text = event.statement.text + " Подтверждено."
+        f.model.editForm?.earliest = date
+        #expect(f.model.editForm?.valid == true)
+        f.model.edit(event, retract: true)
+        f.model.editForm?.text = "   "
+        #expect(f.model.editForm?.valid == false)
+        f.model.editForm?.text = "Срок не действует."
+        #expect(f.model.editForm?.valid == true)
+        await f.cleanup()
+    }
+
     @Test func runningPanelPersistsTwoDateChangesOnceIncludingRemovedDecision() async throws {
         let f = try MemoryPanelFixture(), p = try await f.base.project()
         _ = try await f.base.document(owners: [p])

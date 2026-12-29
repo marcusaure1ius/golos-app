@@ -62,6 +62,9 @@ import DictationKit
       .onChange(of: m.inbox) { _, visible in
         if visible { library.updateRecordings(recordings.updates()) }
       }
+      .task(id: m.inbox) {
+        if m.inbox { await library.refreshInsights() }
+      }
       .task(id: library.projects.map(\.uid)) {
         for project in library.projects { project.recordingSource = recordings }
         while !Task.isCancelled {

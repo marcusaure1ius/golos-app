@@ -428,11 +428,16 @@ struct ProjectMemoryPanel: View {
                             .accessibilityIdentifier("memory.edit.latest")
                     }
                 }.environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
-                if draft.earliest > draft.latest { Text("Конец периода должен быть не раньше начала.").foregroundStyle(p.danger) }
+                if draft.invalidRange { Text("Конец периода должен быть не раньше начала.").foregroundStyle(p.danger) }
             }
             if !retracting {
                 Toggle("Дата решения известна",isOn:form.hasDecisionDate)
                 if draft.hasDecisionDate { DatePicker("Дата решения",selection:form.decisionDate,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!) }
+            }
+            if draft.cleanText.isEmpty {
+                Text(retracting ? "Укажи причину отзыва." : "Введи текст записи.").font(.system(size: 12)).foregroundStyle(p.ink.opacity(0.72))
+            } else if !draft.hasChanges {
+                Text("Текст и даты не изменились.").font(.system(size: 12)).foregroundStyle(p.ink.opacity(0.72))
             }
             Button("Проверить изменение") {
                 model.reviewEdit()

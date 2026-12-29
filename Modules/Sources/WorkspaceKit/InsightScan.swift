@@ -194,7 +194,19 @@ extension Model {
 
   func refreshInsights(at now: Date = .now, force: Bool = false) async {
     guard !scanningInsights, allowsAnalysis, host?.inboxSettings.suggestions != false else { return }
-    if !force, let nextInsightScan, nextInsightScan > now, insights?.matches(self) != false { return }
+    if !force, let nextInsightScan, nextInsightScan > now, insights?.matches(self) != false {
+      // A manual correction can change (or revoke) memory without changing
+      // the task list or source files. On inbox entry, do not wait five
+      // minutes for a rescan. Reuse the analysis only at the same revision.
+      guard host?.m.inbox == true, linked, let snapshot = insights,
+            let read = knowledge?.memory?.currentRevision else { return }
+      let stamp = try? await read()
+      guard !scanningInsights, allowsAnalysis, !Task.isCancelled,
+            host?.inboxSettings.suggestions != false,
+            insights?.checkedAt == snapshot.checkedAt else { return }
+      if let stamp, stamp == snapshot.memoryRevision, snapshot.matches(self) { return }
+      insights = nil
+    }
     scanningInsights = true
     defer { scanningInsights = false }
     nextInsightScan = now.addingTimeInterval(300)
@@ -203,7 +215,10 @@ extension Model {
       guard host?.inboxSettings.suggestions != false else { return }
       insights = found
       insightError = nil
-    } catch is CancellationError { return }
+    } catch is CancellationError {
+      nextInsightScan = nil
+      return
+    }
     catch {
       insights = nil
       insightError = error as? InsightProblem ?? .unreadable

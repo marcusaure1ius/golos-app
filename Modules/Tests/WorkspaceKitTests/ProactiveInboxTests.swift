@@ -234,6 +234,56 @@ import XCTest
     XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "peer")
   }
 
+  func testReopeningInboxAfterAnotherProjectEditedMemoryRevalidatesBeforeFirstClick() async throws {
+    actor Memory {
+      var stamp = "before"
+      var reads = 0
+      var revision: String { get throws {
+        if stamp == "revoked" { throw InsightProblem.denied }
+        return stamp
+      } }
+      func change(_ value: String) { stamp = value }
+      func snapshot() -> WorkspaceMemory.Snapshot {
+        reads += 1
+        return .init(current: [], revision: stamp)
+      }
+    }
+    let l = workspace(), memory = Memory()
+    defer { l.pending?.cancel() }
+    let b = l.projects[1]
+    seed(b)
+    b.linked = true
+    b.knowledge = .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) }, extract: { _ in [] },
+      memory: .init(currentRevision: { try await memory.revision }, read: { _ in await memory.snapshot() }),
+      enqueue: { _,_ in })
+    await l.refreshInsights(at: now, force: true)
+    let original = try missing(l)
+    await memory.change("after")
+    l.m.inbox = true
+    // Opening the inbox within the ordinary five-minute cache window must
+    // read the new memory stamp even when input files and task titles match.
+    await l.refreshInsights(at: now.addingTimeInterval(2))
+    let row = try missing(l)
+    XCTAssertEqual(row.id, original.id)
+    XCTAssertEqual(b.insights?.memoryRevision, "after")
+    let reads = await memory.reads
+    XCTAssertEqual(reads, 2)
+    await l.refreshInsights(at: now.addingTimeInterval(3))
+    let unchangedReads = await memory.reads
+    XCTAssertEqual(unchangedReads, reads)
+    let link = try XCTUnwrap(row.links.first)
+    do { try await l.openInsightSource(link, for: row) }
+    catch { XCTFail("Первое открытие источника потребовало обновить список: \(error)") }
+    XCTAssertTrue(l.m === b)
+    XCTAssertFalse(l.m.inbox)
+    XCTAssertEqual(b.work.count, 2)
+    l.m.inbox = true
+    await memory.change("revoked")
+    await l.refreshInsights(at: now.addingTimeInterval(4))
+    XCTAssertNil(b.insights)
+    XCTAssertFalse(l.inboxEntries.contains { $0.insight?.id == row.id })
+  }
+
   func testRevokedMemoryCannotBeDiscussedOrSentFromExistingDraft() async throws {
     actor Revision {
       var value = "first"

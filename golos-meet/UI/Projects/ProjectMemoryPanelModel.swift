@@ -23,16 +23,29 @@ nonisolated struct MemoryEditForm {
     var latest: Date
     var hasDecisionDate: Bool
     var decisionDate: Date
-    var hasChanges: Bool {
-        if retracting { return !text.isEmpty }
-        if text != event.statement.text || (hasDecisionDate ? decisionDate : nil) != event.decisionDate { return true }
+    // Match the civil days visible in the pickers. A difference in the
+    // hidden time of day must not turn an automatic fact into a manual one.
+    private static let utc: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        return cal
+    }()
+    var cleanText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var changedText: Bool {
+        cleanText != (retracting ? "" : event.statement.text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    var changedDecision: Bool {
+        (hasDecisionDate ? Self.utc.startOfDay(for: decisionDate) : nil) != event.decisionDate.map(Self.utc.startOfDay(for:))
+    }
+    var changedDeadline: Bool {
         guard let range = event.statement.deadline else { return false }
-        return earliest != range.earliest || latest != range.latest
+        return !Self.utc.isDate(earliest, inSameDayAs: range.earliest) || !Self.utc.isDate(latest, inSameDayAs: range.latest)
     }
-    var valid: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (retracting || event.statement.kind != .deadline || earliest <= latest)
+    var invalidRange: Bool {
+        !retracting && event.statement.kind == .deadline && Self.utc.startOfDay(for: earliest) > Self.utc.startOfDay(for: latest)
     }
+    var hasChanges: Bool { changedText || (!retracting && (changedDecision || changedDeadline)) }
+    var valid: Bool { hasChanges && !cleanText.isEmpty && !invalidRange }
 }
 
 /// Each window keeps only edited fields during navigation. Source text,
@@ -52,10 +65,9 @@ nonisolated struct MemoryEditForm {
 
     func keep(_ draft: MemoryEditForm, recording: String?) {
         guard draft.hasChanges else { return }
-        let original = draft.retracting ? "" : draft.event.statement.text
         pending[.init(project: draft.event.projectID, recording: recording)] = .init(
             eventID: draft.event.id, retracting: draft.retracting,
-            text: draft.text == original ? nil : draft.text, earliest: draft.earliest, latest: draft.latest,
+            text: draft.changedText ? draft.text : nil, earliest: draft.earliest, latest: draft.latest,
             hasDecisionDate: draft.hasDecisionDate, decisionDate: draft.decisionDate)
     }
 
@@ -471,19 +483,19 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     func applyToReplacement() {
         guard let old = editForm, let next = replacement, !busy, !loading, !stale else { return }
         edit(next, retract: old.retracting)
-        if old.retracting || old.text != old.event.statement.text { editForm?.text = old.text }
-        if let range = old.event.statement.deadline, range.earliest != old.earliest || range.latest != old.latest {
+        if old.changedText { editForm?.text = old.text }
+        if old.changedDeadline {
             editForm?.earliest = old.earliest
             editForm?.latest = old.latest
         }
-        if (old.hasDecisionDate ? old.decisionDate : nil) != old.event.decisionDate {
+        if old.changedDecision {
             editForm?.hasDecisionDate = old.hasDecisionDate
             editForm?.decisionDate = old.decisionDate
         }
     }
     func reviewEdit() {
         guard let form = editForm, form.valid, canReviewEdit else { return }
-        prepareCorrection(form.event, text: form.text, retract: form.retracting,
+        prepareCorrection(form.event, text: form.cleanText, retract: form.retracting,
                           earliest: form.earliest, latest: form.latest,
                           decision: form.hasDecisionDate && !form.retracting ? form.decisionDate : nil)
     }

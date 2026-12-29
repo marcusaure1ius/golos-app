@@ -204,6 +204,7 @@
         "reopeningAReplacedDraftRequiresAComparisonAndKeepsOnlyReviewedFields",
         "sharedMeetingKeepsIndependentProjectDraftsAndChecksTheFileBeforeRestoring",
         "runningPanelPersistsTwoDateChangesOnceIncludingRemovedDecision",
+        "unchangedEditCannotCreateAnotherVersionOrManualPriority",
         "manualPreviewCASRejectsJournalChangeInsteadOfOverwritingIt",
         "previewBackKeepsInputButSwitchingProjectOrClosingDropsIt",
         "manualDateOnlyControlsPersistCanonicalCivilDaysWithoutImportDateSubstitution"
@@ -507,6 +508,7 @@
         "testRemovingOneConflictSourceReleasesOnlyTheNoticeAndCanSendOrDiscussAgain",
         "testDiscussAfterSendingReturnsToTheOriginalMessageWithoutReplacingAnotherDraft",
         "testChangedMeetingRevocationAndWriteConflictBlockCreation",
+        "testReopeningInboxAfterAnotherProjectEditedMemoryRevalidatesBeforeFirstClick",
         "testRevokedMemoryCannotBeDiscussedOrSentFromExistingDraft",
         "testSameNamesCrossProjectCountExcerptsAndDiscussRetainsBothOriginalSources",
         "testSnoozeDeclineReindexAndRestartDoNotResurfaceDismissedAdvice",
