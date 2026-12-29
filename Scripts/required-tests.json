@@ -393,6 +393,11 @@
         "testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit",
         "testNegationHomonymsCompletedAndThirdMentionOfCancelledWork"
       ],
+      "WorkspaceKitTests.ConstanceTransportTests": [
+        "testBothJSONAndFragmentedSSECarryTheAuthenticatedCallAndPreserveUnicode",
+        "testMapAuthenticationConflictAndTransientErrorsIndependently",
+        "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
+      ],
       "WorkspaceKitTests.ConstanceSyncTests": [
         "testChangedColumnsWrongProjectAndUntrustedInputCannotReachWrite",
         "testDeniedKeychainExpiryStalePreviewAndDisconnectDuringReadAreSafe",

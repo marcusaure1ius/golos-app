@@ -82,6 +82,9 @@ import Foundation
       case 429, 500...599: throw ConstanceProblem.unavailable
       default: throw ConstanceProblem.invalid
       }
+      guard http.mimeType == "application/json" || http.mimeType == "text/event-stream" else {
+        throw ConstanceProblem.invalid
+      }
       let payload = try await Self.read(stream, eventStream: http.mimeType == "text/event-stream", id: id)
       guard let decoded = try? JSONDecoder().decode(T.self, from: payload) else { throw ConstanceProblem.invalid }
       return decoded
@@ -94,13 +97,26 @@ import Foundation
     var data = Data()
     let limit = 16 * 1024 * 1024
     if eventStream {
+      // Count bytes before buffering each line (including comments and
+      // delimiters). An SSE event may span multiple data fields and packets.
+      var line = Data()
       var count = 0
-      for try await line in stream.lines {
-        count += line.utf8.count
+      var skipLF = false
+      for try await byte in stream {
+        count += 1
         guard count <= limit else { throw ConstanceProblem.invalid }
-        guard line.hasPrefix("data:") else { continue }
-        let bytes = Data(line.dropFirst(5).utf8)
-        if let value = try decode(bytes, id: id) { return value }
+        if skipLF, byte == 10 { skipLF = false; continue }
+        skipLF = byte == 13
+        guard byte == 13 || byte == 10 else { line.append(byte); continue }
+        if line.isEmpty {
+          if !data.isEmpty, let value = try decode(data, id: id) { return value }
+          data.removeAll(keepingCapacity: true)
+        } else if line.starts(with: "data:".utf8) {
+          if !data.isEmpty { data.append(10) }
+          let bytes = line.dropFirst(5)
+          data.append(contentsOf: bytes.dropFirst(bytes.first == 32 ? 1 : 0))
+        }
+        line.removeAll(keepingCapacity: true)
       }
     } else {
       for try await byte in stream {
@@ -119,7 +135,8 @@ import Foundation
        method.hasPrefix("notifications/") { return nil }
     guard response["id"] as? String == id, response["error"] == nil,
           let result = response["result"] as? [String:Any],
-          result["isError"] == nil || result["isError"] as? Bool == false,
+          result["isError"] == nil || (result["isError"] as? Bool == false &&
+            CFGetTypeID(result["isError"] as CFTypeRef) == CFBooleanGetTypeID()),
           let contents = result["content"] as? [[String:Any]], contents.count == 1,
           contents[0]["type"] as? String == "text",
           let text = contents[0]["text"] as? String else { throw ConstanceProblem.invalid }
