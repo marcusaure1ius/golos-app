@@ -71,8 +71,8 @@ extension AgentRun {
     var brief = ProjectBrief()
     let whole = !turn.selected && turn.scope == "Весь проект"
     guard turn.selected || whole || turn.scope == "Только задачи" else { throw AgentFailure.restricted }
-    briefPin = ProjectBrief.Pin(model)
-    validatedTasks = model.work
+    if whole { briefPin = ProjectBrief.Pin(model) }
+    if whole || turn.targets.contains(where: { $0.taskID != nil }) || turn.scope == "Только задачи" { validatedTasks = model.work }
     if whole {
       brief.row("Проект", model.name + (model.about.clean.isEmpty ? "" : " — " + model.about.clean))
     }

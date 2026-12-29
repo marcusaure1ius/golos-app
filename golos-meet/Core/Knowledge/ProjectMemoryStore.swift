@@ -118,7 +118,7 @@ extension ProjectStore {
                 // 257-candidate state without decoding an oversized input set.
                 let retired = Set(supersessions.map(\.targetID)).sorted { $0.uuidString < $1.uuidString }
                 let excluding = retired.isEmpty ? "" : " AND e.id NOT IN (" + Array(repeating: "?", count: retired.count).joined(separator: ",") + ")"
-                let active = try db.rows("SELECT e.body FROM memory_events e WHERE e.project_id=? AND e.slot=? AND json_extract(e.body,'$.action')='assertion' AND NOT EXISTS (SELECT 1 FROM memory_links l WHERE l.target_id=e.id AND l.kind IN ('replaces','retracts','corrects'))" + excluding + " ORDER BY e.sequence LIMIT 257", bindings: [lease.projectID.uuidString, slot] + retired.map(\.uuidString))
+                let active = try db.rows("SELECT e.body FROM memory_events e WHERE e.project_id=? AND e.slot=? AND json_extract(e.body,'$.action')='assertion' AND NOT EXISTS (SELECT 1 FROM memory_links l WHERE l.target_id=e.id AND l.kind IN ('replaces','retracts','corrects'))" + excluding + " AND " + MemorySQL.eligible + " ORDER BY e.sequence LIMIT 257", bindings: [lease.projectID.uuidString, slot] + retired.map(\.uuidString))
                 let addedCandidates = draft.action == .assertion ? 1 : 0
                 guard active.count + addedCandidates <= 256 else { throw ProjectMemoryError.limited }
                 let event = MemoryEvent(id: UUID(), projectID: lease.projectID, origin: lease.origin, action: draft.action,
@@ -181,7 +181,7 @@ extension ProjectStore {
     func memoryHeadRows(projectID: UUID, limit: Int) throws -> [(Int64, Int64, MemoryEvent, Bool)] {
         guard (1...200).contains(limit) else { throw ProjectMemoryError.invalid }
         return try memoryTransaction { db in
-            try db.rows("SELECT h.sequence, e.sequence, e.body, h.manual FROM memory_head_versions h JOIN memory_events e ON e.id=h.event_id WHERE h.project_id=? AND NOT EXISTS (SELECT 1 FROM memory_head_versions newer WHERE newer.project_id=h.project_id AND newer.slot=h.slot AND newer.sequence>h.sequence) ORDER BY h.sequence DESC LIMIT ?", bindings: [projectID.uuidString, String(limit + 1)]).map {
+            try db.rows("SELECT h.sequence, e.sequence, e.body, h.manual FROM memory_head_versions h JOIN memory_events e ON e.id=h.event_id WHERE h.project_id=? AND NOT EXISTS (SELECT 1 FROM memory_head_versions newer WHERE newer.project_id=h.project_id AND newer.slot=h.slot AND newer.sequence>h.sequence) AND " + MemorySQL.eligible + " ORDER BY h.sequence DESC LIMIT ?", bindings: [projectID.uuidString, String(limit + 1)]).map {
                 guard let seq = Int64($0[0]), let eventSeq = Int64($0[1]) else { throw ProjectMemoryError.invalid }
                 return (seq, eventSeq, try MemoryEncoding.decode(MemoryEvent.self, $0[2]), $0[3] == "1")
             }
@@ -195,7 +195,7 @@ extension ProjectStore {
     func memoryHeadStatus(projectID: UUID, expectedVersions: [Int64], events: [MemoryEvent], limit: Int) throws -> [(state: MemoryEvidenceState, superseded: [UUID], conflicts: [UUID])] {
         guard (1...200).contains(limit) else { throw ProjectMemoryError.invalid }
         return try memoryTransaction { db in
-            let versions = try db.rows("SELECT h.sequence FROM memory_head_versions h WHERE h.project_id=? AND NOT EXISTS (SELECT 1 FROM memory_head_versions newer WHERE newer.project_id=h.project_id AND newer.slot=h.slot AND newer.sequence>h.sequence) ORDER BY h.sequence DESC LIMIT ?", bindings: [projectID.uuidString, String(limit + 1)]).map { row in
+            let versions = try db.rows("SELECT h.sequence FROM memory_head_versions h JOIN memory_events e ON e.id=h.event_id WHERE h.project_id=? AND NOT EXISTS (SELECT 1 FROM memory_head_versions newer WHERE newer.project_id=h.project_id AND newer.slot=h.slot AND newer.sequence>h.sequence) AND " + MemorySQL.eligible + " ORDER BY h.sequence DESC LIMIT ?", bindings: [projectID.uuidString, String(limit + 1)]).map { row in
                 guard let value = Int64(row[0]) else { throw ProjectMemoryError.invalid }; return value
             }
             guard versions == expectedVersions else { throw ProjectMemoryError.stale }
@@ -221,6 +221,17 @@ extension ProjectStore {
 
 /// No connection escapes these synchronous store transactions.
 nonisolated enum MemorySQL {
+    // A manual decision also excludes later automatic rewordings of the same
+    // evidence. Keep those rows in history, outside heads and both conflict ends.
+    static let eligible = """
+    (json_extract(e.body, '$.origin') <> 'model' OR NOT EXISTS (
+        SELECT 1 FROM memory_events m, json_each(m.body, '$.evidenceChunkIDs') reviewed
+        WHERE m.project_id=e.project_id AND json_extract(m.body, '$.origin')='manual'
+          AND json_array_length(m.body, '$.parentEventIDs')>0
+          AND reviewed.value IN (SELECT value FROM json_each(e.body, '$.evidenceChunkIDs'))
+    ))
+    """
+
     static func reviewedEvidence(project: UUID, chunkIDs: Set<String>, db: ProjectDatabase) throws -> Bool {
         guard !chunkIDs.isEmpty else { return false }
         let sql = """
@@ -239,7 +250,7 @@ nonisolated enum MemorySQL {
                 let superseded = try db.rows("SELECT event_id FROM memory_links WHERE target_id=? AND kind IN ('replaces','retracts','corrects') ORDER BY event_id", bindings: [event.id.uuidString]).compactMap { UUID(uuidString: $0[0]) }
                 // A superseded conflict endpoint is historical, not an active
                 // contradictory candidate. The relation itself is retained.
-                let conflicts = try db.rows("SELECT CASE WHEN l.event_id=? THEN l.target_id ELSE l.event_id END AS other FROM memory_links l WHERE l.kind='conflicts' AND (l.event_id=? OR l.target_id=?) AND NOT EXISTS (SELECT 1 FROM memory_links r WHERE r.target_id=other AND r.kind IN ('replaces','retracts','corrects')) ORDER BY other", bindings: Array(repeating: event.id.uuidString, count: 3)).compactMap { UUID(uuidString: $0[0]) }
+                let conflicts = try db.rows("SELECT e.id FROM memory_links l JOIN memory_events e ON e.id=(CASE WHEN l.event_id=? THEN l.target_id ELSE l.event_id END) WHERE l.kind='conflicts' AND (l.event_id=? OR l.target_id=?) AND NOT EXISTS (SELECT 1 FROM memory_links r WHERE r.target_id=e.id AND r.kind IN ('replaces','retracts','corrects')) AND " + eligible + " ORDER BY e.id", bindings: Array(repeating: event.id.uuidString, count: 3)).compactMap { UUID(uuidString: $0[0]) }
                 return (known ? (current ? .current : .stale) : .unconfirmed, superseded, conflicts)
             }
     }

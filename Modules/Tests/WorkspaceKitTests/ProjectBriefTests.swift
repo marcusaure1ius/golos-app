@@ -20,7 +20,10 @@ import XCTest
     XCTAssertFalse(all.answer.contains("ЧУЖОЙ"))
     XCTAssertTrue(all.detail?.contains("проект") == true)
     f.m.scope = "Только задачи"
+    let recordings = f.m.recordingSource
+    f.m.recordingSource = .init(list: { _ in XCTFail("Область задач не разрешает чтение списка встреч"); return [] })
     try await f.send(question, cloud: false)
+    f.m.recordingSource = recordings
     XCTAssertNil(f.message.status)
     XCTAssertFalse(f.message.citations.isEmpty)
     XCTAssertTrue(f.message.citations.allSatisfy { $0.taskID != nil })

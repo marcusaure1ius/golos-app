@@ -324,6 +324,23 @@ import WorkspaceKit
         _ = try await history.publish([.init(statement: duplicate, evidenceChunkIDs: [hit.id])], lease: replay)
         #expect(try await history.heads(projectID: f.a).heads.count == 1)
         #expect(try await f.adapter.overview(f.a).current.map(\.text) == [corrected.text])
+
+        // A retired quote must also stay out of the *next* conflict graph.
+        let doc = try await f.add("Источник,Лимит\nСигма,12", owner: f.a)
+        let found = try await f.adapter.search.search("Сигма", scope: .project(f.a))
+        let newer = try #require(found.hits.first)
+        let later = try await history.begin(projectID: f.a, producerKey: "next", hits: [newer])
+        let independent = MemoryStatement(subject: "Новый ключ", kind: .decision, conditions: [:], text: corrected.text)
+        _ = try await history.publish([.init(statement: independent, evidenceChunkIDs: [newer.id])], lease: later)
+        let fresh = try await f.adapter.overview(f.a)
+        #expect(fresh.conflicts.isEmpty)
+        #expect(fresh.current.map(\.text) == [corrected.text, corrected.text])
+        #expect(try await history.history(projectID: f.a).entries.count == 5)
+        try FileManager.default.removeItem(at: try await f.worker.fileURL(for: doc.currentVersion))
+        let deleted = try await f.adapter.overview(f.a)
+        #expect(deleted.current.map(\.text) == [corrected.text])
+        #expect(deleted.conflicts.isEmpty)
+        #expect(deleted.omitted)
     }
 
     @Test func manualRisksAndPromisesRemainScopedAndEditable() async throws {
