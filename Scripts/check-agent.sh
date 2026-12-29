@@ -61,4 +61,7 @@ if missing:
 
 PY
 python3 Scripts/agent-quality.py --offline --links "$GOLOS_AGENT_EVAL_REPORT" "$GOLOS_PROJECT_AGENT_REPORT"
+if [[ "${1:-}" == --all ]]; then
+  python3 Scripts/verify-tests.py modules .build/agent-tests.log
+fi
 exit "$rc"

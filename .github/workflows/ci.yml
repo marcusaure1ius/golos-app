@@ -20,7 +20,7 @@ jobs:
           xcodebuild -version
           shasum -a 256 -c Vendor/SHA256SUMS
           for script in Scripts/*.sh; do bash -n "$script"; done
-          python3 -m py_compile Scripts/release.py
+          python3 -m py_compile Scripts/*.py
       - name: Build updater and test modules
         run: |
           swift build --package-path Modules -c release --product GolosUpdater
@@ -35,4 +35,16 @@ jobs:
             -skip-testing:golos-meetTests/LocalDocumentExtractorTests \
             -skip-testing:golos-meetTests/MeetingAssignmentRuntimeTests \
             -skip-testing:golos-meetTests/MeetingAssignmentTests" 2>&1 | tee "$RUNNER_TEMP/tests.log"
-          grep -Eq 'Test run with [1-9][0-9]* tests in .* passed' "$RUNNER_TEMP/tests.log"
+          python3 Scripts/verify-tests.py ci-host "$RUNNER_TEMP/tests.log"
+      - name: Verify real regressions in an isolated copy
+        run: python3 Scripts/test-mutations.py
+      - name: Preserve synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-evidence-${{ github.sha }}
+          path: |
+            .build/agent-quality.json
+            .build/agent-project.json
+          if-no-files-found: error
+          retention-days: 14

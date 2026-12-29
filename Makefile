@@ -34,7 +34,7 @@ test:
 	xcodebuild test $(XCODE_PACKAGE_FLAGS) -scheme golos-meet -destination 'platform=macOS' -derivedDataPath "$(DERIVED_DATA)" -only-testing:golos-meetTests -skip-testing:golos-meetTests/PipelineE2ETests CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual
 
 check: test
-	cd Modules && swift test
+	bash Scripts/check-agent.sh --all
 
 .PHONY: check-agent evaluate-agent
 check-agent:

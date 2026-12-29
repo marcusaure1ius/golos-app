@@ -14,7 +14,8 @@ make -C "$work" check XCODE_PACKAGE_FLAGS="-disableAutomaticPackageResolution -p
 for suite in DocumentFormatImportTests LocalDocumentExtractorTests MeetingAssignmentRuntimeTests MeetingAssignmentTests; do
   grep -Fq "Suite $suite passed" "$log" || { echo "Нет подтверждения для $suite"; exit 1; }
 done
-grep -Fq '** TEST SUCCEEDED **' "$log"
+python3 "$work/Scripts/verify-tests.py" host "$log"
+python3 "$work/Scripts/verify-tests.py" modules "$log"
 grep -Eq 'testPreviewChannelAndNumericOrdering.* passed' "$log"
 [[ "$(git rev-parse HEAD)" == "$sha" && -z "$(git status --porcelain)" ]]
 echo "$sha" > .build/verified-release

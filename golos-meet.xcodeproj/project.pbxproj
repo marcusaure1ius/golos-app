@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A05100000000000000000010 /* v6-fixture in Resources */ = {isa = PBXBuildFile; fileRef = A05100000000000000000020 /* v6-fixture */; };
+		A05100000000000000000011 /* v6-manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = A05100000000000000000021 /* v6-manifest.json */; };
+		A05100000000000000000012 /* v7-fixture in Resources */ = {isa = PBXBuildFile; fileRef = A05100000000000000000022 /* v7-fixture */; };
+		A05100000000000000000013 /* v7-manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = A05100000000000000000023 /* v7-manifest.json */; };
 		A01300000000000000000001 /* onnxruntime in Frameworks */ = {isa = PBXBuildFile; productRef = A01300000000000000000011 /* onnxruntime */; };
 		A01300000000000000000002 /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = A01300000000000000000012 /* Tokenizers */; };
 		A01400000000000000000002 /* GolosModules in Frameworks */ = {isa = PBXBuildFile; productRef = A01400000000000000000012 /* GolosModules */; };
@@ -30,6 +34,10 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A05100000000000000000020 /* v6-fixture */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "v6-fixture"; path = "research/memory-history-36/v6-fixture"; sourceTree = SOURCE_ROOT; };
+		A05100000000000000000021 /* v6-manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "v6-manifest.json"; path = "research/memory-history-36/v6-manifest.json"; sourceTree = SOURCE_ROOT; };
+		A05100000000000000000022 /* v7-fixture */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "v7-fixture"; path = "research/memory-queue-37/v7-fixture"; sourceTree = SOURCE_ROOT; };
+		A05100000000000000000023 /* v7-manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "v7-manifest.json"; path = "research/memory-queue-37/v7-manifest.json"; sourceTree = SOURCE_ROOT; };
 		75EC79622FE330CC00D3BFD9 /* golos-meet.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Голос.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		75EC796F2FE330CD00D3BFD9 /* golos-meetTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "golos-meetTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		75EC79792FE330CD00D3BFD9 /* golos-meetUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "golos-meetUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -87,6 +95,10 @@
 				75EC79642FE330CC00D3BFD9 /* golos-meet */,
 				75EC79722FE330CD00D3BFD9 /* golos-meetTests */,
 				75EC797C2FE330CD00D3BFD9 /* golos-meetUITests */,
+				A05100000000000000000020 /* v6-fixture */,
+				A05100000000000000000021 /* v6-manifest.json */,
+				A05100000000000000000022 /* v7-fixture */,
+				A05100000000000000000023 /* v7-manifest.json */,
 				75EC79632FE330CC00D3BFD9 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -236,6 +248,10 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A05100000000000000000010 /* v6-fixture in Resources */,
+				A05100000000000000000011 /* v6-manifest.json in Resources */,
+				A05100000000000000000012 /* v7-fixture in Resources */,
+				A05100000000000000000013 /* v7-manifest.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

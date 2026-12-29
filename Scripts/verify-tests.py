@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Verify positives from real test events. Do not accept a summary line alone."""
+import argparse
+import json
+import re
+from pathlib import Path
+
+REQUIRED = json.loads(Path(__file__).with_name("required-tests.json").read_text())
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def verified(profile, raw):
+    manifest = REQUIRED["modules" if profile == "modules" else "host"]
+    log = re.sub(r"\x1b\[[0-9;]*m", "", raw).replace("\u200b", "")
+    require(not re.search(r"(?m)^(?:✘ (?:Test|Suite)|Restarting after unexpected exit|\*\* TEST FAILED)", log),
+            "Обнаружен сбой или перезапуск тестов.")
+    check = r"(?m)^[✔━] Test (\w+)\(.*? passed after "
+    skipped = set(re.findall(r"(?m)^➜ Test (\w+)\(", log))
+    if profile == "modules":
+        if "** TEST SUCCEEDED **" in log:
+            log = log.split("** TEST SUCCEEDED **", 1)[1]
+            skipped = set(re.findall(r"(?m)^➜ Test (\w+)\(", log))
+        events = re.findall(r"(?m)^Test Case '-\[(\w+\.\w+) (test\w+)\]' (passed|skipped|failed) \(", log)
+        passed = set()
+        for suite, fn, result in events:
+            name = suite + "." + fn
+            require(result != "failed", name)
+            (skipped if result == "skipped" else passed).add(name)
+        missing = {suite+"."+fn for suite, names in manifest["required"].items() for fn in names} - passed
+        require(not missing, "Нет успешной проверки " + ", ".join(sorted(missing)))
+        swift = set(re.findall(check, log))
+        require(len(passed) >= 247 and len(swift) >= 128, "Сократился набор тестов модулей.")
+        count = len(passed) + len(swift)
+    else:
+        require("** TEST SUCCEEDED **" in log, "Нет подтверждения завершения Xcode.")
+        log = log.split("** TEST SUCCEEDED **", 1)[0]
+        skipped = set(re.findall(r"(?m)^➜ Test (\w+)\(", log))
+        # Run suites serially. Pin individual cases in high-risk suites and
+        # require the full previously validated floor for every other suite.
+        count = 0
+        for suite, floor in manifest["minimumBySuite"].items():
+            if profile == "ci-host" and suite in manifest["nativeSuites"]:
+                continue
+            start = f"◇ Suite {suite} started."
+            end = f"Suite {suite} passed after "
+            require(log.count(start) == 1 and log.count(end) == 1, f"Нет успешного набора {suite}.")
+            section = log.split(start, 1)[1].split(end, 1)[0]
+            passed = set(re.findall(check, section))
+            missing = set(manifest["required"].get(suite, [])) - passed
+            require(not missing, suite + " · отсутствуют " + ", ".join(sorted(missing)))
+            require(len(passed) >= floor, f"Сократился набор {suite} · {len(passed)} из {floor}.")
+            count += len(passed)
+        known = [line for line in log.splitlines() if " recorded a known issue" in line]
+        require(len(known) == 12 and all("SQLiteFixtureScope.swift:" in line for line in known),
+                "Изменились отрицательные проверки обработки ошибок SQLite.")
+    other = skipped - set(manifest["optional"])
+    require(not other, "Новый пропуск тестов " + ", ".join(sorted(other)))
+    return count
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("profile", choices=["host", "ci-host", "modules"])
+    parser.add_argument("log", type=Path)
+    args = parser.parse_args()
+    log = args.log.read_text(errors="replace")
+    try:
+        count = verified(args.profile, log)
+    except ValueError as error:
+        raise SystemExit(str(error))
+    # The gate itself must detect a green summary with absent or skipped cases.
+    is_module = args.profile == "modules"
+    target = ("testThreeMeetingsEditCancelPersistAndRepeat" if is_module
+              else "memoryAnswerValidatesCurrentHeadsRevisionsAndOwnershipBeforeReturningEvidence")
+    for broken in ["✔ Test run with 1 test in 1 suite passed after 0.01 seconds.\n** TEST SUCCEEDED **",
+                   log.replace(target, "unexpectedReplacement"),
+                   log + "\n➜ Test newlyDisabled() skipped.\n** TEST SUCCEEDED **" if is_module else
+                   log.replace("** TEST SUCCEEDED **", "➜ Test newlyDisabled() skipped.\n** TEST SUCCEEDED **")]:
+        try:
+            verified(args.profile, broken)
+        except ValueError:
+            continue
+        raise SystemExit("Проверка пропустила неполный прогон.")
+    print(f"Проверено успешных тестов · {args.profile} · {count}")
+
+
+if __name__ == "__main__":
+    main()

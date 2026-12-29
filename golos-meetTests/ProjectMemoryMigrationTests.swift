@@ -4,9 +4,10 @@ import Testing
 @testable import golos_meet
 
 @MainActor @Suite struct ProjectMemoryMigrationTests {
+    // The test host must never need access to the checkout in Documents.
+    private final class BundleToken {}
     private var fixture: URL {
-        URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("research/memory-history-36/v6-fixture")
+        Bundle(for: BundleToken.self).resourceURL!.appendingPathComponent("v6-fixture")
     }
     private func copyFixture() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("memory-v6-migration-\(UUID())")
