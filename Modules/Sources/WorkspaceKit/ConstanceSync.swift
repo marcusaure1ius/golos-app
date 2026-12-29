@@ -119,9 +119,11 @@ extension Model {
     syncGeneration = UUID()
   }
 
-  func approveBoardChange(_ review: ConstanceReplica.Review) throws {
+  func approveBoardChange(_ review: ConstanceReplica.Review, grant: ConstanceGrant? = nil) throws {
     guard !synchronizing, var replica = constance, replica.config.project == uid else { throw ConstanceProblem.changed }
+    try checkBoardGrant(grant, id: review.id)
     try replica.approve(review, work: work)
+    replica.records[review.id]?.intent?.grantStamp = grant?.stamp
     try saveBoard { constance = replica }
   }
 
@@ -130,8 +132,12 @@ extension Model {
   func resolveBoardChange(_ item: ConstanceReplica.Review, keepingLocal: Bool) throws {
     guard !synchronizing, var replica = constance, replica.config.project == uid,
           try replica.review(item.id, work: work) == item else { throw ConstanceProblem.changed }
-    if item.record?.intent?.phase == .creating { throw ConstanceProblem.uncertain }
-    if var record = item.record, record.intent != nil {
+    if var record = item.record, let intent = record.intent {
+      if intent.phase == .creating {
+        guard keepingLocal else { throw ConstanceProblem.uncertain }
+        record.unconfirmedMarker = intent.id
+        replica.ignored.insert(item.id)
+      }
       record.intent = nil
       replica.records[item.id] = record
       try saveBoard { constance = replica }
@@ -152,6 +158,7 @@ extension Model {
         updated.append(card)
       }
       replica.records[item.id]?.base = value
+      replica.records[item.id]?.conflicted = nil
       try saveBoard { work = updated; constance = replica }
     } else {
       guard item.reason == .remoteRemoval else { throw ConstanceProblem.changed }
@@ -199,6 +206,7 @@ extension Model {
 
     var board = try await refresh()
     guard sendApproved else { return }
+    var waiting = false
     for id in start.records.keys.sorted() {
       guard let initial = start.records[id]?.intent else { continue }
       // One update and one move are the longest possible operation. Each
@@ -206,7 +214,11 @@ extension Model {
       for _ in 0..<2 {
         var replica = try current()
         guard var record = replica.records[id], let intent = record.intent, intent.id == initial.id else { break }
-        guard intent.phase == .queued else { throw ConstanceProblem.uncertain }
+        guard intent.phase == .queued else { waiting = true; break }
+        // The user may have approved this offline. Never export a quote
+        // after a revocation, even if the visible card did not change.
+        let access = try await boardGrant(id)
+        guard try current() == replica, access?.stamp == intent.grantStamp else { throw ConstanceProblem.restricted }
         guard try work.first(where: { $0.id == id })?.constanceFields() == intent.wanted,
               record.remote == intent.expected else { throw ConstanceProblem.changed }
         let phase: ConstanceReplica.Intent.Phase
@@ -251,8 +263,9 @@ extension Model {
         board = try await refresh()
         if phase != .editing { break }
       }
-      if try current().records[id]?.intent?.id == initial.id { throw ConstanceProblem.uncertain }
+      if try current().records[id]?.intent?.id == initial.id { waiting = true }
     }
+    if waiting { throw ConstanceProblem.uncertain }
   }
 
   func syncNow(sendApproved: Bool = true) async {

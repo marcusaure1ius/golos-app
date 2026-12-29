@@ -14,9 +14,10 @@ public struct WorkspaceConstance {
 }
 
 enum ConstanceProblem: Error, LocalizedError, Equatable {
-  case address, permission, unavailable, invalid, mapping, changed, keychain, saving, uncertain, duplicate, date
+  case restricted, address, permission, unavailable, invalid, mapping, changed, keychain, saving, uncertain, duplicate, date
   var errorDescription: String? {
     switch self {
+    case .restricted: "Проверь доступ к материалам задачи и разрешения всех проектов. Для материалов «Только на Mac» отправка закрыта."
     case .address: "Укажи HTTPS-адрес Constance без параметров. HTTP доступен только на этом Mac."
     case .permission: "Constance отклонил ключ или сессия истекла. Проверь доступ и введи новый ключ."
     case .unavailable: "Constance недоступен. Локальные изменения сохранены. Повтори проверку после подключения."

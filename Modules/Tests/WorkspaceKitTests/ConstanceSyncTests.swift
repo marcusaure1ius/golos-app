@@ -16,6 +16,7 @@ import XCTest
   var onRead: (() -> Void)?
   var onWrite: (() -> Void)?
   var blockedBeforeCreate = false
+  var uncertainBeforeCreate = false
   var actions: [String] = []
   var keys: [String:Data] = [:]
   var vaultDenied = false
@@ -61,6 +62,7 @@ import XCTest
   }
   func create(_ value: ConstanceFields, column: UUID, marker: UUID) async throws -> ConstanceCard {
     if blockedBeforeCreate { throw ConstanceProblem.permission }
+    if uncertainBeforeCreate { actions.append("interrupted"); throw URLError(.networkConnectionLost) }
     let card = ConstanceCard(id: UUID(), columnId: column, title: value.title, description: value.description(marker: marker),
                              plannedDate: value.plannedDate, updatedAt: "1")
     rows.append(card)
@@ -160,6 +162,97 @@ import XCTest
     XCTAssertEqual(reopened.m.work.map(\.id), [1,2])
     XCTAssertEqual(reopened.m.constance?.records[2]?.remoteID, board.rows.last?.id)
     XCTAssertEqual(board.rows.last?.metadata.assignee, "Оля")
+  }
+
+  func testStartingTwiceFromSameQueuedSnapshotUsesOneRemoteCardEvenAfterPeerEdit() async throws {
+    for edit in [false, true] {
+      let board = TestBoard()
+      let a = try board.connected()
+      a.work.append(.init(id: 2, name: "Компас"))
+      try a.approveBoardChange(review(a, 2))
+      let saved = try JSONEncoder().encode(ProjectData(a))
+      let b = try JSONDecoder().decode(ProjectData.self, from: saved).restore()
+      try await a.syncBoard(using: board)
+      if edit { board.rows[1].title = "Наружная правка" }
+      try await b.syncBoard(using: board)
+      XCTAssertEqual(board.actions, ["create"])
+      XCTAssertEqual(board.rows.count, 2)
+      for m in [a, b] {
+        XCTAssertEqual(m.work.map(\.id), [1,2])
+        XCTAssertEqual(m.constance?.records[2]?.remoteID, board.rows[1].id)
+      }
+      if edit {
+        XCTAssertEqual(try review(b, 2).reason, .conflict)
+        XCTAssertEqual(b.work.last?.name, "Компас")
+      } else { XCTAssertEqual(b.constance?.queued, 0) }
+    }
+  }
+
+  func testRevertingLocalEditWhileSendingDoesNotAcceptPartOfTheRemoteEdit() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    let prior = m.work[0]
+    m.work[0].name = "Изменено"
+    m.work[0].stage = .done
+    try m.approveBoardChange(review(m, 1))
+    board.onWrite = { m.work[0] = prior }
+    try await m.syncBoard(using: board)
+    try await m.syncBoard(using: board)
+    XCTAssertEqual(board.actions, ["edit"])
+    XCTAssertEqual(board.rows[0].title, "Изменено")
+    XCTAssertEqual(m.work.first, prior)
+    XCTAssertEqual(try review(m, 1).reason, .conflict)
+  }
+
+  func testUncertainCreateDoesNotBlockIndependentApproval() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    m.work.append(.init(id: 2, name: "Неизвестный результат"))
+    try m.approveBoardChange(review(m, 2))
+    board.uncertainBeforeCreate = true
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    board.uncertainBeforeCreate = false
+    m.work.append(.init(id: 3, name: "Независимая"))
+    try m.approveBoardChange(review(m, 3))
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    XCTAssertEqual(board.actions, ["interrupted", "create"])
+    XCTAssertEqual(board.rows.map(\.title), ["Смета", "Независимая"])
+    XCTAssertEqual(m.constance?.records[3]?.remoteID, board.rows.last?.id)
+    XCTAssertEqual(try review(m, 2).reason, .unknown)
+  }
+
+  func testQuotedCardRequiresAllSourceOwnersOnPreviewAndAgainBeforeEveryWrite() async throws {
+    let f = AgentFixture(), board = TestBoard()
+    let m = f.m
+    m.constance = ConstanceReplica(config: board.config(m))
+    try await m.syncBoard(using: board, sendApproved: false)
+    m.work[0].links = [Attachment(f.doc)]
+    m.work[0].note = "Секретный фрагмент"
+    let offer = try review(m, 1)
+    XCTAssertThrowsError(try m.approveBoardChange(offer))
+    f.secondOwner = true
+    await failure(.restricted) { _ = try await m.boardGrant(1) }
+    f.secondOwner = false
+    let grant = try await m.boardGrant(1)
+    XCTAssertEqual(grant?.owners.count, 1)
+    try m.approveBoardChange(offer, grant: grant)
+    let data = try JSONEncoder().encode(ProjectData(m))
+    let reopened = try JSONDecoder().decode(ProjectData.self, from: data).restore()
+    reopened.knowledge = m.knowledge
+    reopened.linked = true
+    reopened.availableDocuments = [f.doc]
+    f.secondOwner = true
+    await failure(.restricted) { try await reopened.syncBoard(using: board) }
+    f.secondOwner = false
+    f.revision = "other"
+    await failure(.restricted) { try await reopened.syncBoard(using: board) }
+    XCTAssertTrue(board.actions.isEmpty)
+    XCTAssertEqual(reopened.work[0].note, "Секретный фрагмент")
+    try reopened.resolveBoardChange(review(reopened, 1), keepingLocal: false)
+    try reopened.approveBoardChange(review(reopened, 1), grant: try await reopened.boardGrant(1))
+    try await reopened.syncBoard(using: board)
+    XCTAssertEqual(board.actions, ["create"])
+    XCTAssertTrue(board.rows.last?.description?.contains("Секретный фрагмент") == true)
   }
 
   func testTwoClientsCannotSilentlyOverwriteEachOtherOrEraseMissingRow() async throws {

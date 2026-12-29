@@ -5,6 +5,10 @@ import Foundation
 struct ConstanceReplica: Equatable, Codable, Sendable {
   struct Record: Equatable, Codable, Sendable {
     var remoteID: UUID?
+    // If the user stops waiting for a lost acknowledgement, leave a
+    // tombstone so a late response can never import another copy.
+    var unconfirmedMarker: UUID?
+    var conflicted: Bool?
     var base: ConstanceFields?
     var remote: ConstanceCard?
     var intent: Intent?
@@ -17,6 +21,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     var expected: ConstanceCard?
     var phase = Phase.queued
     var approvedAt = Date()
+    var grantStamp: Data?
   }
 
   /// A confirmation sheet is an immutable preview. Never derive a fresh
@@ -26,6 +31,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     let id: Int
     let local: ConstanceFields?
     let record: Record?
+    let links: [Attachment]
     let peer: ConstanceFields?
     let reason: Reason
     enum Reason: String, Sendable {
@@ -64,10 +70,10 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       if ignored.contains(id) { return nil }
       reason = .new
     } else if peer == nil { reason = .remoteRemoval }
-    else if peer != record?.base { reason = .conflict }
+    else if record?.conflicted == true || peer != record?.base { reason = .conflict }
     else if current == nil { reason = .localRemoval }
     else { reason = .modified }
-    return .init(config: config, id: id, local: current, record: record, peer: peer, reason: reason)
+    return .init(config: config, id: id, local: current, record: record, links: task?.links ?? [], peer: peer, reason: reason)
   }
 
   func reviews(for work: [Work]) throws -> [Review] {
@@ -104,7 +110,10 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     for (id, var item) in records {
       let current = try local[id].map { try work[$0].constanceFields() }
       var peer = item.remoteID.flatMap { byID[$0] }
-      if let pending = item.intent, pending.phase == .creating, let ack = byMarker[pending.id] {
+      let marker = item.intent?.expected == nil ? item.intent?.id ?? item.unconfirmedMarker : nil
+      if item.remoteID == nil, let marker, let ack = byMarker[marker] {
+        item.unconfirmedMarker = nil
+        ignored.remove(id)
         peer = ack
         item.remoteID = ack.id
       }
@@ -112,7 +121,8 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       let value = try peer?.value(config.mapping)
       item.remote = peer
       if let intent = item.intent {
-        if intent.phase != .queued && intent.wanted == value && (peer != nil || intent.phase == .deleting) {
+        if intent.wanted == value && (peer != nil || intent.phase == .deleting) {
+          item.conflicted = nil
           // A lost acknowledgment. A later local edit remains a new change.
           item.base = value
           item.intent = nil
@@ -132,9 +142,13 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
           if value == edited && current == intent.wanted {
             item.intent?.phase = .queued
             item.intent?.expected = peer
-          } else if current != intent.wanted || peer != prior { item.intent = nil }
+          } else if current != intent.wanted || peer != prior {
+            item.intent = nil
+            if peer != prior && current != value { item.conflicted = true }
+          }
           else { item.intent?.phase = .queued }
         } else if current != intent.wanted || peer != intent.expected {
+          if peer != intent.expected && current != value { item.conflicted = true }
           item.intent = nil
         } else {
           item.intent?.phase = .queued
@@ -142,10 +156,11 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       }
 
       if item.intent == nil {
-        if value == nil && current == nil { next[id] = nil; continue }
+        if value == nil && current == nil && item.unconfirmedMarker == nil { next[id] = nil; continue }
         if current == value {
+          item.conflicted = nil
           item.base = value
-        } else if current == item.base, let value, let index = local[id] {
+        } else if item.conflicted != true, current == item.base, let value, let index = local[id] {
           value.apply(to: &work[index])
           item.base = value
         }

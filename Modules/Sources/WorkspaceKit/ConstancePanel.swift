@@ -291,6 +291,8 @@ struct ConstanceReviewView: View {
   let item: ConstanceReplica.Review
   let close: () -> Void
   @State private var showOutgoing = false
+  @State private var grant: ConstanceGrant?
+  @State private var checking = false
 
   var body: some View {
     let queued = item.record?.intent != nil
@@ -306,7 +308,8 @@ struct ConstanceReviewView: View {
       value("Constance", item.peer)
       if queued {
         if item.record?.intent?.phase == .creating {
-          Text("Отправка началась. Нажми «Сверить», чтобы проверить результат без повторного создания.").foregroundStyle(UI.muted)
+          Text("Нет подтверждения. Нажми «Сверить» или оставь задачу на Mac. Если карточка появится позже, Голос узнает её по идентификатору.").foregroundStyle(UI.muted)
+          Button("Оставить на Mac") { resolve(true) }.buttonStyle(Pill())
         } else {
           Button("Снять с отправки") { resolve(false) }.buttonStyle(Pill())
         }
@@ -314,6 +317,9 @@ struct ConstanceReviewView: View {
         if let fields = item.local {
           let marker = item.record?.remote?.metadata.marker
           Text("На доску «\(item.config.environment.name)» попадут название, статус, срок и описание. Исполнитель записывается в описании. Новая карточка получит идентификатор для защиты от дублей.").foregroundStyle(UI.muted)
+          if let grant {
+            Text("Материалы проектов · " + grant.owners.joined(separator: ", ")).foregroundStyle(UI.muted)
+          }
           Text(fields.description(marker: marker)).textSelection(.enabled)
           if item.reason == .conflict { Text("Правка заменит версию на доске.").foregroundStyle(UI.danger) }
         } else {
@@ -323,7 +329,7 @@ struct ConstanceReviewView: View {
           Button("Отмена") { showOutgoing = false }.buttonStyle(Pill())
           Button(sending ? "Подтвердить отправку" : "Удалить из Constance") {
             do {
-              try m.approveBoardChange(item)
+              try m.approveBoardChange(item, grant: grant)
               close()
               Task { await m.syncNow() }
             } catch { m.syncError = error.localizedDescription }
@@ -334,7 +340,17 @@ struct ConstanceReviewView: View {
         if let status = item.local?.stage, item.config.mapping.outbound[status] == nil {
           Text("Для «\(status.rawValue)» нет колонки. Проверь настройки доски.").foregroundStyle(UI.muted)
         } else {
-          Button(sending ? "Проверить отправку" : "Проверить удаление") { showOutgoing = true }.buttonStyle(Pill(primary: true))
+          Button(checking ? "Проверяю доступ…" : (sending ? "Проверить отправку" : "Проверить удаление")) {
+            checking = true
+            m.syncError = nil
+            Task {
+              defer { checking = false }
+              do {
+                grant = try await m.boardGrant(item.id)
+                showOutgoing = true
+              } catch { m.syncError = (error as? ConstanceProblem ?? .restricted).localizedDescription }
+            }
+          }.buttonStyle(Pill(primary: true)).disabled(checking)
         }
         if item.peer != nil {
           Button(item.local == nil ? "Вернуть на Mac" : "Принять версию Constance") { resolve(false) }.buttonStyle(Pill())
