@@ -1,4 +1,4 @@
-"""Two explicit steps for a private release, with read-only verification in between."""
+"""Prepare a draft and separately publish it to the original public repository."""
 import argparse
 import hashlib
 import json
@@ -11,6 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "marcusaure1ius/golos-app"
+REPO_ID = 1515321137
 APP = "com.golos.golos-meet"
 ZIP = "golos-app-macOS-arm64.zip"
 LIMITS = {ZIP: 192 * 1024**2, ZIP + ".sig": 128 * 1024}
@@ -46,10 +47,21 @@ def verify_remote(info, tag, sha, files, notes, draft, preview):
                 "Загрузка не завершена или контрольная сумма отличается.")
 
 
-def private():
+def check_repository():
     info = json.loads(run("gh", "api", f"repos/{REPO}"))
-    require(info["full_name"] == REPO and info["private"] is True and info["visibility"] == "private",
-            "Выпуск разрешён только в приватном репозитории golos-app.")
+    require(info.get("id") == REPO_ID and info.get("full_name") == REPO
+            and info.get("visibility") == "public" and info.get("private") is False
+            and all(info.get(k) is False for k in ("fork", "archived", "disabled")),
+            "Проверьте адрес и доступность исходного публичного репозитория golos-app.")
+
+
+def check_ci(runs, sha):
+    # GitHub returns newest first. Do not fall back to an older success during a retry.
+    latest = next((r for r in runs if r.get("path") == ".github/workflows/ci.yml"
+                   and r.get("event") == "push" and r.get("head_sha") == sha), None)
+    require(latest and latest.get("status") == "completed" and latest.get("conclusion") == "success"
+            and all((latest.get(k) or {}).get("id") == REPO_ID for k in ("repository", "head_repository")),
+            "Дождитесь успешного Golos CI на этом коммите в golos-app.")
 
 
 def release(tag, action):
@@ -91,12 +103,11 @@ def release(tag, action):
         require(inside == info and inside.get("GolosCommit") == sha,
                 "Архив не соответствует сборке или коммиту.")
 
-    private()
+    check_repository()
     commit = run("gh", "api", f"repos/{REPO}/commits/{sha}", "--jq", ".sha")
-    require(commit == sha, "Отправьте коммит в приватный репозиторий.")
+    require(commit == sha, "Отправьте коммит в golos-app.")
     runs = json.loads(run("gh", "api", f"repos/{REPO}/actions/runs?head_sha={sha}&event=push"))["workflow_runs"]
-    ci = [r for r in runs if r["path"] == ".github/workflows/ci.yml" and r["head_sha"] == sha]
-    require(ci and ci[0]["conclusion"] == "success", "Дождитесь успешного Golos CI на этом коммите.")
+    check_ci(runs, sha)
     releases = json.loads(run("gh", "api", f"repos/{REPO}/releases?per_page=100"))
     require(all(version(r["tag_name"]) < expected for r in releases if not r["draft"]),
             "Номер релиза уже использован или устарел.")
@@ -112,7 +123,7 @@ def release(tag, action):
     require(not any(entry["ref"] == ref for entry in tags), "Тег уже существует.")
     common = [tag, "--repo", REPO]
     if action == "draft":
-        private()
+        check_repository()
         run("gh", "release", "create", *common, str(folder / ZIP), str(folder / (ZIP + ".sig")),
             "--target", sha, "--draft", "--prerelease=" + str(preview).lower(), "--title", "Голос " + tag[1:] + (" · тестовая версия" if preview else ""), "--notes-file", str(changelog))
 
@@ -122,9 +133,9 @@ def release(tag, action):
         verify_remote(remote, tag, sha, files, notes, draft, preview)
 
     verify(True)
-    print("Проверены приватный черновик, описание и обе контрольные суммы", tag, sha, flush=True)
+    print("Проверены черновик, описание и обе контрольные суммы", tag, sha, flush=True)
     if action == "publish":
-        private()
+        check_repository()
         run("gh", "release", "edit", *common, "--draft=false", "--latest=" + str(not preview).lower())
         verify(False)
         if not preview:

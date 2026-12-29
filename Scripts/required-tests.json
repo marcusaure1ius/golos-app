@@ -504,6 +504,7 @@
         "testOnlyNewerPublishedStableTags",
         "testPreviewChannelAndNumericOrdering",
         "testProgressCountsActualBytes",
+        "testPublicReleaseRequestsIgnoreEmbeddedURLsAndAccountSettings",
         "testSlowProgressExtendsOnlyIdleDeadline"
       ],
       "WorkspaceKitTests.AgentBenchmarkTests": [

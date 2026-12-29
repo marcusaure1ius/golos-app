@@ -39,10 +39,7 @@ enum LocalCommand {
         process.arguments = arguments
         process.environment = [
             "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8",
-            "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1",
-            "GH_NO_UPDATE_NOTIFIER": "1", "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
-            "GH_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"
         ]
         let pipe = Pipe()
         process.standardInput = FileHandle.nullDevice
@@ -84,25 +81,30 @@ enum LocalCommand {
 }
 
 public enum GitHubUpdates {
-    // gh can write a JSON error body to stdout. Retry only a partial ZIP from our packager.
+    // Retry only a partial ZIP from our packager, never a JSON error body.
     static let zipHeader: [UInt8] = [0x50, 0x4b, 0x03, 0x04]
+
+    static func publicRequest(for asset: Release.Asset?) -> (path: String, arguments: [String]) {
+        // -q must be first so a user curlrc cannot inject headers, credentials or output files.
+        // GitHub may redirect an asset to a signed HTTPS download. Only the numeric
+        // asset ID is used from the feed, never a publisher-provided download URL.
+        let media = asset == nil ? "application/vnd.github+json" : "application/octet-stream"
+        let resource = asset.map { "/assets/\($0.id)" } ?? "?per_page=100"
+        let url = "https://api.github.com/repos/\(Release.repository)/releases\(resource)"
+        return ("/usr/bin/curl", ["-q", "--fail", "--silent", "--location", "--max-redirs", "4",
+                                 "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15",
+                                 "--header", "Accept: \(media)", "--url", url])
+    }
 
     private static func api(_ asset: Release.Asset? = nil,
                             received: (Int) -> Void = { _ in }) throws -> Data {
-        let paths = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
-        guard let gh = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else {
-            throw UpdateFailure("Для доступа к приватным релизам установите GitHub CLI и войдите через gh auth login.")
-        }
-        let media = asset != nil ? "application/octet-stream" : "application/vnd.github+json"
-        let resource = asset.map { "/assets/\($0.id)" } ?? "?per_page=100"
-        let args = ["api", "--hostname", "github.com", "--method", "GET", "-H", "Accept: \(media)",
-                    "repos/\(Release.repository)/releases\(resource)"]
+        let request = publicRequest(for: asset)
         guard let asset else {
-            return try LocalCommand.run(gh, args, limit: 4 * 1024 * 1024,
-                                        failure: "Не удалось проверить обновления. Проверьте интернет и вход в GitHub CLI.")
+            return try LocalCommand.run(request.path, request.arguments, limit: 4 * 1024 * 1024,
+                                        failure: "Не удалось получить список обновлений с GitHub. Проверьте подключение и повторите позже.")
         }
         let archive = asset.name == Release.archive
-        return try LocalCommand.run(gh, args, limit: asset.size, timeout: archive ? 1800 : 120,
+        return try LocalCommand.run(request.path, request.arguments, limit: asset.size, timeout: archive ? 1800 : 120,
                                     idleTimeout: archive ? 120 : nil,
                                     retryPrefix: archive ? zipHeader : nil,
                                     failure: archive ? "Не удалось загрузить архив обновления. Повторите попытку."

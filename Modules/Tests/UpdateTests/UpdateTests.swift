@@ -43,6 +43,36 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(release.notes, "Исправления.")
     }
 
+    func testPublicReleaseRequestsIgnoreEmbeddedURLsAndAccountSettings() throws {
+        var response = try XCTUnwrap(JSONSerialization.jsonObject(with: entry("v1.1.0")) as? [String: Any])
+        var assets = try XCTUnwrap(response["assets"] as? [[String: Any]])
+        for i in assets.indices {
+            assets[i]["url"] = "https://other.invalid/leak"
+            assets[i]["browser_download_url"] = "file:///unexpected"
+        }
+        response["assets"] = assets
+        let feed = try JSONSerialization.data(withJSONObject: [response])
+        let release = try XCTUnwrap(Release.latest(in: feed, than: current, previews: false))
+        let base = "https://api.github.com/repos/marcusaure1ius/golos-app/releases"
+        let calls: [(Release.Asset?, String)] = [(nil, "?per_page=100"), (release.zip, "/assets/11"),
+                                                (release.seal, "/assets/12")]
+        for (asset, suffix) in calls {
+            let request = GitHubUpdates.publicRequest(for: asset)
+            XCTAssertEqual(request.path, "/usr/bin/curl")
+            let args = request.arguments
+            XCTAssertEqual(args.first, "-q", "Не читать настройки пользователя из .curlrc")
+            func values(_ flag: String) -> [String] {
+                zip(args, args.dropFirst()).compactMap { $0.0 == flag ? $0.1 : nil }
+            }
+            XCTAssertEqual(values("--url"), [base + suffix])
+            XCTAssertEqual(values("--header"), [asset == nil ? "Accept: application/vnd.github+json" : "Accept: application/octet-stream"])
+            XCTAssertEqual(values("--proto"), ["=https"])
+            XCTAssertEqual(values("--proto-redir"), ["=https"])
+            XCTAssertTrue(args.contains("--fail") && args.contains("--location"))
+            XCTAssertTrue(Set(args).isDisjoint(with: ["--netrc", "--user", "--insecure", "-k", "-u", "--config", "-K"]))
+        }
+    }
+
     func testFailsClosedOnBadAssetsOrDigest() throws {
         XCTAssertThrowsError(try Release.newer(in: Data(), than: current))
         XCTAssertThrowsError(try Release.newer(in: entry("v1.0.0", seal: Data()), than: current))
