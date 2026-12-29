@@ -55,7 +55,7 @@ struct AgentLine: Sendable {
       }
       var speaker = ""
       if let who = text.prefixMatch(of: #/^([А-ЯЁA-Z][а-яёa-z]+(?: [А-ЯЁA-Z][а-яёa-z]+)?)\s*(?::|—)\s+/#),
-         !["решение", "поручение", "задача", "договорились", "отмена", "срок", "вопрос"].contains(who.1.lowercased()) {
+         !["решение", "решили", "поручение", "задача", "договорились", "нужно", "надо", "итог", "вывод", "план", "отмена", "срок", "вопрос"].contains(who.1.lowercased()) {
         speaker = String(who.1)
         text = String(text[who.range.upperBound...])
       }

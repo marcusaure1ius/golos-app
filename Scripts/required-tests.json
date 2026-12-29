@@ -662,6 +662,8 @@
         "testIdenticalNamesDifferentRevisionsRequireBothLinksAndClarification"
       ],
       "WorkspaceKitTests.ProactiveInboxTests": [
+        "testCollectiveDecisionKeepsTheTaskUnassignedFromInboxThroughReopen",
+        "testOnlyNamedActorsOrFirstPersonPromisesAssignWork",
         "testRemovingOneConflictSourceReleasesOnlyTheNoticeAndCanSendOrDiscussAgain",
         "testDiscussAfterSendingReturnsToTheOriginalMessageWithoutReplacingAnotherDraft",
         "testChangedMeetingRevocationAndWriteConflictBlockCreation",

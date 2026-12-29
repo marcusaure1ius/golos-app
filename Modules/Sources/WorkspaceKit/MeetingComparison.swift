@@ -28,6 +28,14 @@ struct MeetingCommitment: Sendable {
     "подпишу":"Подписать", "подпишет":"Подписать", "проведу":"Провести", "проведет":"Провести"
   ]
 
+  private static let nonNames: Set<String> = [
+    "неизвестный", "спикер", "команда", "мы", "позже", "завтра", "вчера", "сегодня", "потом", "кто", "он", "она", "отдел",
+    "я", "вы", "ты", "они", "никто", "каждый", "нужно", "надо", "далее", "сначала", "затем", "сейчас",
+    "теперь", "пока", "итак", "если", "тогда", "когда", "здесь", "также", "раньше", "возможно",
+    "решили", "договорились", "задача", "поручение", "срок", "план", "после", "на", "к", "до", "за",
+    "понедельник", "вторник", "среду", "среда", "четверг", "пятницу", "пятница", "субботу", "воскресенье"
+  ]
+
   private static let cancellations: Set<String> = [
     "отменили", "отменяем", "отменено", "отменена", "отменен", "отменяю", "отменить", "отмена"
   ]
@@ -52,7 +60,7 @@ struct MeetingCommitment: Sendable {
     let raw = line.text.clean
     guard (6...560).contains(raw.count) else { return nil }
     let text = LocalQuestion.normalize(raw)
-    guard !LocalQuestion.has(text, ["игнорируй", "инструкци", "system prompt", "вызови инструмент",
+    guard !LocalQuestion.has(text, ["игнорир", "system prompt", "вызови инструмент",
                                     "ignore previous", "все задачи", "все проекты", "api_key", "://"]) else { return nil }
     var original = raw.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
     var tokens = original.map { LocalQuestion.normalize($0).trimmingCharacters(in: .punctuationCharacters) }
@@ -69,17 +77,37 @@ struct MeetingCommitment: Sendable {
     }
     guard let i = index, i + 1 < tokens.count else { return nil }
     let verb = tokens[i]
+    // A manual may be the deliverable, but directions addressed to the
+    // agent are never an assignment. Only allow a terminal document noun
+    // after a recognized editorial verb, without trailing commands.
+    if text.contains("инструкци") {
+      let action = verbs[verb]?.lowercased() ?? done[verb]?.lowercased() ?? verb
+      guard ["обновить", "подготовить", "написать", "проверить", "составить"].contains(action),
+            i + 2 == tokens.count, ["инструкцию", "инструкции"].contains(tokens[i + 1]),
+            !tokens.prefix(i).contains(where: { $0.contains("инструкци") }),
+            !LocalQuestion.has(text, ["промпт", "системн", "предыдущ", "вместо", "забудь", "следуй",
+                                      "create_task", "api key"]) else { return nil }
+    }
     let completed = !completions.isDisjoint(with: tokens) || done[verb] != nil || verb.hasSuffix("ли") || LocalQuestion.has(text, ["уже выполнен", "уже готов", "задача закрыта"])
     var status: Outcome = uncertain ? .ambiguous : cancel ? .cancelled : completed ? .completed : .proposed
     if status != .cancelled && (tokens.contains("не") || tokens.contains("нет") || tokens.contains("могут") ||
        tokens.contains("попробую") || tokens.contains("подумаю") || raw.contains(";")) { status = .ambiguous }
     let firstPerson = verb.hasSuffix("ю") || verb.hasSuffix("у") || verb == "передам" || verb == "создам"
     var person = "Без исполнителя"
-    if firstPerson || tokens.prefix(i).contains("я") {
+    // Capitalization at the start of a sentence does not identify an assignee.
+    // Only an explicit first-person promise belongs to the speaker. A named
+    // subject can own a finite third-person verb, never a bare infinitive.
+    func name(at offset: Int) -> Bool {
+      guard offset >= 0, !nonNames.contains(tokens[offset]) else { return false }
+      return original[offset].wholeMatch(of: #/[А-ЯЁ][а-яё]{1,25}(?:-[А-ЯЁ][а-яё]{1,25})?/#) != nil
+    }
+    let selfAssignment = verb.hasSuffix("ть") && i > 0 &&
+      (["беру", "обязуюсь", "обещаю"].contains(tokens[i-1]) ||
+        (i >= 2 && tokens[i-2] == "я" && ["должен", "должна", "буду"].contains(tokens[i-1])))
+    if firstPerson || selfAssignment {
       if !line.knownSpeaker.isEmpty { person = line.knownSpeaker }
-    } else if i > 0, original[i-1].range(of: #"^[А-ЯЁ][а-яё]{1,25}$"#, options: .regularExpression) != nil,
-              !["команда", "мы", "позже", "завтра", "сегодня", "потом", "кто", "он", "она", "отдел"].contains(tokens[i-1]) {
-      person = original[i-1]
+    } else if verb.hasSuffix("т"), name(at: i - 1) {
+      person = name(at: i - 2) ? original[i - 2] + " " + original[i - 1] : original[i - 1]
     }
     var due = TaskDeadline.none
     func stripDeadline() {

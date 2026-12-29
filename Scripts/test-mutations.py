@@ -18,6 +18,10 @@ ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
 # Defect, test, and the expected XCTest diagnostic for that specific contract.
 DEFECTS = [
+    ("MeetingComparison", 'else if verb.hasSuffix("т"), name(at: i - 1) {',
+     'else if i > 0, original[i - 1].first?.isUppercase == true {',
+     "ProactiveInboxTests.testCollectiveDecisionKeepsTheTaskUnassignedFromInboxThroughReopen",
+     "Коллективное решение приняли за имя исполнителя"),
     ("InboxActivity", "fresh.rows.contains(row), owner.canCite(row.links)", "owner.canCite(row.links)",
      "ProactiveInboxTests.testMemoryWithdrawalDuringReadInvalidatesTheOldQuoteAndDoesNotMarkItRead",
      "Из входящих открыли отозванный фрагмент"),
@@ -202,7 +206,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 27 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 28 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"
