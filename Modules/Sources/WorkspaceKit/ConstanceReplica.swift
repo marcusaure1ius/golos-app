@@ -1,0 +1,171 @@
+import Foundation
+
+/// A three-way merge for one explicit project/environment pair. The base is
+/// the last agreed representation. A missing remote row never deletes a task.
+struct ConstanceReplica: Equatable, Codable, Sendable {
+  struct Record: Equatable, Codable, Sendable {
+    var remoteID: UUID?
+    var base: ConstanceFields?
+    var remote: ConstanceCard?
+    var intent: Intent?
+  }
+
+  struct Intent: Equatable, Codable, Identifiable, Sendable {
+    enum Phase: String, Codable, Sendable { case queued, creating, editing, moving, deleting }
+    var id = UUID()
+    let wanted: ConstanceFields?
+    var expected: ConstanceCard?
+    var phase = Phase.queued
+    var approvedAt = Date()
+  }
+
+  /// A confirmation sheet is an immutable preview. Never derive a fresh
+  /// outgoing operation from a stale button after data changes.
+  struct Review: Identifiable, Equatable, Sendable {
+    let config: ConstanceConfig
+    let id: Int
+    let local: ConstanceFields?
+    let record: Record?
+    let peer: ConstanceFields?
+    let reason: Reason
+    enum Reason: String, Sendable {
+      case new = "Только в Голосе"
+      case modified = "Изменено в Голосе"
+      case localRemoval = "Удалено в Голосе"
+      case remoteRemoval = "Нет на доске"
+      case conflict = "Изменено с двух сторон"
+      case approved = "Ожидает отправки"
+      case unknown = "Проверяем отправку"
+    }
+  }
+
+  let config: ConstanceConfig
+  var active = true
+  var periodic = false
+  var columns: [ConstanceColumn] = []
+  var records = [Int:Record]()
+  var ignored = Set<Int>()
+  var refreshed: Date?
+  var queued: Int { records.values.filter { $0.intent != nil }.count }
+
+  func review(_ id: Int, work: [Work]) throws -> Review? {
+    try review(id, local: work.first(where: { $0.id == id }))
+  }
+
+  private func review(_ id: Int, local task: Work?) throws -> Review? {
+    let current = try task?.constanceFields()
+    let record = records[id]
+    let peer = try record?.remote?.value(config.mapping)
+    let reason: Review.Reason
+    if let intent = record?.intent {
+      reason = intent.phase == .queued ? .approved : .unknown
+    } else if current == peer { return nil }
+    else if record?.remoteID == nil {
+      if ignored.contains(id) { return nil }
+      reason = .new
+    } else if peer == nil { reason = .remoteRemoval }
+    else if peer != record?.base { reason = .conflict }
+    else if current == nil { reason = .localRemoval }
+    else { reason = .modified }
+    return .init(config: config, id: id, local: current, record: record, peer: peer, reason: reason)
+  }
+
+  func reviews(for work: [Work]) throws -> [Review] {
+    let byID = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { a,_ in a })
+    guard byID.count == work.count else { throw ConstanceProblem.invalid }
+    let ids = Set(byID.keys).union(records.keys)
+    return try ids.sorted().compactMap { try review($0, local: byID[$0]) }.sorted { lhs,rhs in
+      (lhs.reason == .new ? 1 : 0) < (rhs.reason == .new ? 1 : 0)
+    }
+  }
+
+  mutating func approve(_ preview: Review, work: [Work]) throws {
+    guard active, try review(preview.id, work: work) == preview,
+          preview.record?.intent == nil,
+          preview.local != nil || preview.record?.remote != nil else { throw ConstanceProblem.changed }
+    if let desired = preview.local {
+      guard config.mapping.outbound[desired.stage] != nil else { throw ConstanceProblem.mapping }
+    }
+    var record = preview.record ?? Record()
+    if record.remote == nil { record.remoteID = nil }
+    record.intent = Intent(wanted: preview.local, expected: record.remote)
+    records[preview.id] = record
+  }
+
+  mutating func merge(_ board: ConstanceBoard, work: inout [Work], high: inout Int, now: Date) throws {
+    try board.validate(config.environment.id)
+    try config.mapping.check(board.columns)
+    guard active, Set(work.map(\.id)).count == work.count else { throw ConstanceProblem.changed }
+    let byID = Dictionary(uniqueKeysWithValues: board.tasks.map { ($0.id, $0) })
+    let byMarker = Dictionary(uniqueKeysWithValues: board.tasks.compactMap { item in item.metadata.marker.map { ($0, item) } })
+    let local = Dictionary(uniqueKeysWithValues: work.indices.map { (work[$0].id, $0) })
+    var associated = Set<UUID>()
+    var next = records
+    for (id, var item) in records {
+      let current = try local[id].map { try work[$0].constanceFields() }
+      var peer = item.remoteID.flatMap { byID[$0] }
+      if let pending = item.intent, pending.phase == .creating, let ack = byMarker[pending.id] {
+        peer = ack
+        item.remoteID = ack.id
+      }
+      if let peer, !associated.insert(peer.id).inserted { throw ConstanceProblem.duplicate }
+      let value = try peer?.value(config.mapping)
+      item.remote = peer
+      if let intent = item.intent {
+        if intent.phase != .queued && intent.wanted == value && (peer != nil || intent.phase == .deleting) {
+          // A lost acknowledgment. A later local edit remains a new change.
+          item.base = value
+          item.intent = nil
+          if value == nil {
+            next[id] = nil
+            continue
+          }
+        } else if intent.phase == .creating && peer == nil {
+          // No idempotency guarantee on the server. A socket error after
+          // POST can never be repaired by automatically issuing another POST.
+          next[id] = item
+          continue
+        } else if intent.phase == .editing, let peer, var edited = intent.wanted,
+                  let prior = intent.expected, let stage = config.mapping.inbound[prior.columnId],
+                  peer.id == prior.id, peer.columnId == prior.columnId {
+          edited.stage = stage
+          if value == edited && current == intent.wanted {
+            item.intent?.phase = .queued
+            item.intent?.expected = peer
+          } else if current != intent.wanted || peer != prior { item.intent = nil }
+          else { item.intent?.phase = .queued }
+        } else if current != intent.wanted || peer != intent.expected {
+          item.intent = nil
+        } else {
+          item.intent?.phase = .queued
+        }
+      }
+
+      if item.intent == nil {
+        if value == nil && current == nil { next[id] = nil; continue }
+        if current == value {
+          item.base = value
+        } else if current == item.base, let value, let index = local[id] {
+          value.apply(to: &work[index])
+          item.base = value
+        }
+      }
+      next[id] = item
+    }
+
+    var number = max(high, work.map(\.id).max() ?? 0, records.keys.max() ?? 0)
+    for remote in board.tasks where !associated.contains(remote.id) {
+      guard number < Int.max else { throw ConstanceProblem.invalid }
+      number += 1
+      let value = try remote.value(config.mapping)
+      var task = Work(id: number, name: value.title, prefix: "T")
+      value.apply(to: &task)
+      work.append(task)
+      next[number] = Record(remoteID: remote.id, base: value, remote: remote)
+    }
+    records = next
+    high = number
+    columns = board.columns.sorted { $0.position < $1.position }
+    refreshed = now
+  }
+}

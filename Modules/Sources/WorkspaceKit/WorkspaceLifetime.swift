@@ -34,6 +34,9 @@ final class WorkspaceLifetime {
         if library?.projects.contains(where: { $0.folders.contains { !$0.paused } }) == true {
           await library?.refreshFolders()
         }
+        if library?.projects.contains(where: { $0.constance?.periodic == true }) == true {
+          await library?.refreshBoards()
+        }
         do { try await Task.sleep(for: refreshInterval) } catch { return }
       }
     }
@@ -80,7 +83,7 @@ final class WorkspaceLifetime {
 
   static func readyForUpdate() -> Bool {
     let sessions = Array(shared.retained.values) + [shared.active].compactMap { $0 }
-    return sessions.allSatisfy { !$0.m.importing && $0.m.responding == nil && $0.safeToRelease() }
+    return sessions.allSatisfy { !$0.m.importing && $0.m.responding == nil && !$0.projects.contains(where: \.synchronizing) && $0.safeToRelease() }
   }
 
   func mayQuit(confirm: (Library) -> Bool) -> Bool {

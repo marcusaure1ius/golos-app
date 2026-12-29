@@ -107,6 +107,8 @@ struct Preferences: View {
               Toggle("Открытые задачи", isOn: $m.showTasks).labelsHidden().toggleStyle(.switch)
             }.padding(.horizontal, 17).padding(.vertical, 15)
               .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(UI.line))
+          case .connections:
+            ConstancePanel().id(m.uid)
           case .appearance:
             theme
           case .notifications:

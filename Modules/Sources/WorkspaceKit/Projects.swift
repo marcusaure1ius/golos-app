@@ -68,6 +68,10 @@ struct ProjectRow: View {
               }
             }
             if !p.demo {
+              OptionRow("arrow.triangle.2.circlepath", "Constance") {
+                library.move(index)
+                p.openConstance()
+              }
               OptionRow("list.bullet", "Сводка проекта") {
                 library.move(index)
                 p.newChat()

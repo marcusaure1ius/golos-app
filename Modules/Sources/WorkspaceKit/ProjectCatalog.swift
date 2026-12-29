@@ -200,6 +200,7 @@ extension Library {
 
   func deleteProject(_ owner: Model) async {
     guard canModify(owner), projects.contains(where: { $0 === owner }) else { return }
+    guard !owner.synchronizing else { m.warning = "Дождись синхронизации задач."; return }
     guard reserveCatalogWrite() else { return }
     busy = true
     defer { releaseCatalogWrite(); refreshed() }
@@ -218,6 +219,10 @@ extension Library {
         return
       }
     }
+    if let pair = owner.constance?.config {
+      do { try owner.forgetConstanceKey(pair) }
+      catch { m.warning = ConstanceProblem.keychain.localizedDescription }
+    }
     remove(owner)
     persist()
   }
@@ -225,7 +230,7 @@ extension Library {
 
 extension Model {
   var isPristine: Bool {
-    !demo && !wasLinked && !importing && draftTask.isEmpty && !adding && about.isEmpty && threads.count == 1 &&
+    constance == nil && priorBoards.isEmpty && !demo && !wasLinked && !importing && draftTask.isEmpty && !adding && about.isEmpty && threads.count == 1 &&
       quickDraft.isEmpty && !threads[0].pinned && threads[0].title == "Новый чат" && threads[0].alertText == nil &&
       threads[0].messages.isEmpty &&
       threads[0].question.isEmpty && threads[0].draft.isEmpty && threads[0].attachments.isEmpty && work.isEmpty && docs.isEmpty && meetings.isEmpty &&

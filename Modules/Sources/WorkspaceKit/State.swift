@@ -154,6 +154,14 @@ struct Conversation: Identifiable, Codable {
   var preview: LocalDoc?
   var previewLink: Attachment?
   var knowledge: WorkspaceKnowledge?
+  var constance: ConstanceReplica? { didSet { save?() } }
+  var priorBoards: [ConstanceReplica] = [] { didSet { save?() } }
+  var synchronizing = false
+  var lastBoardAttempt: Date?
+  var syncMessage: String?
+  var syncError: String?
+  var showSync = false
+  @ObservationIgnored var syncGeneration = UUID()
   var availableDocuments: [WorkspaceDocument] = []
   var readingDocument: Attachment?
   var documentVisit = UUID()

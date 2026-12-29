@@ -114,6 +114,8 @@ struct Notice: Codable, Identifiable {
   }
 }
 struct ProjectData: Codable {
+  var constance: ConstanceReplica?
+  var priorBoards: [ConstanceReplica]?
   var wasLinked: Bool?
   var quickDraft: String?
   var pendingTask: TaskDraft?
@@ -127,6 +129,8 @@ struct ProjectData: Codable {
   @MainActor init(_ m: Model) {
     uid = m.uid
     wasLinked = m.wasLinked
+    constance = m.constance
+    priorBoards = m.priorBoards.isEmpty ? nil : m.priorBoards
     quickDraft = m.quickDraft.isEmpty ? nil : m.quickDraft
     name = m.name
     about = m.about
@@ -147,6 +151,8 @@ struct ProjectData: Codable {
     m.length = length == "Кратко" ? "Кратко" : "Обычно"
     m.uid = uid
     m.wasLinked = wasLinked ?? false
+    if constance?.config.project == uid { m.constance = constance }
+    m.priorBoards = (priorBoards ?? []).filter { $0.config.project == uid && !$0.active }
     m.quickDraft = quickDraft ?? ""
     m.name = name
     m.about = about
@@ -253,6 +259,7 @@ struct Snapshot: Codable {
         }
       }
     }
+    p.syncGeneration = UUID()
     p.stopAllReplies()
     p.cancelFolderRefresh()
     p.save = nil

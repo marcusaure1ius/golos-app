@@ -1,0 +1,275 @@
+import Foundation
+
+/// MCP does not provide a compare-and-swap operation. Serialize this app's
+/// clients for a board, then re-read before every mutation. Independent
+/// external clients can still race in the server's read/write interval.
+@MainActor private enum BoardLease {
+  static var owners = Set<String>()
+  static func acquire(_ board: String) async throws {
+    while !owners.insert(board).inserted { try await Task.sleep(for: .milliseconds(60)) }
+  }
+}
+
+extension Library {
+  func refreshBoards(at now: Date = .now) async {
+    guard !busy, !blocked else { return }
+    for m in projects where m.constance?.periodic == true && m.canSync && !m.synchronizing {
+      guard !Task.isCancelled else { return }
+      guard now.timeIntervalSince(m.lastBoardAttempt ?? m.constance?.refreshed ?? .distantPast) >= 300 else { continue }
+      m.lastBoardAttempt = now
+      await m.syncNow()
+    }
+  }
+}
+
+extension Model {
+  var canSync: Bool {
+    guard !demo, !wasLinked || linked else { return false }
+    guard let host else { return true }
+    return !host.busy && !host.blocked && host.pendingDeletion == nil && host.projects.contains { $0 === self }
+  }
+
+  private func saveBoard(_ operation: () throws -> Void) throws {
+    guard canSync else { throw ConstanceProblem.changed }
+    let before = constance, cards = work, last = high, retired = priorBoards
+    do {
+      try operation()
+      guard host?.persist() != false else { throw ConstanceProblem.saving }
+    } catch {
+      constance = before
+      work = cards
+      high = last
+      priorBoards = retired
+      throw error
+    }
+  }
+
+  func connectBoard(_ config: ConstanceConfig, board: ConstanceBoard, key: String) throws {
+    guard config.project == uid, canSync, !synchronizing, constance == nil,
+          let vault = knowledge?.constance else { throw ConstanceProblem.changed }
+    guard !key.clean.isEmpty else { throw ConstanceProblem.permission }
+    var replica = ConstanceReplica(config: config)
+    if let previous = priorBoards.first(where: { $0.config.account == config.account }) {
+      replica.records = previous.records
+      replica.ignored = previous.ignored
+    }
+    var updated = work, last = high
+    try replica.merge(board, work: &updated, high: &last, now: .now)
+    let prior: Data?
+    do {
+      prior = try vault.read(config.account)
+      try vault.write(Data(key.clean.utf8), config.account)
+    } catch { throw ConstanceProblem.keychain }
+    do {
+      try saveBoard {
+        work = updated
+        high = last
+        constance = replica
+        priorBoards.removeAll { $0.config.account == config.account }
+      }
+      syncGeneration = UUID()
+    } catch {
+      try vault.write(prior, config.account)
+      throw error
+    }
+  }
+
+  func forgetConstanceKey(_ config: ConstanceConfig) throws {
+    guard config.project == uid, let vault = knowledge?.constance else { throw ConstanceProblem.keychain }
+    do { try vault.write(nil, config.account) } catch { throw ConstanceProblem.keychain }
+  }
+
+  func disconnectBoard() throws {
+    guard var replica = constance, replica.config.project == uid else { throw ConstanceProblem.changed }
+    syncGeneration = UUID()
+    try forgetConstanceKey(replica.config)
+    replica.active = false
+    for id in replica.records.keys {
+      // An uncertain create must be reconciled by marker even after reconnect.
+      // Revoke every ordinary pending approval on disconnect.
+      if replica.records[id]?.intent?.phase != .creating { replica.records[id]?.intent = nil }
+    }
+    try saveBoard {
+      priorBoards.removeAll { $0.config.account == replica.config.account }
+      priorBoards.append(replica)
+      constance = nil
+    }
+    syncError = nil
+    syncMessage = nil
+  }
+
+  func boardAPI() throws -> ConstanceMCP {
+    guard let link = constance, link.active, link.config.project == uid, canSync,
+          let vault = knowledge?.constance else { throw ConstanceProblem.permission }
+    let key: Data?
+    do { key = try vault.read(link.config.account) } catch { throw ConstanceProblem.keychain }
+    guard let key, let token = String(data: key, encoding: .utf8) else { throw ConstanceProblem.permission }
+    return try ConstanceMCP(endpoint: link.config.endpoint, key: token)
+  }
+
+  func updateBoardKey(_ key: String, checked: ConstanceConfig) async throws {
+    guard !synchronizing, canSync, constance?.config == checked, let vault = knowledge?.constance
+    else { throw ConstanceProblem.changed }
+    let pin = syncGeneration
+    let service = try ConstanceMCP(endpoint: checked.endpoint, key: key)
+    _ = try await service.board(checked.environment.id)
+    guard constance?.config == checked, syncGeneration == pin, canSync else { throw ConstanceProblem.changed }
+    do { try vault.write(Data(key.clean.utf8), checked.account) }
+    catch { throw ConstanceProblem.keychain }
+    syncGeneration = UUID()
+  }
+
+  func approveBoardChange(_ review: ConstanceReplica.Review) throws {
+    guard !synchronizing, var replica = constance, replica.config.project == uid else { throw ConstanceProblem.changed }
+    try replica.approve(review, work: work)
+    try saveBoard { constance = replica }
+  }
+
+  /// Explicit inbound resolution. No external mutation, and no automatic
+  /// deletion on missing rows. Retain local-only notes, links and subtasks.
+  func resolveBoardChange(_ item: ConstanceReplica.Review, keepingLocal: Bool) throws {
+    guard !synchronizing, var replica = constance, replica.config.project == uid,
+          try replica.review(item.id, work: work) == item else { throw ConstanceProblem.changed }
+    if item.record?.intent?.phase == .creating { throw ConstanceProblem.uncertain }
+    if var record = item.record, record.intent != nil {
+      record.intent = nil
+      replica.records[item.id] = record
+      try saveBoard { constance = replica }
+      return
+    }
+    if keepingLocal {
+      guard item.peer == nil else { throw ConstanceProblem.changed }
+      replica.records[item.id] = nil
+      replica.ignored.insert(item.id)
+      try saveBoard { constance = replica }
+    } else if let value = item.peer {
+      var updated = work
+      if let i = updated.firstIndex(where: { $0.id == item.id }) {
+        value.apply(to: &updated[i])
+      } else {
+        var card = Work(id: item.id, name: value.title, prefix: "T")
+        value.apply(to: &card)
+        updated.append(card)
+      }
+      replica.records[item.id]?.base = value
+      try saveBoard { work = updated; constance = replica }
+    } else {
+      guard item.reason == .remoteRemoval else { throw ConstanceProblem.changed }
+      replica.records[item.id] = nil
+      let oldThreads = threads, oldLinks = links
+      do { try saveBoard { eraseTask(item.id); constance = replica } }
+      catch { threads = oldThreads; links = oldLinks; throw error }
+    }
+  }
+
+  /// Only immutable, user-approved intents can cross this boundary. Fetch
+  /// before every write, and commit the in-flight phase to disk first.
+  func syncBoard(using api: any ConstanceAPI, sendApproved: Bool = true) async throws {
+    guard !synchronizing, let start = constance, start.config.project == uid, start.active,
+          canSync, api.endpoint == start.config.endpoint else { throw ConstanceProblem.changed }
+    let pin = syncGeneration
+    let membership = host?.membershipRevision
+    let config = start.config
+    synchronizing = true
+    defer { synchronizing = false }
+    let boardKey = config.endpoint.url.absoluteString + "/" + config.environment.id.uuidString
+    try await BoardLease.acquire(boardKey)
+    defer { BoardLease.owners.remove(boardKey) }
+
+    func current() throws -> ConstanceReplica {
+      try Task.checkCancellation()
+      guard let link = constance, link.config == config, link.active, canSync, pin == syncGeneration,
+            membership == host?.membershipRevision else { throw ConstanceProblem.changed }
+      return link
+    }
+
+    func refresh() async throws -> ConstanceBoard {
+      _ = try current()
+      let board = try await api.board(config.environment.id)
+      var replica = try current()
+      var updated = work, last = high
+      try replica.merge(board, work: &updated, high: &last, now: .now)
+      try saveBoard {
+        if work != updated { work = updated }
+        high = last
+        constance = replica
+      }
+      return board
+    }
+
+    var board = try await refresh()
+    guard sendApproved else { return }
+    for id in start.records.keys.sorted() {
+      guard let initial = start.records[id]?.intent else { continue }
+      // One update and one move are the longest possible operation. Each
+      // boundary re-reads the peer to detect a partial success or another edit.
+      for _ in 0..<2 {
+        var replica = try current()
+        guard var record = replica.records[id], let intent = record.intent, intent.id == initial.id else { break }
+        guard intent.phase == .queued else { throw ConstanceProblem.uncertain }
+        guard try work.first(where: { $0.id == id })?.constanceFields() == intent.wanted,
+              record.remote == intent.expected else { throw ConstanceProblem.changed }
+        let phase: ConstanceReplica.Intent.Phase
+        if let value = intent.wanted {
+          guard let to = config.mapping.outbound[value.stage],
+                board.columns.contains(where: { $0.id == to }) else { throw ConstanceProblem.mapping }
+          if let peer = intent.expected {
+            var test = value
+            test.stage = try peer.value(config.mapping).stage
+            phase = try test != peer.value(config.mapping) ? .editing : .moving
+          } else { phase = .creating }
+        } else { phase = .deleting }
+        record.intent?.phase = phase
+        replica.records[id] = record
+        try saveBoard { constance = replica }
+        _ = try current()
+        do {
+          switch (phase, intent.expected, intent.wanted) {
+          case (.creating, nil, let value?):
+            guard let column = config.mapping.outbound[value.stage] else { throw ConstanceProblem.mapping }
+            let created = try await api.create(value, column: column, marker: intent.id)
+            guard created.metadata.marker == intent.id, created.columnId == column else { throw ConstanceProblem.uncertain }
+          case (.editing, let peer?, let value?):
+            let edited = try await api.edit(peer.id, value: value, marker: peer.metadata.marker)
+            guard edited.id == peer.id else { throw ConstanceProblem.uncertain }
+          case (.moving, let peer?, let value?):
+            guard let column = config.mapping.outbound[value.stage] else { throw ConstanceProblem.mapping }
+            let end = board.tasks.filter { $0.columnId == column }.count
+            try await api.move(peer.id, column: column, position: end)
+          case (.deleting, let peer?, nil):
+            try await api.delete(peer.id)
+          default: throw ConstanceProblem.changed
+          }
+        } catch ConstanceProblem.permission {
+          // A definite authentication refusal precedes tool invocation.
+          var reset = try current()
+          reset.records[id]?.intent?.phase = .queued
+          try saveBoard { constance = reset }
+          throw ConstanceProblem.permission
+        } catch is CancellationError { throw CancellationError() }
+          catch { throw ConstanceProblem.uncertain }
+        board = try await refresh()
+        if phase != .editing { break }
+      }
+      if try current().records[id]?.intent?.id == initial.id { throw ConstanceProblem.uncertain }
+    }
+  }
+
+  func syncNow(sendApproved: Bool = true) async {
+    guard !synchronizing else { return }
+    lastBoardAttempt = .now
+    syncError = nil
+    syncMessage = nil
+    do {
+      try await syncBoard(using: boardAPI(), sendApproved: sendApproved)
+      let remaining = try constance?.reviews(for: work).filter { $0.reason != .new }.count ?? 0
+      syncMessage = remaining == 0 ? "Сверка завершена" : "Требуют внимания · \(remaining)"
+    } catch is CancellationError { return }
+      catch {
+        if let problem = error as? ConstanceProblem, [.permission, .keychain, .mapping].contains(problem) {
+          constance?.periodic = false
+        }
+        syncError = (error as? ConstanceProblem ?? .unavailable).localizedDescription
+      }
+  }
+}

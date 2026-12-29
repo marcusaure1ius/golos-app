@@ -35,6 +35,11 @@ struct TaskList: View {
       HStack {
         Text("Задачи").font(.system(size: 23, weight: .semibold))
         Spacer()
+        if !m.demo {
+          Icon("arrow.triangle.2.circlepath", m.constance == nil ? "Подключить Constance" : "Сверить с Constance") {
+            m.openConstance()
+          }
+        }
         Icon("list.bullet", "Список") { m.board = false }.hover(!m.board)
         Icon("rectangle.split.3x1", "Доска") {
           m.board = true

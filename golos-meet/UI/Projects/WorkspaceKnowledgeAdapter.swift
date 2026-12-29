@@ -146,6 +146,8 @@ extension DocumentLibrary {
             groupLookup: { try await adapter.lookup($0, query: $1.words, question: $1.question, kind: $1.material?.sourceKind) },
             generation: WorkspaceQuestionAdapter.production(search: search),
             agent: WorkspaceQuestionAdapter.agent(store: ProjectLibrary.shared.store),
+            constance: WorkspaceConstance(read: { try Keychain.readChecked(account: $0) },
+                                          write: { try Keychain.writeChecked($0, account: $1) }),
             memory: WorkspaceMemory(prepare: { try await adapter.prepareNote($0, source: $1) },
                                     currentRevision: { try await adapter.store.memoryPanelStamp() },
                                     read: { try await adapter.overview($0) }),

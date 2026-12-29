@@ -1,0 +1,364 @@
+import SwiftUI
+
+extension Model {
+  func openConstance() {
+    search = false
+    preference = .connections
+    showSync = true
+    settings = true
+  }
+}
+
+struct ConstancePanel: View {
+  @Environment(Model.self) var m
+  @State private var address = ""
+  @State private var key = ""
+  @State private var choices: [ConstanceEnvironment] = []
+  @State private var board: ConstanceBoard?
+  @State private var mapping = ConstanceMap([])
+  @State private var verifying = false
+  @State private var attempt = UUID()
+  @State private var credentials = false
+  @State private var disconnecting = false
+  @State private var selected: ConstanceReplica.Review?
+  @State private var page = 0
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        Glyph("arrow.triangle.2.circlepath", 19)
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Constance").font(.system(size: 16, weight: .semibold))
+          Text(summary).foregroundStyle(UI.muted).lineLimit(2)
+        }
+        Spacer(minLength: 5)
+        if !m.demo {
+          Button(m.showSync ? "Свернуть" : m.constance == nil ? "Подключить" : "Управлять") {
+            withAnimation(.easeOut(duration: 0.15)) { m.showSync.toggle() }
+            if !m.showSync { reset() }
+          }.buttonStyle(Pill()).accessibilityIdentifier("constance.toggle")
+        }
+      }
+      if m.showSync && !m.demo {
+        Rule()
+        if m.knowledge?.constance == nil || !m.canSync {
+          Text("Проект или Связка ключей сейчас недоступны. Открой проект на этом Mac и повтори попытку.").foregroundStyle(UI.muted)
+        } else {
+          if let text = m.syncError { Text(text).foregroundStyle(UI.danger).textSelection(.enabled) }
+          else if let text = m.syncMessage { Text(text).foregroundStyle(UI.muted) }
+          if verifying || m.synchronizing {
+            HStack { ProgressView().controlSize(.small); Text("Проверяю доску…").foregroundStyle(UI.muted) }
+          }
+          if let replica = m.constance { connected(replica) } else { setup }
+        }
+      }
+    }.font(.system(size: 13.5)).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)
+      .padding(16).overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(UI.line))
+      .onDisappear { reset(); m.showSync = false }
+  }
+
+  private var summary: String {
+    if m.demo { return "Открой свой проект, чтобы подключить доску задач." }
+    if let link = m.constance { return m.name + "  ↔  " + link.config.environment.name }
+    return "Синхронизация задач проекта «" + m.name + "» с одной доской."
+  }
+
+  private func reset() {
+    attempt = UUID()
+    key = ""
+    board = nil
+    choices = []
+    verifying = false
+    credentials = false
+    disconnecting = false
+    selected = nil
+    page = 0
+  }
+
+  private func report(_ error: Error) {
+    m.syncError = (error as? ConstanceProblem ?? .unavailable).localizedDescription
+  }
+
+  private func check(_ action: @escaping @MainActor (ConstanceMCP) async throws -> Void) {
+    let ticket = UUID()
+    attempt = ticket
+    m.syncError = nil
+    m.syncMessage = nil
+    verifying = true
+    Task {
+      defer { if attempt == ticket { verifying = false } }
+      do {
+        let api = try ConstanceMCP(endpoint: ConstanceEndpoint(address), key: key)
+        guard attempt == ticket else { return }
+        try await action(api)
+      } catch { if attempt == ticket { report(error) } }
+    }
+  }
+
+  private func display(_ env: ConstanceEnvironment) -> String {
+    choices.filter { $0.name == env.name }.count > 1 ? env.name + " · " + env.id.uuidString.suffix(6) : env.name
+  }
+
+  private var setup: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Голос прочитает названия доступных досок и задачи выбранной доски, включая архив. Для отправки каждой правки потребуется твоё подтверждение.")
+        .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
+      Text("Адрес Constance").fontWeight(.medium)
+      TextField("https://…", text: $address).entry().disabled(verifying)
+        .onChange(of: address) { _,_ in key = ""; choices = []; board = nil }
+      Text("Ключ API").fontWeight(.medium)
+      SecureField("Сохранится в Связке ключей после подключения", text: $key).entry().disabled(verifying)
+        .onChange(of: key) { _,_ in choices = []; board = nil }
+      if choices.isEmpty {
+        Button("Найти доски") {
+          check { api in
+            let ticket = attempt
+            let result = try await api.environments()
+            guard ticket == attempt else { return }
+            choices = result
+            if choices.isEmpty { m.syncMessage = "У этого ключа нет доступных досок." }
+          }
+        }.buttonStyle(Pill(primary: true)).disabled(verifying || address.clean.isEmpty || key.clean.isEmpty)
+      } else {
+        HStack {
+          Text("Доска").fontWeight(.medium)
+          Spacer()
+          Popup("Выбрать доску", width: 275) {
+            HStack { Text(board.map { display($0.environment) } ?? "Выбери доску").lineLimit(1); Glyph("chevron.down", 11) }
+              .padding(.horizontal, 12).frame(height: 30).background(UI.faint, in: Capsule())
+          } items: {
+            ScrollView {
+              LazyVStack(spacing: 1) {
+                ForEach(choices) { option in
+                  OptionRow("", display(option), option.id == board?.environment.id ? "✓" : "") {
+                    board = nil
+                    check { api in
+                      let ticket = attempt
+                      let preview = try await api.board(option.id)
+                      guard ticket == attempt else { return }
+                      board = preview
+                      mapping = .init(preview.columns)
+                    }
+                  }
+                }
+              }.padding(.trailing, 6)
+            }.frame(height: CGFloat(min(8, choices.count)) * 33)
+          }.disabled(verifying)
+        }
+        if let board { mapEditor(board) }
+      }
+    }
+  }
+
+  private func mapEditor(_ board: ConstanceBoard) -> some View {
+    let columns = board.columns.sorted { $0.position < $1.position }
+    return VStack(alignment: .leading, spacing: 12) {
+      Rule()
+      Text("Колонки и статусы").font(.system(size: 14, weight: .medium))
+      ForEach(columns) { column in
+        HStack {
+          Text(column.title).lineLimit(2)
+          Spacer()
+          if column.id == columns.last?.id {
+            Text(Stage.done.rawValue).foregroundStyle(UI.muted).padding(.horizontal, 10)
+          } else {
+            WorkspaceChoice("Статус для «\(column.title)»", selection: Binding(
+              get: { mapping.inbound[column.id] ?? .planned }, set: { mapping.assign(column.id, stage: $0) }),
+              choices: [Stage.planned, Stage.doing], width: 180) { $0.rawValue }
+          }
+        }
+      }
+      ForEach(Stage.allCases, id: \.self) { stage in
+        let options = columns.filter { mapping.inbound[$0.id] == stage }
+        if options.count > 1, let target = mapping.outbound[stage] {
+          HStack {
+            Text("Куда отправлять «\(stage.rawValue)»")
+            Spacer()
+            WorkspaceChoice("Колонка для «\(stage.rawValue)»",
+                            selection: Binding(get: { target }, set: { mapping.outbound[stage] = $0 }),
+                            choices: options.map(\.id)) { id in options.first { $0.id == id }?.title ?? "" }
+          }
+        }
+        if options.isEmpty { Text("Статус «\(stage.rawValue)» останется только на этом Mac.").foregroundStyle(UI.muted) }
+      }
+      Text("В проект «\(m.name)» попадут задачи с доски «\(display(board.environment))» · \(board.tasks.count). Связи, подзадачи и материалы Голоса остаются на Mac.")
+        .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
+      Button("Подключить и импортировать") {
+        do {
+          let config = ConstanceConfig(project: m.uid, endpoint: try ConstanceEndpoint(address),
+                                       environment: board.environment, mapping: mapping)
+          try m.connectBoard(config, board: board, key: key)
+          m.syncMessage = "Доска подключена"
+          m.syncError = nil
+          reset()
+        } catch { report(error) }
+      }.buttonStyle(Pill(primary: true)).disabled(verifying || (try? mapping.check(columns)) == nil)
+        .accessibilityIdentifier("constance.connect")
+    }
+  }
+
+  @ViewBuilder private func connected(_ replica: ConstanceReplica) -> some View {
+    let config = replica.config
+    VStack(alignment: .leading, spacing: 6) {
+      Text((config.endpoint.url.host ?? "") + " · " + String(config.environment.id.uuidString.suffix(6))).fontWeight(.medium)
+      if let date = replica.refreshed {
+        Text("Сверка " + date.formatted(date: .abbreviated, time: .shortened) + " · в очереди \(replica.queued)").foregroundStyle(UI.muted)
+      }
+      Text(replica.columns.compactMap { c in config.mapping.inbound[c.id].map { c.title + " → " + $0.rawValue } }
+        .joined(separator: "  ·  ")).foregroundStyle(UI.muted)
+    }
+    HStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("Сверять каждые 5 минут").fontWeight(.medium)
+        Text("Пока Голос открыт. Отправка только после подтверждения.").foregroundStyle(UI.muted)
+      }
+      Spacer()
+      Toggle("Сверять автоматически", isOn: Binding(get: { m.constance?.periodic == true },
+                                                     set: { m.constance?.periodic = $0 }))
+        .labelsHidden().toggleStyle(.switch)
+    }
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 9) { actions }
+      VStack(alignment: .leading, spacing: 8) { actions }
+    }
+    if disconnecting {
+      Text("Ключ будет удалён, отправка правок остановится. Задачи останутся на Mac и на доске.").foregroundStyle(UI.muted)
+      HStack {
+        Button("Оставить") { disconnecting = false }.buttonStyle(Pill())
+        Button("Отключить доску") {
+          do { try m.disconnectBoard(); reset() } catch { report(error) }
+        }.buttonStyle(Pill(danger: true))
+      }
+    } else if credentials {
+      SecureField("Новый ключ API", text: $key).entry()
+      Button("Проверить и заменить") {
+        Task {
+          do {
+            try await m.updateBoardKey(key, checked: config)
+            key = ""
+            credentials = false
+            m.syncError = nil
+            m.syncMessage = "Ключ обновлён"
+          } catch { report(error) }
+        }
+      }.buttonStyle(Pill(primary: true)).disabled(key.clean.isEmpty || m.synchronizing)
+    } else if let item = selected {
+      ConstanceReviewView(item: item, close: { selected = nil })
+    } else if let reviews = try? replica.reviews(for: m.work) {
+      if !reviews.isEmpty {
+        Rule()
+        Text("Изменения · \(reviews.count)").fontWeight(.medium)
+        ForEach(Array(reviews.dropFirst(page * 10).prefix(10))) { row in
+          Button {
+            selected = row
+            m.syncError = nil
+          } label: {
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(row.local?.title ?? row.peer?.title ?? row.record?.intent?.wanted?.title ?? "Задача").lineLimit(1)
+                Text(row.reason.rawValue).font(.system(size: 12.5)).foregroundStyle(UI.muted)
+              }
+              Spacer()
+              Glyph("chevron.right", 13).foregroundStyle(UI.muted)
+            }.padding(.horizontal, 8).padding(.vertical, 7).hover().padding(.horizontal, -8)
+          }.buttonStyle(Press()).accessibilityIdentifier("constance.review.\(row.id)")
+        }
+        HStack {
+          if page > 0 { Button("Назад") { page -= 1 }.buttonStyle(Pill()) }
+          if reviews.count > page * 10 + 10 { Button("Дальше") { page += 1 }.buttonStyle(Pill()) }
+        }
+      } else { Text("Все задачи сверены").foregroundStyle(UI.muted) }
+    } else { Text("Не удалось проверить изменения. Проверь срок и название задачи.").foregroundStyle(UI.danger) }
+    Text("«Сверить» получает задачи и повторяет только подтверждённые отправки. Новый ключ можно указать здесь. Чтобы сменить доску или колонки, отключи её и подключи заново.")
+      .foregroundStyle(UI.muted).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+  }
+
+  @ViewBuilder private var actions: some View {
+    Button { selected = nil; page = 0; Task { await m.syncNow() } } label: {
+      GlyphLabel("Сверить", systemImage: "arrow.clockwise")
+    }.buttonStyle(Pill(primary: true)).disabled(m.synchronizing)
+    Button(credentials ? "Отмена" : "Заменить ключ") {
+      credentials.toggle()
+      key = ""
+      disconnecting = false
+    }.buttonStyle(Pill()).disabled(m.synchronizing)
+    Button("Отключить") { credentials = false; disconnecting = true }.buttonStyle(Pill()).disabled(m.synchronizing)
+  }
+}
+
+struct ConstanceReviewView: View {
+  @Environment(Model.self) var m
+  let item: ConstanceReplica.Review
+  let close: () -> Void
+  @State private var showOutgoing = false
+
+  var body: some View {
+    let queued = item.record?.intent != nil
+    let sending = item.local != nil
+    VStack(alignment: .leading, spacing: 12) {
+      Rule()
+      HStack {
+        Text(item.reason.rawValue).font(.system(size: 15, weight: .medium))
+        Spacer()
+        Button("К списку", action: close).buttonStyle(Pill())
+      }
+      value("Голос", item.local)
+      value("Constance", item.peer)
+      if queued {
+        if item.record?.intent?.phase == .creating {
+          Text("Отправка началась. Нажми «Сверить», чтобы проверить результат без повторного создания.").foregroundStyle(UI.muted)
+        } else {
+          Button("Снять с отправки") { resolve(false) }.buttonStyle(Pill())
+        }
+      } else if showOutgoing {
+        if let fields = item.local {
+          let marker = item.record?.remote?.metadata.marker
+          Text("На доску «\(item.config.environment.name)» попадут название, статус, срок и описание. Исполнитель записывается в описании. Новая карточка получит идентификатор для защиты от дублей.").foregroundStyle(UI.muted)
+          Text(fields.description(marker: marker)).textSelection(.enabled)
+          if item.reason == .conflict { Text("Правка заменит версию на доске.").foregroundStyle(UI.danger) }
+        } else {
+          Text("Карточка и её подзадачи будут удалены из Constance. Это действие нельзя отменить.").foregroundStyle(UI.danger)
+        }
+        HStack {
+          Button("Отмена") { showOutgoing = false }.buttonStyle(Pill())
+          Button(sending ? "Подтвердить отправку" : "Удалить из Constance") {
+            do {
+              try m.approveBoardChange(item)
+              close()
+              Task { await m.syncNow() }
+            } catch { m.syncError = error.localizedDescription }
+          }.buttonStyle(Pill(primary: sending, danger: !sending))
+            .accessibilityIdentifier("constance.confirm")
+        }
+      } else {
+        if let status = item.local?.stage, item.config.mapping.outbound[status] == nil {
+          Text("Для «\(status.rawValue)» нет колонки. Проверь настройки доски.").foregroundStyle(UI.muted)
+        } else {
+          Button(sending ? "Проверить отправку" : "Проверить удаление") { showOutgoing = true }.buttonStyle(Pill(primary: true))
+        }
+        if item.peer != nil {
+          Button(item.local == nil ? "Вернуть на Mac" : "Принять версию Constance") { resolve(false) }.buttonStyle(Pill())
+        } else if item.reason == .remoteRemoval {
+          Button("Оставить только на Mac") { resolve(true) }.buttonStyle(Pill())
+          Button("Удалить и на Mac") { resolve(false) }.buttonStyle(Pill(danger: true))
+        }
+      }
+    }.disabled(m.synchronizing)
+  }
+
+  @ViewBuilder private func value(_ label: String, _ fields: ConstanceFields?) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text(label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UI.muted)
+      if let fields {
+        Text(fields.title).fontWeight(.medium)
+        Text([fields.stage.rawValue, fields.assignee, fields.localDate].joined(separator: " · ")).foregroundStyle(UI.muted)
+        if !fields.note.isEmpty { Text(fields.note).textSelection(.enabled) }
+      } else { Text("Нет задачи").foregroundStyle(UI.muted) }
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(11).background(UI.faint, in: RoundedRectangle(cornerRadius: 10))
+  }
+
+  private func resolve(_ local: Bool) {
+    do { try m.resolveBoardChange(item, keepingLocal: local); close() }
+    catch { m.syncError = error.localizedDescription }
+  }
+}

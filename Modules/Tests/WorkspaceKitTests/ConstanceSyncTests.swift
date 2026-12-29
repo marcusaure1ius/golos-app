@@ -1,0 +1,317 @@
+import Foundation
+import XCTest
+@testable import WorkspaceKit
+
+@MainActor final class TestBoard: ConstanceAPI {
+  let endpoint = try! ConstanceEndpoint("https://constance.test")
+  let environment = ConstanceEnvironment(id: UUID(), name: "Орбита")
+  lazy var columns = ["Запланировано", "Сейчас", "Готово"].enumerated().map {
+    ConstanceColumn(id: UUID(), environmentId: environment.id, title: $0.element, position: $0.offset)
+  }
+  lazy var rows = [ConstanceCard(id: UUID(), columnId: columns[0].id, title: "Смета", description: "Исходная",
+                                  plannedDate: "2028-02-29", updatedAt: "1")]
+  var denied = false
+  var disconnected = false
+  var failAfterWrite = false
+  var onRead: (() -> Void)?
+  var onWrite: (() -> Void)?
+  var blockedBeforeCreate = false
+  var actions: [String] = []
+  var keys: [String:Data] = [:]
+  var vaultDenied = false
+  var vault: WorkspaceConstance {
+    WorkspaceConstance(read: { [unowned self] id in
+      if self.vaultDenied { throw ConstanceProblem.keychain }
+      return self.keys[id]
+    }, write: { [unowned self] data, id in
+      if self.vaultDenied { throw ConstanceProblem.keychain }
+      self.keys[id] = data
+    })
+  }
+  var knowledge: WorkspaceKnowledge {
+    .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) }, extract: { _ in [] },
+          constance: vault, enqueue: { _,_ in })
+  }
+  func connected() throws -> Model {
+    let m = Model.empty(name: "Орбита")
+    m.knowledge = knowledge
+    try m.connectBoard(config(m), board: snapshot, key: "test-board-key-not-for-storage")
+    return m
+  }
+  func config(_ m: Model) -> ConstanceConfig {
+    .init(project: m.uid, endpoint: endpoint, environment: environment, mapping: .init(columns))
+  }
+  var snapshot: ConstanceBoard { .init(environment: environment, columns: columns, tasks: rows) }
+  func environments() async throws -> [ConstanceEnvironment] { [environment] }
+  func board(_ id: UUID) async throws -> ConstanceBoard {
+    guard id == environment.id else { throw ConstanceProblem.invalid }
+    await Task.yield()
+    onRead?()
+    if disconnected { throw ConstanceProblem.unavailable }
+    if denied { throw ConstanceProblem.permission }
+    return snapshot
+  }
+  func after(_ action: String) throws {
+    actions.append(action)
+    onWrite?()
+    if failAfterWrite {
+      failAfterWrite = false
+      throw URLError(.networkConnectionLost)
+    }
+  }
+  func create(_ value: ConstanceFields, column: UUID, marker: UUID) async throws -> ConstanceCard {
+    if blockedBeforeCreate { throw ConstanceProblem.permission }
+    let card = ConstanceCard(id: UUID(), columnId: column, title: value.title, description: value.description(marker: marker),
+                             plannedDate: value.plannedDate, updatedAt: "1")
+    rows.append(card)
+    try after("create")
+    return card
+  }
+  func edit(_ id: UUID, value: ConstanceFields, marker: UUID?) async throws -> ConstanceCard {
+    let i = try XCTUnwrap(rows.firstIndex { $0.id == id })
+    rows[i].title = value.title
+    rows[i].description = value.description(marker: marker)
+    rows[i].plannedDate = value.plannedDate
+    rows[i].updatedAt += "e"
+    try after("edit")
+    return rows[i]
+  }
+  func move(_ id: UUID, column: UUID, position: Int) async throws {
+    let i = try XCTUnwrap(rows.firstIndex { $0.id == id })
+    rows[i].columnId = column
+    rows[i].updatedAt += "m"
+    try after("move")
+  }
+  func delete(_ id: UUID) async throws {
+    rows.removeAll { $0.id == id }
+    try after("delete")
+  }
+}
+
+@MainActor final class ConstanceSyncTests: XCTestCase {
+  private func review(_ m: Model, _ id: Int) throws -> ConstanceReplica.Review {
+    try XCTUnwrap(try m.constance?.review(id, work: m.work))
+  }
+  private func failure(_ problem: ConstanceProblem, _ block: () async throws -> Void) async {
+    do { try await block(); XCTFail("Ожидалась ошибка \(problem)") }
+    catch { XCTAssertEqual(error as? ConstanceProblem, problem) }
+  }
+
+  func testImportByIdentityPreservesLinksAndSubtasksAndNeverSends() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    let id = try XCTUnwrap(m.work.first?.id)
+    m.work[0].parts = [.init(name: "Проверка")]
+    m.work[0].links = [Attachment(Minutes(name:"Смета", text:"Согласовано"))]
+    board.rows[0].title = "Новая смета"
+    board.rows[0].description = "Пояснение\n\nИсполнитель (Голос) · Мария"
+    board.rows[0].columnId = board.columns[1].id
+    for _ in 0..<2 { try await m.syncBoard(using: board) }
+    XCTAssertEqual(m.work.map(\.id), [id])
+    XCTAssertEqual(m.work.first?.name, "Новая смета")
+    XCTAssertEqual(m.work.first?.stage, .doing)
+    XCTAssertEqual(m.work.first?.due, "29 февраля 2028")
+    XCTAssertEqual(m.work.first?.who, "Мария")
+    XCTAssertEqual(m.work.first?.parts.first?.name, "Проверка")
+    XCTAssertEqual(m.work.first?.links?.count, 1)
+    XCTAssertTrue(board.actions.isEmpty)
+    XCTAssertEqual(board.keys.count, 1)
+    let data = try JSONEncoder().encode(ProjectData(m))
+    XCTAssertNil(data.range(of: Data("test-board-key-not-for-storage".utf8)))
+    try m.disconnectBoard()
+    XCTAssertTrue(board.keys.isEmpty)
+    XCTAssertNil(m.constance)
+    try m.connectBoard(board.config(m), board: board.snapshot, key: "replacement")
+    XCTAssertEqual(m.work.map(\.id), [id])
+    XCTAssertEqual(board.actions, [])
+  }
+
+  func testOfflineApprovalAndLostCreateSurviveDiskRestartExactlyOnce() async throws {
+    let board = TestBoard()
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appending(path: "Workspace.json")
+    let library = Library(location: url, knowledge: board.knowledge)
+    defer { library.pending?.cancel() }
+    let m = try board.connected()
+    library.projects = [m]
+    library.wire(m)
+    m.work.append(.init(id: 2, name: "Смета", who: "Оля", origin: UUID(), agentSignature: "synthetic", prefix: "T"))
+    m.high = 2
+    try await m.syncBoard(using: board)
+    XCTAssertEqual(board.rows.count, 1)
+    let offer = try review(m, 2)
+    XCTAssertEqual(offer.reason, .new)
+    try m.approveBoardChange(offer)
+    XCTAssertThrowsError(try m.approveBoardChange(offer))
+    board.disconnected = true
+    await failure(.unavailable) { try await m.syncBoard(using: board) }
+    board.disconnected = false
+    board.failAfterWrite = true
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    XCTAssertEqual(board.actions, ["create"])
+    let reopened = Library(location: url, knowledge: board.knowledge)
+    defer { reopened.pending?.cancel() }
+    XCTAssertEqual(reopened.m.constance?.queued, 1)
+    try await reopened.m.syncBoard(using: board)
+    try await reopened.m.syncBoard(using: board)
+    XCTAssertEqual(reopened.m.constance?.queued, 0)
+    XCTAssertEqual(board.actions, ["create"])
+    XCTAssertEqual(reopened.m.work.map(\.id), [1,2])
+    XCTAssertEqual(reopened.m.constance?.records[2]?.remoteID, board.rows.last?.id)
+    XCTAssertEqual(board.rows.last?.metadata.assignee, "Оля")
+  }
+
+  func testTwoClientsCannotSilentlyOverwriteEachOtherOrEraseMissingRow() async throws {
+    let board = TestBoard()
+    let a = try board.connected(), b = try board.connected()
+    a.work[0].name = "Альфа"
+    b.work[0].name = "Бета"
+    let stale = try review(b, 1)
+    try a.approveBoardChange(review(a, 1))
+    try b.approveBoardChange(stale)
+    try await a.syncBoard(using: board)
+    try await b.syncBoard(using: board)
+    XCTAssertEqual(board.actions, ["edit"])
+    XCTAssertEqual(board.rows.first?.title, "Альфа")
+    let conflict = try review(b, 1)
+    XCTAssertEqual(conflict.local?.title, "Бета")
+    XCTAssertEqual(conflict.peer?.title, "Альфа")
+    XCTAssertEqual(conflict.reason, .conflict)
+    XCTAssertThrowsError(try b.approveBoardChange(stale))
+    try b.resolveBoardChange(conflict, keepingLocal: false)
+    XCTAssertEqual(b.work.first?.name, "Альфа")
+    a.eraseTask(1)
+    try await a.syncBoard(using: board)
+    XCTAssertEqual(board.rows.count, 1)
+    let removal = try review(a, 1)
+    XCTAssertEqual(removal.reason, .localRemoval)
+    try a.approveBoardChange(removal)
+    board.failAfterWrite = true
+    await failure(.uncertain) { try await a.syncBoard(using: board) }
+    try await a.syncBoard(using: board)
+    try await b.syncBoard(using: board)
+    XCTAssertEqual(board.actions, ["edit", "delete"])
+    XCTAssertEqual(b.work.first?.name, "Альфа")
+    let notice = try review(b, 1)
+    XCTAssertEqual(notice.reason, .remoteRemoval)
+    try b.resolveBoardChange(notice, keepingLocal: true)
+    try await b.syncBoard(using: board)
+    XCTAssertEqual(b.work.count, 1)
+    XCTAssertEqual(board.rows.count, 0)
+  }
+
+  func testHalfCompletedEditResumesWithMoveAndPreservesCivilDate() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    m.work[0].stage = .done
+    m.work[0].due = "13 ноября 2029"
+    m.work[0].who = "Анна"
+    try m.approveBoardChange(review(m, 1))
+    board.failAfterWrite = true
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    let loaded = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+    try await loaded.syncBoard(using: board)
+    XCTAssertEqual(board.actions, ["edit", "move"])
+    XCTAssertEqual(board.rows[0].columnId, board.columns[2].id)
+    XCTAssertEqual(board.rows[0].plannedDate, "2029-11-13")
+    XCTAssertEqual(board.rows[0].metadata.assignee, "Анна")
+    XCTAssertEqual(try loaded.constance?.reviews(for: loaded.work).count, 0)
+  }
+
+  func testDeniedKeychainExpiryStalePreviewAndDisconnectDuringReadAreSafe() async throws {
+    let board = TestBoard()
+    board.vaultDenied = true
+    XCTAssertThrowsError(try board.connected())
+    board.vaultDenied = false
+    let m = try board.connected()
+    m.work[0].due = TaskDeadline.none
+    let stale = try review(m, 1)
+    m.work[0].name = "Локальная правка"
+    XCTAssertThrowsError(try m.approveBoardChange(stale))
+    try m.approveBoardChange(review(m, 1))
+    board.denied = true
+    await failure(.permission) { try await m.syncBoard(using: board) }
+    XCTAssertEqual(m.constance?.queued, 1)
+    board.denied = false
+    board.onRead = { do { try m.disconnectBoard() } catch { XCTFail("Ошибка отключения") } }
+    await failure(.changed) { try await m.syncBoard(using: board) }
+    XCTAssertNil(m.constance)
+    XCTAssertEqual(m.work[0].name, "Локальная правка")
+    XCTAssertEqual(board.actions, [])
+    XCTAssertTrue(board.keys.isEmpty)
+  }
+
+  func testOverlappingClientsSeeAConflictAndDoNotSendTheSecondWrite() async throws {
+    let api = TestBoard()
+    let a = try api.connected(), b = try api.connected()
+    a.work[0].name = "Первый"
+    b.work[0].name = "Второй"
+    try a.approveBoardChange(review(a, 1))
+    try b.approveBoardChange(review(b, 1))
+    let first = Task { try await a.syncBoard(using: api) }
+    let second = Task { try await b.syncBoard(using: api) }
+    try await first.value
+    try await second.value
+    XCTAssertEqual(api.actions, ["edit"])
+    let all = try [a,b].compactMap { try $0.constance?.review(1, work: $0.work) }
+    XCTAssertEqual(all.map(\.reason), [.conflict])
+    XCTAssertNotEqual(all.first?.local?.title, all.first?.peer?.title)
+  }
+
+  func testProgressOnDiskPrecedesNetworkAndUnacknowledgedCreateCannotReplay() async throws {
+    let api = TestBoard()
+    let m = try api.connected()
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "Workspace.json")
+    let host = Library(location: url, knowledge: api.knowledge)
+    defer { host.pending?.cancel() }
+    host.projects = [m]
+    host.wire(m)
+    m.high = 2
+    m.work.append(.init(id: 2, name: "Доставка"))
+    try m.approveBoardChange(review(m, 2))
+    api.onWrite = {
+      let snapshot = Library(location: url, knowledge: api.knowledge)
+      XCTAssertEqual(snapshot.m.constance?.records[2]?.intent?.phase, .creating)
+      snapshot.pending?.cancel()
+    }
+    api.failAfterWrite = true
+    await failure(.uncertain) { try await m.syncBoard(using: api) }
+    let late = api.rows.removeLast()
+    await failure(.uncertain) { try await m.syncBoard(using: api) }
+    XCTAssertEqual(api.actions, ["create"])
+    XCTAssertEqual(try review(m,2).reason, .unknown)
+    api.rows.append(late)
+    try await m.syncBoard(using: api)
+    XCTAssertEqual(api.actions, ["create"])
+    XCTAssertEqual(m.work.count, 2)
+  }
+
+  func testChangedColumnsWrongProjectAndUntrustedInputCannotReachWrite() async throws {
+    let board = TestBoard(), other = TestBoard()
+    let m = try board.connected()
+    m.work[0].name = "Мой текст"
+    try m.approveBoardChange(review(m, 1))
+    board.columns.removeFirst()
+    await failure(.mapping) { try await m.syncBoard(using: board) }
+    XCTAssertEqual(m.work[0].name, "Мой текст")
+    XCTAssertTrue(board.actions.isEmpty)
+    try m.disconnectBoard()
+    XCTAssertThrowsError(try m.connectBoard(board.config(m), board: other.snapshot, key: "x"))
+    XCTAssertTrue(board.keys.isEmpty)
+    for raw in ["http://constance.test", "https://abc@constance.test", "https://x.test/?key=x",
+                "https://x.test/#1", "file:///tmp/foo", "https://x.test/fake"] {
+      XCTAssertThrowsError(try ConstanceEndpoint(raw))
+    }
+    for raw in ["https://example.org", "https://EXAMPLE.org/api/mcp", "https://example.org/api/mcp/mcp/"] {
+      XCTAssertEqual(try ConstanceEndpoint(raw).url.absoluteString,"https://example.org/api/mcp/mcp")
+    }
+    XCTAssertThrowsError(try ConstanceMCP(endpoint: other.endpoint, key: "ab\nbad"))
+    for raw in [#"{"jsonrpc":"2.0","id":"notme","result":{"content":[{"type":"text","text":"[]"}]}}"#,
+                #"{"jsonrpc":"2.0","id":"me","result":{"isError":true,"content":[{"type":"text","text":"[]"}]}}"#] {
+      XCTAssertThrowsError(try ConstanceMCP.decode(Data(raw.utf8), id: "me"))
+    }
+  }
+}
