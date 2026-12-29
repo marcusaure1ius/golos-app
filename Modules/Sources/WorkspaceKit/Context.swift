@@ -106,7 +106,10 @@ extension Model {
     work.remove(at: idx)
     let mine: (Attachment) -> Bool = { $0.taskID == id && ($0.ownerID == nil || $0.ownerID == self.uid) }
     for i in threads.indices { threads[i].attachments.removeAll(where: mine) }
-    for i in work.indices { work[i].links?.removeAll(where: mine) }
+    for i in work.indices where work[i].links?.contains(where: mine) == true {
+      if work[i].provenance == nil { work[i].provenance = work[i].links }
+      work[i].links?.removeAll(where: mine)
+    }
     links.removeAll(where: mine)
   }
   var similar: Work? {

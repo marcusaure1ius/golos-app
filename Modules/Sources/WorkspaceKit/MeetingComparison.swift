@@ -31,6 +31,13 @@ struct MeetingCommitment: Sendable {
   private static let cancellations: Set<String> = [
     "отменили", "отменяем", "отменено", "отменена", "отменен", "отменяю", "отменить", "отмена"
   ]
+  private static let imperfective: [String:String] = [
+    "отправлять":"Отправить", "обновлять":"Обновить", "проверять":"Проверить", "согласовывать":"Согласовать",
+    "готовить":"Подготовить", "подготавливать":"Подготовить", "собирать":"Собрать", "создавать":"Создать",
+    "передавать":"Передать", "проводить":"Провести", "показывать":"Показать", "запускать":"Запустить",
+    "уточнять":"Уточнить", "назначать":"Назначить", "закрывать":"Закрыть", "писать":"Написать"
+  ]
+  private static let completions: Set<String> = ["выполнен","выполнена","выполнено","завершена","завершено","закрыта","закрыто","сделано"]
   private static let done: [String:String] = {
     var result: [String:String] = [:]
     for infinitive in Set(verbs.values) where infinitive.hasSuffix("ть") {
@@ -62,7 +69,7 @@ struct MeetingCommitment: Sendable {
     }
     guard let i = index, i + 1 < tokens.count else { return nil }
     let verb = tokens[i]
-    let completed = done[verb] != nil || verb.hasSuffix("ли") || LocalQuestion.has(text, ["уже выполнен", "уже готов", "задача закрыта"])
+    let completed = !completions.isDisjoint(with: tokens) || done[verb] != nil || verb.hasSuffix("ли") || LocalQuestion.has(text, ["уже выполнен", "уже готов", "задача закрыта"])
     var status: Outcome = uncertain ? .ambiguous : cancel ? .cancelled : completed ? .completed : .proposed
     if status != .cancelled && (tokens.contains("не") || tokens.contains("нет") || tokens.contains("могут") ||
        tokens.contains("попробую") || tokens.contains("подумаю") || raw.contains(";")) { status = .ambiguous }
@@ -93,8 +100,9 @@ struct MeetingCommitment: Sendable {
         }
       }
     }
-    if let marker = tokens.indices.first(where: { $0 > i && cancellations.contains(tokens[$0]) }) {
-      original = Array(original.prefix(marker))
+    if let marker = tokens.indices.first(where: { $0 > i && (cancellations.contains(tokens[$0]) || completions.contains(tokens[$0])) }) {
+      let boundary = marker > i + 1 && ["уже", "не"].contains(tokens[marker-1]) ? marker - 1 : marker
+      original = Array(original.prefix(boundary))
     } else if cancel || completed {
       for phrase in ["уже не нужно", "больше не нужно", "уже выполнена", "уже выполнено", "не нужно", "не надо", "не требуется"] {
         let suffix = phrase.components(separatedBy: " ")
@@ -106,7 +114,7 @@ struct MeetingCommitment: Sendable {
     }
     let rest = original.dropFirst(i+1).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " .!?—,"))
     guard !rest.isEmpty else { return nil }
-    let action = verbs[verb] ?? done[verb] ?? (verb.prefix(1).uppercased() + verb.dropFirst())
+    let action = verbs[verb] ?? done[verb] ?? imperfective[verb] ?? (verb.prefix(1).uppercased() + verb.dropFirst())
     let title = String((action + " " + rest).prefix(200))
     if rest.contains(". ") || tokens.dropFirst(i+1).contains(where: { verbs[$0] != nil }) { status = .ambiguous }
     return Self(title: title, actor: person, deadline: due, outcome: status, evidence: [line])

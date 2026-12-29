@@ -288,7 +288,7 @@ import WorkspaceKit
         var versions = Set<UUID>()
         var ids = [UUID]()
         for (name, value) in [("Альфа", 12), ("Гамма", 21)] {
-            let doc = try await f.add("Источник,Лимит\n\(name),\(value)", owner: f.a)
+            let doc = try await f.add("Источник,Лимит,Риск\n\(name),\(value),Есть риск задержки.", owner: f.a)
             versions.insert(doc.chatDocument.version)
             let search = try await f.adapter.search.search(name, scope: .project(f.a))
             let hit = try #require(search.hits.first)
@@ -341,6 +341,14 @@ import WorkspaceKit
         #expect(deleted.current.map(\.text) == [corrected.text])
         #expect(deleted.conflicts.isEmpty)
         #expect(deleted.omitted)
+
+        // A separate assertion in the same paragraph remains visible.
+        let riskLease = try await history.begin(projectID: f.a, producerKey: "independent-risk", hits: [hit])
+        let risk = MemoryStatement(subject: "Доступность", kind: .risk, conditions: [:], text: "Есть риск задержки.")
+        _ = try await history.publish([.init(statement: risk, evidenceChunkIDs: [hit.id])], lease: riskLease)
+        let updated = try await f.adapter.overview(f.a)
+        #expect(updated.current.contains(where: { $0.text == risk.text }))
+        #expect(!updated.current.contains(where: { $0.text == duplicate.text }))
     }
 
     @Test func manualRisksAndPromisesRemainScopedAndEditable() async throws {

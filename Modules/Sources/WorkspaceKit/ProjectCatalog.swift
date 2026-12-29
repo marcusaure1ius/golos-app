@@ -230,7 +230,7 @@ extension Library {
 
 extension Model {
   var isPristine: Bool {
-    constance == nil && priorBoards.isEmpty && !demo && !wasLinked && !importing && draftTask.isEmpty && !adding && about.isEmpty && threads.count == 1 &&
+    automation == AutomationBook() && constance == nil && priorBoards.isEmpty && !demo && !wasLinked && !importing && draftTask.isEmpty && !adding && about.isEmpty && threads.count == 1 &&
       quickDraft.isEmpty && !threads[0].pinned && threads[0].title == "Новый чат" && threads[0].alertText == nil &&
       threads[0].messages.isEmpty &&
       threads[0].question.isEmpty && threads[0].draft.isEmpty && threads[0].attachments.isEmpty && work.isEmpty && docs.isEmpty && meetings.isEmpty &&

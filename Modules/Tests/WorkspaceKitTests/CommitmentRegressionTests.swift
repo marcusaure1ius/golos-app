@@ -27,6 +27,20 @@ import XCTest
     XCTAssertEqual(f.m.work.count, 2)
   }
 
+  func testInflectedCancellationsAndCompletedPredicatesBlockInboxAndChat() async throws {
+    for text in ["Проверю сборку.\nЗадача проверить сборку выполнена.",
+                 "Отправлю протокол.\nНе буду отправлять протокол.",
+                 "Подготовлю макет.\nПодготовила макет.",
+                 "Согласую смету.\nЗадача согласовать смету закрыта."] {
+      let f = AgentFixture()
+      f.m.meetings = [.init(name: "Цикл", text: text)]
+      let scan = try await f.m.analyzeProject()
+      XCTAssertTrue(scan.rows.isEmpty, text)
+      try await f.send(AgentFixture.compare, cloud: false)
+      XCTAssertNil(f.review, f.message.answer)
+    }
+  }
+
   func testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit() async throws {
     for count in [3_000, 3_001] {
       let f = AgentFixture()

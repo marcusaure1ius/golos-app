@@ -3,13 +3,13 @@ import DictationKit
 
 public enum PreferencePage: String, CaseIterable {
   case general = "Общие", appearance = "Внешний вид", notifications = "Уведомления", hotkeys = "Сочетания клавиш"
-  case agent = "Агент", models = "Модели"
+  case agent = "Агент", models = "Модели", automations = "Автоматизации"
   case voice = "Диктовка", microphone = "Микрофон", recording = "Запись встреч", dictionary = "Словарь"
   case connections = "Подключения", storage = "Хранилище", privacy = "Конфиденциальность"
 
   static let groups: [(title: String, pages: [Self])] = [
     ("Приложение", [.general, .appearance, .notifications, .hotkeys]),
-    ("Искусственный интеллект", [.agent, .models]),
+    ("Искусственный интеллект", [.agent, .models, .automations]),
     ("Голос и звук", [.voice, .microphone, .recording, .dictionary]),
     ("Данные", [.connections, .storage, .privacy])
   ]
@@ -21,6 +21,7 @@ public enum PreferencePage: String, CaseIterable {
     case .notifications: "bell"
     case .hotkeys: "keyboard"
     case .agent: "sparkles"
+    case .automations: "automation"
     case .models: "cpu"
     case .voice: "waveform"
     case .microphone: "mic"
@@ -107,6 +108,8 @@ struct Preferences: View {
               Toggle("Открытые задачи", isOn: $m.showTasks).labelsHidden().toggleStyle(.switch)
             }.padding(.horizontal, 17).padding(.vertical, 15)
               .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(UI.line))
+          case .automations:
+            AutomationPanel().id(m.uid)
           case .connections:
             ConstancePanel().id(m.uid)
           case .appearance:

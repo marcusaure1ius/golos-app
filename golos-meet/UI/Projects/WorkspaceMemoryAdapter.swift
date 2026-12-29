@@ -22,7 +22,7 @@ extension WorkspaceKnowledgeAdapter {
                 let evidence = event.sources.filter { event.evidenceChunkIDs.contains($0.chunk.id) }
                 if evidence.isEmpty || evidence.count != event.evidenceChunkIDs.count { omitted = true }
                 for ref in evidence where ref.ownerProjectIDs.contains(project) {
-                    corrected.insert(ref.identity)
+                    corrected.insert(event.statement.kind.rawValue + "/" + ref.identity)
                     switch ref.key.kind {
                     case .document:
                         guard let file = ref.document else { omitted = true; continue }
@@ -79,7 +79,7 @@ extension WorkspaceKnowledgeAdapter {
         // corrected evidence. A different slot cannot restore a revoked quote.
         let facts = candidates.compactMap { event, fact -> WorkspaceMemory.Fact? in
             if event.origin == .model && event.sources.contains(where: {
-                event.evidenceChunkIDs.contains($0.chunk.id) && corrected.contains($0.identity)
+                event.evidenceChunkIDs.contains($0.chunk.id) && corrected.contains(event.statement.kind.rawValue + "/" + $0.identity)
             }) { return nil }
             return fact
         }

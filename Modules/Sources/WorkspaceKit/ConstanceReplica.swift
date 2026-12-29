@@ -65,7 +65,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     let reason: Review.Reason
     if let intent = record?.intent {
       reason = intent.phase == .queued ? .approved : .unknown
-    } else if current == peer { return nil }
+    } else if current == peer || (record?.unconfirmedMarker != nil && peer == nil) { return nil }
     else if record?.remoteID == nil {
       if ignored.contains(id) { return nil }
       reason = .new
@@ -93,7 +93,8 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       guard config.mapping.outbound[desired.stage] != nil else { throw ConstanceProblem.mapping }
     }
     var record = preview.record ?? Record()
-    if record.remote == nil { record.remoteID = nil }
+    // Keep the old ID until a new creation is visibly acknowledged. The
+    // original row may return between approving a restore and reconnecting.
     record.intent = Intent(wanted: preview.local, expected: record.remote)
     records[preview.id] = record
   }
@@ -111,7 +112,8 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       let current = try local[id].map { try work[$0].constanceFields() }
       var peer = item.remoteID.flatMap { byID[$0] }
       let marker = item.intent?.expected == nil ? item.intent?.id ?? item.unconfirmedMarker : nil
-      if item.remoteID == nil, let marker, let ack = byMarker[marker] {
+      if let marker, let ack = byMarker[marker] {
+        guard peer == nil || peer?.id == ack.id else { throw ConstanceProblem.duplicate }
         item.unconfirmedMarker = nil
         ignored.remove(id)
         peer = ack

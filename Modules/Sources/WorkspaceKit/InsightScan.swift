@@ -56,6 +56,7 @@ struct InsightScan: Sendable {
   let limited: Bool
   let memoryRevision: String?
   let checkedAt: Date
+  let readMeetings: Set<String>
 
   @MainActor func matches(_ m: Model) -> Bool {
     m.allowsAnalysis && inputs == Inputs(m)
@@ -98,6 +99,7 @@ extension Model {
     let meetings = inputs.manual.map { ($0.date, Attachment($0)) } + inputs.remote.map { ($0.date, Attachment($0)) }
     if meetings.count > 12 { comparison.partial = true }
     let recent = meetings.sorted { $0.0 == $1.0 ? $0.1.logicalID < $1.1.logicalID : $0.0 > $1.0 }.prefix(12)
+    var readMeetings = Set<String>()
     for (_, source) in recent {
       try Task.checkCancellation()
       let batch: [AgentLine]
@@ -118,6 +120,7 @@ extension Model {
         comparison.truncatedMeetings = true
         break
       }
+      if !batch.isEmpty { readMeetings.insert(source.meetingToken) }
       comparison.lines += batch
     }
 
@@ -165,7 +168,7 @@ extension Model {
        try await read() != revision { throw InsightProblem.stale }
     try check()
     guard result.rows.allSatisfy({ canCite($0.links) }) else { throw InsightProblem.stale }
-    return .init(inputs: inputs, rows: result.rows, limited: result.limited, memoryRevision: snapshot?.revision, checkedAt: now)
+    return .init(inputs: inputs, rows: result.rows, limited: result.limited, memoryRevision: snapshot?.revision, checkedAt: now, readMeetings: readMeetings)
   }
 
   func refreshInsights(at now: Date = .now, force: Bool = false) async {

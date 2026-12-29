@@ -59,6 +59,7 @@ struct Work: Identifiable, Codable, Equatable {
   var links: [Attachment]?
   var origin: UUID?
   var agentSignature: String?
+  var provenance: [Attachment]?
   var completed: Int { parts.filter(\.done).count }
   var prefix = "ML"
   var code: String { "\(prefix)-\(id)" }
@@ -154,8 +155,13 @@ struct Conversation: Identifiable, Codable {
   var preview: LocalDoc?
   var previewLink: Attachment?
   var knowledge: WorkspaceKnowledge?
+  var automation = AutomationBook() { didSet { save?() } }
+  var runningAutomation = false
+  var automationError: InsightProblem?
+  var selectedRun: UUID?
   var insights: InsightScan?
   var scanningInsights = false
+  var validatingNotice = false
   var insightError: InsightProblem?
   var nextInsightScan: Date?
   var constance: ConstanceReplica? { didSet { save?() } }
@@ -376,7 +382,7 @@ struct Conversation: Identifiable, Codable {
     guard last < Int.max else { warning = "Не удалось выдать новый номер задачи."; return }
     high = last + 1
     work.append(Work(id: high, name: text, who: taskDraft.assignee, due: TaskDeadline.freeze(taskDraft.due),
-                     note: fromAnswer.clean, links: links, origin: taskDraft.origin, prefix: demo ? "ML" : "T"))
+                     note: fromAnswer.clean, links: links, origin: taskDraft.origin, provenance: taskDraft.provenance, prefix: demo ? "ML" : "T"))
     cancelTask()
     select(work.count - 1)
   }

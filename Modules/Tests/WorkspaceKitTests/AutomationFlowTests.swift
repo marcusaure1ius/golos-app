@@ -1,0 +1,192 @@
+import Foundation
+import XCTest
+@testable import WorkspaceKit
+
+@MainActor final class AutomationFlowTests: XCTestCase {
+  private let now = Date(timeIntervalSince1970: 1_797_800_000)
+  private func setup(_ url: URL? = nil) -> Library {
+    let l = Library(location: url)
+    let p = Model.empty(name: "Секретный контур")
+    l.projects = [p, Model.empty(name: p.name)]
+    for item in l.projects { l.wire(item) }
+    p.meetings = [.init(name: "Архив", text: "02:30 Яна — Отправлю архив.", date: now.addingTimeInterval(-300))]
+    p.work = [.init(id: 7, name: "Контрольное поручение", stage: .done)]
+    return l
+  }
+  private var entry: Minutes {
+    Minutes(name: "СЕКРЕТ", text: "01:15 Лев — Подготовлю смету.\n01:32 Мария — Согласую протокол.", date: now.addingTimeInterval(1))
+  }
+  private func enable(_ m: Model) async throws {
+    let preview = try await m.previewAutomation(.meeting, now: now)
+    XCTAssertEqual(preview.report.missing, 1)
+    XCTAssertTrue(m.automation.rules.isEmpty)
+    XCTAssertEqual(m.work.count, 1)
+    try await m.enableAutomation(preview, at: now)
+  }
+
+  func testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary() async throws {
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let p = l.m, other = l.projects[1]
+    let preview = try await p.previewAutomation(.meeting, now: now)
+    do { try await other.enableAutomation(preview, at: now); XCTFail() } catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    p.work[0].name += " v2"
+    do { try await p.enableAutomation(preview, at: now); XCTFail() } catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    try await enable(p)
+    await l.runDueAutomations(at: now)
+    XCTAssertTrue(p.automation.runs.isEmpty)
+    try p.setAutomation(.meeting, mode: .paused)
+    let added = entry
+    other.meetings.append(added)
+    p.meetings.append(added)
+    await l.runDueAutomations(at: now.addingTimeInterval(5))
+    XCTAssertTrue(p.automation.runs.isEmpty)
+    try p.setAutomation(.meeting, mode: .active)
+    for _ in 0..<3 { await l.runDueAutomations(at: now.addingTimeInterval(10)) }
+    XCTAssertTrue(other.automation.runs.isEmpty)
+    XCTAssertEqual(p.automation.runs.count, 1)
+    let run = try XCTUnwrap(p.automation.runs.first)
+    XCTAssertEqual(run.completed, [.inspect,.compare,.deliver])
+    XCTAssertEqual(run.state, .review)
+    XCTAssertEqual(run.report?.missing, 2)
+    XCTAssertEqual(run.pending.count, 2)
+    XCTAssertEqual(p.work.count, 1)
+    XCTAssertTrue(run.receipts.isEmpty)
+    try await p.runAutomationNow(.meeting)
+    XCTAssertEqual(p.automation.runs.count, 1)
+    let id = InboxID.automation(project: p.uid, run: run.id)
+    XCTAssertEqual(l.inboxEntries.filter { $0.id == id }.count, 1)
+    l.move(1)
+    l.openEntry(id)
+    XCTAssertTrue(l.m === p)
+    XCTAssertEqual(p.selectedRun, run.id)
+    XCTAssertEqual(p.preference, .automations)
+    XCTAssertTrue(p.settings)
+    try p.setAutomation(.meeting, mode: nil)
+    XCTAssertEqual(p.automation.run(run.id)?.reason, .disabled)
+    p.meetings.append(entry)
+    await l.runDueAutomations()
+    XCTAssertEqual(p.automation.runs.count, 1)
+    XCTAssertEqual(p.work.count, 1)
+  }
+
+  func testFailedDeliveryRestartAndRetryRetainsProgressApprovalsAndNoUserTextInJournal() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "profile.json")
+    let l = setup(url)
+    defer { l.pending?.cancel() }
+    let m = l.m
+    try await enable(m)
+    m.meetings.append(entry)
+    var executed: [AutomationRun.Step] = []
+    await m.processAutomations(at: now.addingTimeInterval(5)) { _, step in
+      executed.append(step)
+      if step == .deliver { throw NSError(domain: "Bearer synthetic-secret", code: 401) }
+    }
+    let failed = try XCTUnwrap(m.automation.runs.first)
+    XCTAssertEqual(failed.completed, [.inspect, .compare])
+    XCTAssertEqual(failed.state, .stopped)
+    XCTAssertEqual(failed.reason, .sources)
+    let reopened = Library(location: url)
+    defer { reopened.pending?.cancel() }
+    let p = reopened.m
+    try p.retryRun(failed.id)
+    await p.processAutomations(at: now.addingTimeInterval(10)) { _, step in executed.append(step) }
+    XCTAssertEqual(executed, [.inspect, .compare, .deliver, .deliver])
+    XCTAssertEqual(p.automation.run(failed.id)?.state, .review)
+    let rows = try await p.reviewRun(failed.id)
+    XCTAssertEqual(rows.count, 2)
+    let first = try XCTUnwrap(rows.first)
+    let task = try await reopened.confirmInsight(first, runID: failed.id)
+    XCTAssertEqual(task, 8)
+    do { _ = try await reopened.confirmInsight(first, runID: failed.id); XCTFail() } catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    let again = Library(location: url)
+    defer { again.pending?.cancel() }
+    let owner = again.m
+    let left = try await owner.reviewRun(failed.id)
+    XCTAssertEqual(left.count, 1)
+    XCTAssertEqual(owner.automation.run(failed.id)?.receipts.first?.created, 8)
+    XCTAssertEqual(owner.work.count, 2)
+    try owner.cancelRun(failed.id)
+    XCTAssertEqual(owner.automation.run(failed.id)?.state, .cancelled)
+    XCTAssertThrowsError(try owner.retryRun(failed.id))
+    do { _ = try await again.confirmInsight(try XCTUnwrap(left.first), runID: failed.id); XCTFail() }
+    catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    let json = String(decoding: try JSONEncoder().encode(owner.automation), as: UTF8.self)
+    for forbidden in ["СЕКРЕТ", "Секретный контур", "Лев", "Мария", "Подготовлю", "смету", "протокол", "Bearer", "synthetic-secret"] {
+      XCTAssertFalse(json.contains(forbidden), forbidden)
+    }
+    XCTAssertEqual(owner.automation.run(failed.id)?.stops, [.sources, .cancelled])
+  }
+
+  func testCrashAfterDurableComparisonResumesOnlyDeliveryAndNeverWritesToConstance() async throws {
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    try await enable(m)
+    m.meetings.append(entry)
+    var saved: Data?
+    await m.processAutomations { _, step in
+      if step == .deliver { saved = try JSONEncoder().encode(ProjectData(m)) }
+    }
+    let copy = try JSONDecoder().decode(ProjectData.self, from: XCTUnwrap(saved)).restore()
+    var observed: [AutomationRun.Step] = []
+    for _ in 0..<2 { await copy.processAutomations { _, step in observed.append(step) } }
+    XCTAssertEqual(observed, [.deliver])
+    XCTAssertEqual(copy.automation.runs.count, 1)
+    XCTAssertEqual(copy.automation.runs[0].state, .review)
+    XCTAssertEqual(copy.work.count, 1)
+    let api = TestBoard()
+    copy.knowledge = api.knowledge
+    try copy.connectBoard(api.config(copy), board: api.snapshot, key: "synthetic")
+    try await copy.syncBoard(using: api)
+    XCTAssertTrue(api.actions.isEmpty)
+  }
+
+  func testCancelDuringReadAndRevokeBeforeDeliveryCannotPublish() async throws {
+    for revoke in [true, false] {
+      let l = setup()
+      defer { l.pending?.cancel() }
+      let p = l.m
+      try await enable(p)
+      p.meetings.append(entry)
+      await p.processAutomations { id, step in
+        if revoke && step == .deliver { p.meetings.removeLast() }
+        if !revoke && step == .compare { try p.cancelRun(id) }
+      }
+      let run = try XCTUnwrap(p.automation.runs.first)
+      XCTAssertEqual(run.reason, revoke ? .access : .cancelled)
+      XCTAssertFalse(run.delivered)
+      XCTAssertEqual(p.work.count, 1)
+      XCTAssertTrue(run.receipts.isEmpty)
+      if revoke {
+        try p.retryRun(run.id)
+        await p.processAutomations()
+        XCTAssertFalse(p.automation.run(run.id)?.delivered ?? true)
+      }
+    }
+  }
+
+  func testLocalCivilTimeSleepRestartAndRepeatedHourAreOneReviewPerDay() async throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+    let start = try XCTUnwrap(calendar.date(from: .init(year: 2027, month: 11, day: 7, hour: 0, minute: 30)))
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    let preview = try await m.previewAutomation(.daily, hour: 1, now: start)
+    try await m.enableAutomation(preview, at: start)
+    await m.processAutomations(at: start, calendar: calendar)
+    XCTAssertTrue(m.automation.runs.isEmpty)
+    for offset: TimeInterval in [1800, 5400, 7200, 55_000] {
+      await m.processAutomations(at: start.addingTimeInterval(offset), calendar: calendar)
+    }
+    XCTAssertEqual(m.automation.runs.count, 1)
+    let next = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: start.addingTimeInterval(55_000)))
+    await m.processAutomations(at: next, calendar: calendar)
+    XCTAssertEqual(m.automation.runs.count, 2)
+    XCTAssertEqual(m.automation.runs.first?.report?.done, 1)
+    XCTAssertEqual(m.automation.runs.first?.report?.open, 0)
+  }
+}

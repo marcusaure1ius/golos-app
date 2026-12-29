@@ -114,6 +114,7 @@ struct Notice: Codable, Identifiable {
   }
 }
 struct ProjectData: Codable {
+  var automation: AutomationBook?
   var constance: ConstanceReplica?
   var priorBoards: [ConstanceReplica]?
   var wasLinked: Bool?
@@ -129,6 +130,7 @@ struct ProjectData: Codable {
   @MainActor init(_ m: Model) {
     uid = m.uid
     wasLinked = m.wasLinked
+    automation = m.automation == AutomationBook() ? nil : m.automation
     constance = m.constance
     priorBoards = m.priorBoards.isEmpty ? nil : m.priorBoards
     quickDraft = m.quickDraft.isEmpty ? nil : m.quickDraft
@@ -151,6 +153,7 @@ struct ProjectData: Codable {
     m.length = length == "Кратко" ? "Кратко" : "Обычно"
     m.uid = uid
     m.wasLinked = wasLinked ?? false
+    if let automation, automation.runs.allSatisfy({ $0.project == uid }) { m.automation = automation }
     if constance?.config.project == uid { m.constance = constance }
     m.priorBoards = (priorBoards ?? []).filter { $0.config.project == uid && !$0.active }
     m.quickDraft = quickDraft ?? ""

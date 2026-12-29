@@ -136,7 +136,7 @@ struct AgentEdit: Identifiable {
           guard high < Int.max else { throw AgentFailure.save }
           high += 1
           task = Work(id: high, name: "", links: edit.draft.links, origin: id,
-                      agentSignature: edit.signature, prefix: "T")
+                      agentSignature: edit.signature, provenance: edit.draft.links, prefix: "T")
         }
         task.name = edit.draft.title.clean
         task.who = edit.draft.assignee.clean

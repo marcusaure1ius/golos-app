@@ -16,6 +16,31 @@ struct Turn {
 
 extension Model {
   func send(using override: ReplyMode? = nil) {
+    guard !validatingNotice else { return }
+    let thread = threads[current]
+    guard case .insight(let owner, let key) = thread.alertID else { sendVerified(using: override); return }
+    let previous = insights?.memoryRevision
+    let mode = override ?? replyMode
+    validatingNotice = true
+    Task {
+      defer { validatingNotice = false }
+      do {
+        let fresh = try await analyzeProject()
+        guard uid == owner, fresh.memoryRevision == previous,
+              let row = fresh.rows.first(where: { $0.id == key }), row.discussion == thread.alertText,
+              threads[current].id == thread.id, threads[current].draft == thread.draft,
+              threads[current].attachments == thread.attachments, threads[current].alertID == thread.alertID,
+              (override ?? replyMode) == mode, host == nil || host?.m === self else { throw InsightProblem.stale }
+        insights = fresh
+        guard notice(for: threads[current]) == row.discussion else { throw InsightProblem.stale }
+        sendVerified(using: override)
+      } catch {
+        warning = "Предложение изменилось. Открой его заново или убери материалы из черновика."
+      }
+    }
+  }
+
+  private func sendVerified(using override: ReplyMode?) {
     let i = current
     let thread = threads[i]
     let question = thread.draft.clean

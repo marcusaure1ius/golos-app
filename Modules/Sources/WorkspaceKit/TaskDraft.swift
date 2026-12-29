@@ -10,6 +10,8 @@ struct TaskDraft: Codable {
     didSet { if !oldValue.isEmpty && oldValue != links { offer = nil } }
   }
   var origin: UUID?
+  // Removing a chip changes presentation, never the permissions of a quote.
+  var provenance: [Attachment]?
   var reviewing = false
 
   var hasContent: Bool {
@@ -260,6 +262,7 @@ extension Model {
       title: reviewTitle ?? (scheme ? "Обновить схему расчёта признаков" : TaskDraft.suggestedTitle(from: text)),
       note: reply?.mode == .local && reply?.hasExcerptMarkup == true ? TaskDraft.noteForLocalAnswer(text) : text)
     draft.links = sources
+    draft.provenance = refs.isEmpty ? nil : refs
     draft.origin = origin
     draft.reviewing = true
     taskDraft = draft

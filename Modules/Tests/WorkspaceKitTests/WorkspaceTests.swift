@@ -241,7 +241,9 @@ final class WorkspaceTests: XCTestCase {
 
     func testPreferencesAreUniqueAndContainNoLibraryScreens() {
         let pages = PreferencePage.groups.flatMap(\.pages)
-        XCTAssertEqual(pages.count, 13)
+        XCTAssertEqual(pages.count, Set(pages).count, "Каждый раздел настроек должен встречаться ровно один раз")
+        XCTAssertEqual(Set(pages), Set([.general, .appearance, .notifications, .hotkeys, .agent, .models, .automations,
+                                        .voice, .microphone, .recording, .dictionary, .connections, .storage, .privacy]))
         XCTAssertFalse(pages.map(\.rawValue).contains("Память и контекст"))
         XCTAssertEqual(Set(pages), Set(PreferencePage.allCases))
         XCTAssertEqual(PreferencePage.groups.map(\.title), ["Приложение", "Искусственный интеллект", "Голос и звук", "Данные"])

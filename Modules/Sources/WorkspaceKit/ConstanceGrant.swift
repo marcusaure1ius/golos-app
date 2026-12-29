@@ -42,7 +42,15 @@ extension Model {
     while let task = pending.popLast() {
       guard visited.insert(task.id).inserted else { continue }
       derived = derived || task.origin != nil || task.agentSignature != nil
-      for link in task.links ?? [] {
+      var references = task.provenance ?? []
+      for link in task.links ?? [] where !references.contains(link) { references.append(link) }
+      if let origin = task.origin, task.provenance == nil {
+        // Older cards may have lost their visible links before this upgrade.
+        if let chat = threads.lazy.compactMap({ $0.messages.first { $0.id == origin } }).first {
+          for link in chat.citations + chat.files where !references.contains(link) { references.append(link) }
+        } else if linked && references.isEmpty { throw ConstanceProblem.restricted }
+      }
+      for link in references {
         guard link.ownerID == nil || link.ownerID == uid, links.count < 100,
               link.fromIndex || link.document != nil || link.recordingID != nil ||
               link.taskID != nil || link.meetingID != nil else { throw ConstanceProblem.restricted }

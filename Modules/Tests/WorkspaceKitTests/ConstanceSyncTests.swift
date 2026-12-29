@@ -255,6 +255,45 @@ import XCTest
     XCTAssertTrue(board.rows.last?.description?.contains("Секретный фрагмент") == true)
   }
 
+  func testRestoreAbortsWhenOriginalCardReturnsBeforeNetworkReconnect() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    let card = board.rows.removeFirst()
+    try await m.syncBoard(using: board)
+    let pending = try review(m, 1)
+    XCTAssertEqual(pending.reason, .remoteRemoval)
+    try m.approveBoardChange(pending)
+    let restored = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+    board.rows.append(card)
+    try await restored.syncBoard(using: board)
+    XCTAssertEqual(restored.work.map(\.id), [1])
+    XCTAssertEqual(restored.constance?.records[1]?.remoteID, card.id)
+    XCTAssertEqual(restored.constance?.queued, 0)
+    XCTAssertTrue(board.actions.isEmpty)
+  }
+
+  func testUnlinkingChipDoesNotDeclassifyQuotedTextAcrossRestart() async throws {
+    let f = AgentFixture()
+    f.secondOwner = true
+    let board = TestBoard()
+    let m = f.m
+    m.constance = ConstanceReplica(config: board.config(m))
+    m.propose("Бюджет только для команды", [Attachment(f.doc)], origin: UUID())
+    m.links.removeAll()
+    m.create()
+    let id = try XCTUnwrap(m.work.last?.id)
+    let restored = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+    restored.knowledge = m.knowledge
+    restored.linked = true
+    restored.availableDocuments = [f.doc]
+    XCTAssertTrue(restored.work.last?.links?.isEmpty == true)
+    XCTAssertTrue(restored.work.last?.note.contains("Бюджет") == true)
+    await failure(.restricted) { _ = try await restored.boardGrant(id) }
+    XCTAssertThrowsError(try restored.approveBoardChange(review(restored, id)))
+    try await restored.syncBoard(using: board)
+    XCTAssertTrue(board.actions.isEmpty)
+  }
+
   func testTwoClientsCannotSilentlyOverwriteEachOtherOrEraseMissingRow() async throws {
     let board = TestBoard()
     let a = try board.connected(), b = try board.connected()

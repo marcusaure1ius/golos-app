@@ -56,8 +56,8 @@ import XCTest
     XCTAssertTrue(conflict.discussion.contains("21"))
     XCTAssertTrue(conflict.discussion.contains("12"))
     XCTAssertFalse(conflict.discussion.contains("8888"))
-    try l.discussInsight(conflict)
-    try l.discussInsight(conflict)
+    try await l.discussInsight(conflict)
+    try await l.discussInsight(conflict)
     XCTAssertTrue(l.m === b)
     XCTAssertEqual(b.threads.count, 2)
     XCTAssertEqual(b.threads[0].draft, "Свой черновик")
@@ -158,6 +158,38 @@ import XCTest
     XCTAssertEqual(m.work.count, 2)
     XCTAssertTrue(l.inboxSettings.accepted?.isEmpty != false)
     XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "peer")
+  }
+
+  func testRevokedMemoryCannotBeDiscussedOrSentFromExistingDraft() async throws {
+    actor Revision {
+      var value = "first"
+      func change() { value = UUID().uuidString }
+    }
+    let clock = Revision()
+    let l = workspace()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    seed(m)
+    m.linked = true
+    m.knowledge = .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) }, extract: { _ in [] },
+      memory: .init(currentRevision: { await clock.value }, read: { _ in .init(current: [], revision: await clock.value) }),
+      enqueue: { _,_ in })
+    await l.refreshInsights(force: true)
+    let original = try missing(l)
+    await clock.change()
+    do { try await l.discussInsight(original); XCTFail("Устаревшая запись попала в чат") }
+    catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    XCTAssertNil(m.threads[0].alertText)
+    await l.refreshInsights(force: true)
+    try await l.discussInsight(try missing(l))
+    m.threads[m.current].draft = "Обсудим это"
+    await clock.change()
+    m.send()
+    for _ in 0..<200 where m.validatingNotice { try await Task.sleep(for: .milliseconds(2)) }
+    XCTAssertFalse(m.validatingNotice)
+    XCTAssertTrue(m.threads[m.current].messages.isEmpty)
+    XCTAssertEqual(m.threads[m.current].draft, "Обсудим это")
+    XCTAssertFalse(m.warning.isEmpty)
   }
 
   func testWithdrawnPassagesAndForeignMemoryCannotBeUsedEvenIfTheTextStillMatches() async throws {

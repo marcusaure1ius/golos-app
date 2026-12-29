@@ -1,0 +1,176 @@
+import Foundation
+
+enum AutomationKind: String, CaseIterable, Codable, Sendable {
+  case meeting, daily
+  var title: String { self == .meeting ? "После встречи" : "Ежедневный обзор" }
+  var icon: String { self == .meeting ? "waveform" : "calendar" }
+  var steps: [String] {
+    [self == .meeting ? "Проверить новую расшифровку" : "Проверить доступ к проекту",
+     self == .meeting ? "Сверить поручения с задачами и документами" : "Посчитать открытые задачи, сроки и расхождения",
+     "Показать результат во «Входящих»"]
+  }
+}
+
+struct AutomationRule: Equatable, Codable, Sendable {
+  enum Mode: String, Codable, Sendable {
+    case active, paused
+    var label: String { self == .active ? "Включено" : "На паузе" }
+  }
+  let kind: AutomationKind
+  var version = UUID()
+  var mode = Mode.active
+  var hour: Int
+  var seen = Set<String>()
+  var start: Date
+
+  func dayID(_ date: Date, calendar: Calendar) -> String {
+    let day = calendar.dateComponents([.year, .month, .day], from: date)
+    return "\(day.year ?? 0)-\(day.month ?? 0)-\(day.day ?? 0)"
+  }
+
+  func scheduled(_ date: Date, calendar: Calendar) -> String? {
+    guard date >= start, let time = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: date),
+          calendar.isDate(date, inSameDayAs: time), time <= date, time >= start else { return nil }
+    return ProjectInsight.hash(["daily", dayID(date, calendar: calendar)])
+  }
+}
+
+/// No titles, text, URLs, user-provided IDs or thrown error descriptions
+/// in this journal. Only opaque digests, typed states, counts and timestamps.
+struct AutomationReport: Codable, Equatable, Sendable {
+  let open: Int
+  let done: Int
+  let overdue: Int
+  let missing: Int
+  let conflicts: Int
+  let limited: Bool
+  let choices: [String]
+
+  init(_ scan: InsightScan, for event: String? = nil, skipping: Set<String> = []) {
+    let tasks = scan.inputs.cards
+    let pending = tasks.filter { $0.stage != .done }
+    open = pending.count
+    done = tasks.count - open
+    overdue = pending.filter { $0.isOverdue(on: TaskDeadline.calendar.startOfDay(for: scan.checkedAt)) }.count
+    let rows = scan.rows.filter { row in
+      if skipping.contains(row.approvalID) { return false }
+      guard let event else { return true }
+      return row.links.contains { $0.meetingToken == event }
+    }
+    let count = rows.filter { $0.kind == .conflict }.count
+    conflicts = count
+    missing = rows.count - count
+    limited = scan.limited
+    choices = rows.map(\.approvalID)
+  }
+
+  var summary: String {
+    var body = "Открыто задач — \(open), из них просрочено — \(overdue). Завершено — \(done)."
+    body += "\nПоручений без задачи — \(missing). Расхождений — \(conflicts)."
+    if limited { body += "\nЧасть материалов недоступна или выходит за пределы проверки." }
+    return body
+  }
+}
+
+extension Attachment {
+  var meetingToken: String { ProjectInsight.hash(["meeting", logicalID]) }
+}
+
+extension ProjectInsight {
+  var approvalID: String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let details = (try? encoder.encode(links)) ?? Data()
+    return Self.hash([id, discussion, details.base64EncodedString()])
+  }
+}
+
+struct AutomationRun: Identifiable, Equatable, Codable, Sendable {
+  enum Step: String, Codable, CaseIterable, Sendable { case inspect, compare, deliver }
+  enum State: String, Codable, Sendable {
+    case running, review, done, stopped, cancelled
+    var label: String {
+      switch self {
+      case .running: "Выполняется"
+      case .review: "Нужно подтверждение"
+      case .done: "Готово"
+      case .stopped: "Остановлено"
+      case .cancelled: "Отменено"
+      }
+    }
+  }
+  enum Reason: String, Codable, Sendable {
+    case changed, access, sources, storage, cancelled, disabled, interrupted
+    var label: String {
+      switch self {
+      case .changed: "Материалы изменились. Для свежего результата запусти проверку заново."
+      case .access: "Нет доступа к проекту или источнику."
+      case .sources: "Материалы пока недоступны. Повтори после восстановления доступа."
+      case .storage: "Не удалось сохранить результат."
+      case .cancelled: "Запуск отменён вручную."
+      case .disabled: "Сценарий выключен."
+      case .interrupted: "Проверка прервалась."
+      }
+    }
+  }
+  struct Receipt: Codable, Equatable, Sendable {
+    let choice: String
+    let created: Int?
+    let approved: Bool
+    let date: Date
+  }
+  var id = UUID()
+  let project: UUID
+  let kind: AutomationKind
+  let event: String
+  let started: Date
+  var state = State.running
+  var completed: [Step] = []
+  var reason: Reason?
+  var stops: [Reason] = []
+  var report: AutomationReport?
+  var receipts: [Receipt] = []
+  var pending: [String] { (report?.choices ?? []).filter { id in !receipts.contains { $0.choice == id } } }
+  var next: Step? { Step.allCases.first { !completed.contains($0) } }
+  var terminal: Bool { state == .done || state == .cancelled }
+  var delivered: Bool { completed.contains(.deliver) }
+  var meeting: String? { kind == .meeting ? event : nil }
+  mutating func stop(_ reason: Reason) {
+    self.reason = reason
+    stops.append(reason)
+    state = reason == .cancelled || reason == .disabled ? .cancelled : .stopped
+  }
+}
+
+struct AutomationBook: Equatable, Codable, Sendable {
+  var rules: [AutomationRule] = []
+  var runs: [AutomationRun] = []
+  func rule(_ kind: AutomationKind) -> AutomationRule? { rules.first { $0.kind == kind } }
+  func run(_ id: UUID) -> AutomationRun? { runs.first { $0.id == id } }
+
+  mutating func decide(_ row: ProjectInsight, approved: Bool, created: Int? = nil, at now: Date = .now) {
+    let key = row.approvalID
+    for i in runs.indices where runs[i].project == row.project && runs[i].state == .review && runs[i].pending.contains(key) {
+      runs[i].receipts.append(.init(choice: key, created: created, approved: approved, date: now))
+      if runs[i].pending.isEmpty { runs[i].state = .done }
+    }
+  }
+
+  mutating func trim() {
+    var terminalCount = 0
+    runs = runs.filter { run in
+      guard run.terminal else { return true }
+      terminalCount += 1
+      return terminalCount <= 100
+    }
+  }
+}
+
+struct AutomationPreview {
+  let kind: AutomationKind
+  let hour: Int
+  let scan: InsightScan
+  let event: String?
+  let report: AutomationReport
+  let rule: AutomationRule?
+}

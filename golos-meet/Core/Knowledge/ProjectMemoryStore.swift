@@ -134,7 +134,7 @@ extension ProjectStore {
                 // the history, but never let an automatic use of the same
                 // reviewed evidence replace a manual correction/retraction.
                 let retiredQuote = try lease.origin == .model && MemorySQL.reviewedEvidence(
-                    project: lease.projectID, chunkIDs: draft.evidenceChunkIDs, db: db)
+                    project: lease.projectID, kind: draft.statement.kind, chunkIDs: draft.evidenceChunkIDs, db: db)
                 if draft.action == .assertion && !retiredQuote {
                     for row in active {
                         let old = try MemoryEncoding.decode(MemoryEvent.self, row[0])
@@ -228,19 +228,20 @@ nonisolated enum MemorySQL {
         SELECT 1 FROM memory_events m, json_each(m.body, '$.evidenceChunkIDs') reviewed
         WHERE m.project_id=e.project_id AND json_extract(m.body, '$.origin')='manual'
           AND json_array_length(m.body, '$.parentEventIDs')>0
+          AND json_extract(m.body,'$.statement.kind')=json_extract(e.body,'$.statement.kind')
           AND reviewed.value IN (SELECT value FROM json_each(e.body, '$.evidenceChunkIDs'))
     ))
     """
 
-    static func reviewedEvidence(project: UUID, chunkIDs: Set<String>, db: ProjectDatabase) throws -> Bool {
+    static func reviewedEvidence(project: UUID, kind: MemoryFactKind, chunkIDs: Set<String>, db: ProjectDatabase) throws -> Bool {
         guard !chunkIDs.isEmpty else { return false }
         let sql = """
         SELECT 1 FROM memory_events e, json_each(e.body,'$.evidenceChunkIDs') c
         WHERE e.project_id=? AND json_extract(e.body,'$.origin')='manual'
-          AND json_array_length(e.body,'$.parentEventIDs')>0
+          AND json_array_length(e.body,'$.parentEventIDs')>0 AND json_extract(e.body,'$.statement.kind')=?
           AND c.value IN (SELECT value FROM json_each(?)) LIMIT 1
         """
-        return try !db.rows(sql, bindings: [project.uuidString, MemoryEncoding.encode(chunkIDs.sorted())]).isEmpty
+        return try !db.rows(sql, bindings: [project.uuidString, kind.rawValue, MemoryEncoding.encode(chunkIDs.sorted())]).isEmpty
     }
 
     static func readStatus(_ events: [MemoryEvent], db: ProjectDatabase) throws -> [(state: MemoryEvidenceState, superseded: [UUID], conflicts: [UUID])] {

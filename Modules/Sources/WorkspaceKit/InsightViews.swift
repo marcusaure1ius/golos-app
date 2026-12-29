@@ -124,8 +124,12 @@ struct InsightButtons: View {
         }
       }.buttonStyle(Pill(primary: true)).accessibilityIdentifier("inbox.confirm")
       Button("Обсудить") {
-        do { try library.discussInsight(row) }
-        catch { library.inboxFeedback = InsightProblem.stale.localizedDescription }
+        saving = true
+        Task {
+          defer { saving = false }
+          do { try await library.discussInsight(row) }
+          catch { library.inboxFeedback = InsightProblem.stale.localizedDescription }
+        }
       }.buttonStyle(Pill()).accessibilityIdentifier("inbox.discuss")
     }.fixedSize()
   }

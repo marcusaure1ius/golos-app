@@ -72,6 +72,11 @@ struct ProjectRow: View {
                 library.move(index)
                 p.openConstance()
               }
+              OptionRow("automation", "Автоматизации") {
+                library.move(index)
+                p.selectedRun = nil
+                p.browse(.preferences(.automations))
+              }
               OptionRow("list.bullet", "Сводка проекта") {
                 library.move(index)
                 p.newChat()

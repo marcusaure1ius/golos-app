@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum InboxID: Hashable, Codable {
+  case automation(project: UUID, run: UUID)
   case insight(project: UUID, key: String)
   case deadline(project: UUID, task: Int, day: String, late: Bool)
   case recording(String)
@@ -10,6 +11,7 @@ enum InboxID: Hashable, Codable {
 extension InboxID {
   func matches(_ link: Attachment) -> Bool {
     switch self {
+    case .automation: return false
     case .insight(let project, _): return link.ownerID == nil || link.ownerID == project
     case .deadline(let project, let task, _, _):
       return link.taskID == task && (link.ownerID == nil || link.ownerID == project)
@@ -59,6 +61,7 @@ extension Model {
     guard let id = thread.alertID else { return thread.alertText }
     guard thread.attachments.contains(where: id.matches) else { return nil }
     switch id {
+    case .automation: return nil
     case .insight(let project, let key):
       guard uid == project, host?.inboxSettings.suggestions != false, let insights, insights.matches(self),
             let original = insights.rows.first(where: { $0.id == key }), original.discussion == thread.alertText,
@@ -128,6 +131,15 @@ extension Library {
     var tasks: [(Date, InboxEntry)] = []
     var folders = [InboxEntry]()
     for item in projects where !item.demo {
+      if item.allowsAnalysis {
+        for run in item.automation.runs where (run.delivered && run.state != .cancelled) || run.state == .stopped {
+          let id = InboxID.automation(project: item.uid, run: run.id)
+          let date = run.started.formatted(.dateTime.locale(Locale(identifier: "ru_RU")).day().month(.wide).hour().minute())
+          let summary = run.reason?.label ?? run.report?.summary ?? run.state.label
+          suggestions.append(InboxEntry(id: id, owner: item, title: run.kind.title + " · " + date,
+                                       text: summary, label: run.state == .stopped ? "Проверить запуск" : "Открыть результат", reference: nil))
+        }
+      }
       if inboxSettings.suggestions != false, let scan = item.insights, scan.matches(item) {
         for insight in scan.rows {
           let id = InboxID.insight(project: item.uid, key: insight.id)
@@ -180,6 +192,7 @@ extension Library {
     let all = projects + archived
     func keep(_ id: InboxID) -> Bool {
       switch id {
+      case .automation(let project, let run): return all.first { $0.uid == project }?.automation.run(run) != nil
       case .insight(let project, _): return all.contains { $0.uid == project }
       case .deadline(let project, let task, let due, _):
         return all.first(where: { $0.uid == project })?.work.contains {
@@ -216,9 +229,17 @@ extension Library {
 
   func openEntry(_ id: InboxID, discuss: Bool = false) {
     guard let entry = inboxEntries.first(where: { $0.id == id }) else { return }
+    if case .automation(_, let run) = id, let project = entry.owner {
+      inboxSettings.read.insert(id)
+      visit(project) {
+        project.selectedRun = run
+        project.browse(.preferences(.automations))
+      }
+      return
+    }
     if let insight = entry.insight {
       guard !inboxSettings.archived.contains(id) else { return }
-      if discuss { try? discussInsight(insight) }
+      if discuss { Task { try? await discussInsight(insight) } }
       else if let owner = entry.owner, let link = insight.links.first { visit(owner) { owner.view(link) } }
       return
     }
