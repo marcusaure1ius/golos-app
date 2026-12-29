@@ -33,7 +33,9 @@ struct MeetingCommitment: Sendable {
     "я", "вы", "ты", "они", "никто", "каждый", "нужно", "надо", "далее", "сначала", "затем", "сейчас",
     "теперь", "пока", "итак", "если", "тогда", "когда", "здесь", "также", "раньше", "возможно",
     "решили", "договорились", "задача", "поручение", "срок", "план", "после", "на", "к", "до", "за",
-    "понедельник", "вторник", "среду", "среда", "четверг", "пятницу", "пятница", "субботу", "воскресенье"
+    "понедельник", "вторник", "среду", "среда", "четверг", "пятницу", "пятница", "субботу", "воскресенье",
+    "утром", "днем", "вечером", "ночью", "послезавтра", "рано", "скоро", "сразу", "позднее", "снова",
+    "дизайнер", "аналитик", "менеджер", "директор", "руководитель", "разработчик", "коллега", "сотрудник"
   ]
 
   private static let cancellations: Set<String> = [
@@ -107,7 +109,14 @@ struct MeetingCommitment: Sendable {
     if firstPerson || selfAssignment {
       if !line.knownSpeaker.isEmpty { person = line.knownSpeaker }
     } else if verb.hasSuffix("т"), name(at: i - 1) {
-      person = name(at: i - 2) ? original[i - 2] + " " + original[i - 1] : original[i - 1]
+      person = original[i - 1]
+      // Adjacent capitalized words need corroboration. A role or a time
+      // adverb at the start of a sentence isn't part of a person's name.
+      if name(at: i - 2) {
+        let pair = original[i - 2] + " " + person
+        let familyName = tokens[i - 1].contains(#/(?:[ое]ва?|ина?|ына?|ская|ский|цкая|цкий|енко|вич|вна|идзе|швили)$/#)
+        if pair == line.knownSpeaker || familyName { person = pair }
+      }
     }
     var due = TaskDeadline.none
     func stripDeadline() {
