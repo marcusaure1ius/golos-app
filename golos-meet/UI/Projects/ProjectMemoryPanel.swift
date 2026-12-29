@@ -13,13 +13,6 @@ struct ProjectMemoryPanel: View {
     @State private var tab = "Обзор"
     @State private var policies = false
     @State private var owners: Set<UUID> = []
-    @State private var editing: MemoryEvent?
-    @State private var retracting = false
-    @State private var text = ""
-    @State private var earliest = Date()
-    @State private var latest = Date()
-    @State private var hasDecisionDate = false
-    @State private var decisionDate = Date()
 
     init(model: ProjectMemoryPanelModel, onBack: (() -> Void)? = nil, onSettings: (() -> Void)? = nil, initialTab: String = "Обзор") {
         self.model = model; self.onBack = onBack; self.onSettings = onSettings; _tab = State(initialValue:initialTab)
@@ -37,7 +30,7 @@ struct ProjectMemoryPanel: View {
                         if !model.loading {
                             if let preview = model.request { context(preview) }
                             else if let preview = model.correction { correctionPreview(preview) }
-                            else if let event = editing { editor(event) }
+                            else if let form = Binding($model.editForm) { editor(form) }
                             else if let proof = model.inspected { details(proof) }
                             else if model.projectID != nil {
                                 controls
@@ -68,7 +61,6 @@ struct ProjectMemoryPanel: View {
         }
         .onChange(of: tab) { _, section in navigation?.memorySection = section }
         .foregroundStyle(p.ink)
-        .onChange(of:model.projectID) { _,_ in editing = nil }
         .sheet(isPresented:$policies) { ProjectCloudSettings(projectIDs:owners,initialID:model.projectID).environmentObject(projects) }
     }
     private var projectName: String? {
@@ -154,7 +146,10 @@ struct ProjectMemoryPanel: View {
                 VStack(spacing: 12) {
                     Image(systemName: "text.book.closed").font(.system(size: 28)).foregroundStyle(p.ink.opacity(0.6))
                     Text("Пока нет записей").font(.system(size: 18, weight: .semibold))
-                    Text("Чтобы сохранить решение или договорённость, нажми на значок книги под ответом со ссылкой на фрагмент документа или встречи этого проекта.")
+                    Text("Добавь документ через «Источники» → «Добавить файлы» или выбери запись встречи. Спроси о ней в чате и нажми на книгу под ответом со ссылкой.")
+                        .font(.system(size: 14)).foregroundStyle(p.ink.opacity(0.8))
+                        .multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 430)
+                    Text("Для файлов из подключённой папки и расшифровок, вставленных вручную, сначала сохрани текст отдельным документом проекта.")
                         .font(.system(size: 14)).foregroundStyle(p.ink.opacity(0.72))
                         .multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 385)
                     if !model.enabled, let onSettings {
@@ -362,36 +357,40 @@ struct ProjectMemoryPanel: View {
             }
         }
     }
-    private func edit(_ event: MemoryEvent,_ retract: Bool) {
-        model.dismissDetails(); editing = event; retracting = retract; text = retract ? "" : event.statement.text
-        earliest = event.statement.deadline?.earliest ?? todayCivilDay; latest = event.statement.deadline?.latest ?? todayCivilDay
-        hasDecisionDate = event.decisionDate != nil; decisionDate = event.decisionDate ?? todayCivilDay
-    }
-    private func editor(_ event: MemoryEvent) -> some View {
-        VStack(alignment:.leading,spacing:14) {
+    private func edit(_ event: MemoryEvent,_ retract: Bool) { model.edit(event, retract: retract) }
+    private func editor(_ form: Binding<MemoryEditForm>) -> some View {
+        let draft = form.wrappedValue
+        let event = draft.event, retracting = draft.retracting
+        return VStack(alignment:.leading,spacing:14) {
             GSectionHeader(retracting ? "Отменить запись" : "Изменить запись")
-            Text("Исходное: " + event.statement.text).font(.system(size:14)).textSelection(.enabled)
-            conditions(event.statement)
+            if model.stale {
+                Text("Твоя правка осталась в редакторе. Обнови память и проверь изменение ещё раз.")
+                    .font(.system(size:14)).foregroundStyle(p.muted)
+                Button("Обновить память") { model.reload() }.buttonStyle(GhostButton())
+            } else {
+                Text(event.statement.text).font(.system(size:14)).textSelection(.enabled)
+                conditions(event.statement)
+            }
             Text("Сохраним предыдущую версию и ссылки на источники. Модель не перезапишет твою правку.").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
-            TextField(retracting ? "Причина отмены" : "Исправленный текст", text: $text, axis: .vertical)
+            TextField(retracting ? "Причина отмены" : "Исправленный текст", text: form.text, axis: .vertical)
                 .lineLimit(3...10).textFieldStyle(.plain).font(.system(size: 14)).padding(12)
                 .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(p.fieldBorder))
                 .accessibilityIdentifier("memory.edit.text")
             if event.statement.kind == .deadline && !retracting {
-                DatePicker("Срок с",selection:$earliest,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!)
-                DatePicker("Срок по",selection:$latest,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!)
-                if earliest > latest { Text("Конец периода должен быть не раньше начала.").foregroundStyle(p.danger) }
+                DatePicker("Срок с",selection:form.earliest,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!)
+                DatePicker("Срок по",selection:form.latest,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!)
+                if draft.earliest > draft.latest { Text("Конец периода должен быть не раньше начала.").foregroundStyle(p.danger) }
             }
             if !retracting {
-                Toggle("Дата решения известна",isOn:$hasDecisionDate)
-                if hasDecisionDate { DatePicker("Дата решения",selection:$decisionDate,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!) }
+                Toggle("Дата решения известна",isOn:form.hasDecisionDate)
+                if draft.hasDecisionDate { DatePicker("Дата решения",selection:form.decisionDate,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!) }
             }
             Button("Проверить изменение") {
-                model.prepareCorrection(event,text:text,retract:retracting,earliest:earliest,latest:latest,decision:hasDecisionDate && !retracting ? decisionDate : nil)
-            }.buttonStyle(PrimaryButton()).disabled(model.busy || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (!retracting && event.statement.kind == .deadline && earliest > latest))
+                model.reviewEdit()
+            }.buttonStyle(PrimaryButton()).disabled(model.busy || model.stale || !draft.valid)
                 .accessibilityIdentifier("memory.edit.prepare")
-            Button("Закрыть редактор") { editing = nil; model.cancelAction() }.buttonStyle(GhostButton())
-        }
+            Button("Закрыть редактор") { model.discardEdit() }.buttonStyle(GhostButton())
+        }.disabled(model.busy)
     }
     private func correctionPreview(_ preview: MemoryCorrectionPreview) -> some View {
         VStack(alignment:.leading,spacing:14) {
@@ -403,8 +402,12 @@ struct ProjectMemoryPanel: View {
             Text(preview.draft.decisionDate.map { "Дата решения: " + day($0) } ?? "Дата решения неизвестна")
             Text("Перед сохранением на этом Mac ещё раз сверим запись с источниками. Статус задач не изменится.").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
             ForEach(Array(preview.lease.sources.enumerated()),id:\.offset) { _,ref in Text(displayTitle(ref) + " · " + KnowledgeSearchLocation.label(ref.chunk)).font(.system(size:12)) }
-            Button(preview.draft.action == .retraction ? "Подтвердить отмену" : "Сохранить изменение") { editing = nil; model.publishCorrection() }.buttonStyle(PrimaryButton()).disabled(model.busy).accessibilityIdentifier("memory.edit.commit")
-            Button("Отменить изменение") { editing = nil; model.cancelAction() }.buttonStyle(GhostButton())
+            Button(preview.draft.action == .retraction ? "Подтвердить отмену" : "Сохранить изменение") { model.publishCorrection() }.buttonStyle(PrimaryButton()).disabled(model.busy).accessibilityIdentifier("memory.edit.commit")
+            if model.editForm != nil {
+                Button("К редактированию") { model.invalidateActions() }
+                    .buttonStyle(GhostButton()).disabled(model.busy).accessibilityIdentifier("memory.edit.back")
+            }
+            Button("Отменить изменение") { model.discardEdit() }.buttonStyle(GhostButton()).disabled(model.busy)
         }
     }
     @ViewBuilder private func conditions(_ statement: MemoryStatement) -> some View {
@@ -426,11 +429,6 @@ struct ProjectMemoryPanel: View {
     }
     private func day(_ value: Date) -> String { value.formatted(Date.FormatStyle(date:.abbreviated,time:.omitted,locale:Locale(identifier:"ru_RU"),timeZone:TimeZone(secondsFromGMT:0)!)) }
     private func importDay(_ value: Date) -> String { value.formatted(Date.FormatStyle(date:.abbreviated,time:.omitted).locale(Locale(identifier:"ru_RU"))) }
-    private var todayCivilDay: Date {
-        let local = Calendar(identifier:.gregorian).dateComponents([.year,.month,.day],from:Date())
-        var utc = Calendar(identifier:.gregorian); utc.timeZone = TimeZone(secondsFromGMT:0)!
-        return utc.date(from:local) ?? utc.startOfDay(for:Date())
-    }
     private func status(_ title: String,_ detail: String) -> some View {
         VStack(alignment:.leading,spacing:6) { Text(title).font(.system(size:15,weight:.semibold)); Text(detail).font(.system(size:13)).foregroundStyle(p.ink.opacity(0.72)) }.frame(maxWidth:.infinity,alignment:.leading)
     }

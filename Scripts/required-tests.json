@@ -84,7 +84,7 @@
       "ProjectLibraryTests": 2,
       "ProjectMemoryHistoryTests": 13,
       "ProjectMemoryMigrationTests": 2,
-      "ProjectMemoryPanelTests": 21,
+      "ProjectMemoryPanelTests": 22,
       "ProjectMemoryQueueTests": 26,
       "ProjectMemoryUpdateTests": 15,
       "ProjectStoreTests": 4,
@@ -190,6 +190,11 @@
       "ProjectMemoryMigrationTests": [
         "failureAfterSeveralNewDDLsRollsBackVersionObjectsAndAllLegacyData",
         "genuinePreviousSchemaPreservesEveryLegacyTableBlobOriginalAndManualInbox"
+      ],
+      "ProjectMemoryPanelTests": [
+        "manualPreviewCASRejectsJournalChangeInsteadOfOverwritingIt",
+        "previewBackKeepsInputButSwitchingProjectOrClosingDropsIt",
+        "manualDateOnlyControlsPersistCanonicalCivilDaysWithoutImportDateSubstitution"
       ],
       "ProjectMemoryQueueTests": [
         "adaptiveJSONBudgetProcessesLongQuotedSourceWithoutSilentSkip",

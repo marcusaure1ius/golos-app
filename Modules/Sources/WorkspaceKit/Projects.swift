@@ -128,6 +128,14 @@ struct ProjectRow: View {
           } label: {
             Label("Источники", systemImage: "books.vertical")
           }
+          if linked, p.knowledge?.memory != nil {
+            Button {
+              library.move(index)
+              p.browse(.memory(p.uid))
+            } label: {
+              Label("Память проекта", systemImage: "text.book.closed")
+            }
+          }
         }
       if active && p.project {
         ForEach(

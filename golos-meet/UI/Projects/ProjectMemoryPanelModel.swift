@@ -13,6 +13,22 @@ nonisolated struct MemoryPanelEntry: Identifiable, Sendable {
         !replaced && (ancestry != .current || entry.evidenceState != .current)
     }
 }
+/// Local editor state survives preview invalidation. It never contains
+/// a write lease or an approval and never leaves this project or window.
+nonisolated struct MemoryEditForm {
+    let event: MemoryEvent
+    let retracting: Bool
+    var text: String
+    var earliest: Date
+    var latest: Date
+    var hasDecisionDate: Bool
+    var decisionDate: Date
+    var valid: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (retracting || event.statement.kind != .deadline || earliest <= latest)
+    }
+}
+
 nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     let id: UUID
     let event: MemoryEvent
@@ -24,7 +40,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
 /// The menu opens a specific project. Only a shared meeting or the global
 /// library may offer a project choice. Every round-trip is revision checked.
 @MainActor final class ProjectMemoryPanelModel: ObservableObject {
-    @Published var projectID: UUID? { didSet { if oldValue != projectID { invalidate(); reload() } } }
+    @Published var projectID: UUID? { didSet { if oldValue != projectID { editForm = nil; invalidate(); reload() } } }
     @Published var filter = "" { didSet { if oldValue != filter { invalidateActions() } } }
     @Published private(set) var projects: [KnowledgeProject] = []
     @Published private(set) var sourceTitles: [EmbeddingSourceKey:String] = [:]
@@ -43,6 +59,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     @Published private(set) var inspected: MemoryProvenance?
     @Published private(set) var meetingStarts: [String: Date] = [:]
     @Published private(set) var inspectedState: MemoryEvidenceState?
+    @Published var editForm: MemoryEditForm?
     @Published private(set) var correction: MemoryCorrectionPreview?
     @Published private(set) var request: MemoryUpdateRequest?
     @Published private(set) var relatedEvents: [MemoryEvent] = []
@@ -125,7 +142,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
             }
         }
     }
-    func close() { active = false; watching?.cancel(); polling?.cancel(); invalidateActions() }
+    func close() { active = false; watching?.cancel(); polling?.cancel(); editForm = nil; invalidateActions() }
     func invalidateActions() {
         generation = UUID(); operation?.cancel(); operation = nil; busy = false
         if let request { Task { [worker] in await worker.discardPreview(request.id) } }
@@ -335,6 +352,32 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
             do { try current(id); busy = false; reload() } catch { fail(error,id:id) }
         }
     }
+    private var todayCivilDay: Date {
+        let local = Calendar(identifier:.gregorian).dateComponents([.year,.month,.day],from:Date())
+        var utc = Calendar(identifier:.gregorian); utc.timeZone = TimeZone(secondsFromGMT:0)!
+        return utc.date(from:local) ?? utc.startOfDay(for:Date())
+    }
+    func edit(_ event: MemoryEvent, retract: Bool) {
+        guard !busy, event.projectID == projectID, event.action != .retraction else { return }
+        dismissDetails()
+        let day = todayCivilDay
+        editForm = .init(event: event, retracting: retract, text: retract ? "" : event.statement.text,
+                         earliest: event.statement.deadline?.earliest ?? day,
+                         latest: event.statement.deadline?.latest ?? day,
+                         hasDecisionDate: event.decisionDate != nil, decisionDate: event.decisionDate ?? day)
+    }
+    func reviewEdit() {
+        guard let form = editForm, form.valid, !stale, !loading else { return }
+        prepareCorrection(form.event, text: form.text, retract: form.retracting,
+                          earliest: form.earliest, latest: form.latest,
+                          decision: form.hasDecisionDate && !form.retracting ? form.decisionDate : nil)
+    }
+    func discardEdit() {
+        guard !busy else { return }
+        editForm = nil
+        invalidateActions()
+    }
+
     /// Manual correction/retraction keeps the original event and its
     /// provenance; the draft is checked against the lease before any preview
     /// is shown, and the stamp is revalidated right before publishing.
@@ -363,11 +406,13 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
         }
     }
     func publishCorrection() {
-        guard !busy, let pending = correction else { return }; let id = generation; correction = nil; busy = true
+        guard !busy, let pending = correction else { return }; let id = generation; busy = true
         operation = Task {
             do {
                 guard try await store.memoryPanelStamp() == pending.stamp else { throw ProjectMemoryError.stale }
                 try current(id); _ = try await journal.publish([pending.draft],lease:pending.lease); try current(id)
+                if editForm?.event.id == pending.event.id { editForm = nil }
+                correction = nil
                 await worker.changed(); try current(id); busy = false; reload()
             } catch { fail(error,id:id) }
         }

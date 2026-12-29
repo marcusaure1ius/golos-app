@@ -82,10 +82,18 @@ app="$derived/Build/Products/Debug/Голос.app/Contents"
 bundle="$app/PlugIns/golos-meetTests.xctest"
 [[ -d "$bundle" ]]
 platform=$(xcrun --show-sdk-platform-path --sdk macosx)
+# Launching the bundle directly skips the Xcode scheme. Isolate Foundation
+# and preferences in addition to the host's explicit synthetic profile.
+test_home=$(mktemp -d "$out/host-home.XXXXXX")
+host+=("HOME=$test_home" "CFFIXED_USER_HOME=$test_home" "GOLOS_TEST_HOME=$test_home")
 "${clean[@]}" "${host[@]}" \
   "DYLD_FRAMEWORK_PATH=$app/Frameworks:$platform/Developer/Library/Frameworks" \
   "DYLD_LIBRARY_PATH=$app/MacOS:$platform/Developer/usr/lib" \
   "$(xcrun --find xctest)" "$bundle" 2>&1 | tee "$out/tests.log"
+if [[ -e "$test_home/Library/Application Support/Golos Workspace" ]]; then
+  echo "Хост обратился к стандартному профилю в изолированной папке." >&2
+  exit 74
+fi
 # Fail on missing test discovery, gated paths that failed to start, or missing screenshots.
 grep -qE 'Executed [1-9][0-9]* tests, with 0 failures' "$out/modules.log"
 grep -qE 'Test run with [1-9][0-9]* tests in .* passed' "$out/tests.log"
