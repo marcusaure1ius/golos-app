@@ -211,6 +211,73 @@ import XCTest
     XCTAssertEqual(try review(m, 2).reason, .conflict)
   }
 
+  func testRestoringALocalOnlyTaskNeedsFreshApprovalAcrossRestart() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    let config = try XCTUnwrap(m.constance?.config)
+    let local = Work(id: 2, name: "Местная задача")
+    m.work.append(local)
+    try m.approveBoardChange(review(m, 2))
+    board.rows.append(.init(id: UUID(), columnId: board.columns[1].id, title: "Соседняя задача",
+                            description: "Другая карточка", plannedDate: nil, updatedAt: "2"))
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    try m.resolveBoardChange(review(m, 2), keepingLocal: true)
+    let reopened = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(ProjectData(m))).restore()
+    reopened.work[1].name = "Задача после правки"
+    try await reopened.syncBoard(using: board)
+    XCTAssertTrue(board.actions.isEmpty)
+    XCTAssertTrue(try XCTUnwrap(reopened.constance).ignored.contains(2))
+    XCTAssertNil(try reopened.constance?.review(2, work: reopened.work))
+    XCTAssertThrowsError(try reopened.resumeBoardTask(local, on: config))
+    XCTAssertThrowsError(try reopened.resumeBoardTask(reopened.work[1], on: board.config(Model.empty(name: m.name))))
+    let current = reopened.work[1]
+    try reopened.resumeBoardTask(current, on: config)
+    XCTAssertThrowsError(try reopened.resumeBoardTask(current, on: config))
+    try await reopened.syncBoard(using: board)
+    XCTAssertEqual(try review(reopened, 2).reason, .new)
+    XCTAssertEqual(reopened.constance?.queued, 0)
+    XCTAssertTrue(board.actions.isEmpty)
+    try reopened.approveBoardChange(review(reopened, 2))
+    try await reopened.syncBoard(using: board)
+    try await reopened.syncBoard(using: board)
+    XCTAssertEqual(board.rows.map(\.title), ["Смета", "Соседняя задача", current.name])
+    XCTAssertEqual(board.actions, ["create"])
+  }
+
+  func testResumeAfterLostReplyOnlyReconcilesAndNeverCreatesAgain() async throws {
+    for late in [false, true] {
+      let board = TestBoard()
+      let m = try board.connected()
+      let config = try XCTUnwrap(m.constance?.config)
+      m.work.append(.init(id: 2, name: "Проверка"))
+      try m.approveBoardChange(review(m, 2))
+      board.failAfterWrite = true
+      await failure(.uncertain) { try await m.syncBoard(using: board) }
+      let ack = board.rows.removeLast()
+      try m.resolveBoardChange(review(m, 2), keepingLocal: true)
+      m.work[1].name = "Оставить правку"
+      if !late { board.rows.append(ack) }
+      try await m.syncBoard(using: board)
+      XCTAssertEqual(m.work.count, 2)
+      XCTAssertEqual(m.work[1].name, "Оставить правку")
+      XCTAssertNil(try m.constance?.review(2, work: m.work))
+      try m.resumeBoardTask(m.work[1], on: config)
+      if late {
+        await failure(.uncertain) { try await m.syncBoard(using: board) }
+        let pending = try review(m, 2)
+        XCTAssertEqual(pending.reason, .unknown)
+        XCTAssertThrowsError(try m.approveBoardChange(pending))
+        board.rows.append(ack)
+      }
+      try await m.syncBoard(using: board)
+      XCTAssertEqual(m.work.map(\.name), ["Смета", "Оставить правку"])
+      XCTAssertEqual(try review(m, 2).reason, .conflict)
+      XCTAssertEqual(m.constance?.records[2]?.remoteID, ack.id)
+      XCTAssertEqual(board.actions, ["create"])
+      XCTAssertEqual(board.rows.count, 2)
+    }
+  }
+
   func testUnrelatedIncomingCardCanBeRuledOutBeforeFirstPostWithoutAutomaticRetry() async throws {
     for removed in [true, false] {
       let board = TestBoard()

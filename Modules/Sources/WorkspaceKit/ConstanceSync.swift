@@ -205,6 +205,32 @@ extension Model {
       linkedDraft: links.contains(where: references))
   }
 
+  /// Restoring visibility never approves an outbound write. A lost POST
+  /// can only be reconciled by its marker, receipt or a manual match.
+  func resumeBoardTask(_ task: Work, on config: ConstanceConfig) throws {
+    guard !synchronizing, var replica = constance, replica.active, config.project == uid,
+          replica.config == config, replica.ignored.contains(task.id),
+          work.first(where: { $0.id == task.id }) == task,
+          replica.records[task.id]?.intent == nil else { throw ConstanceProblem.changed }
+    if var record = replica.records[task.id] {
+      if let marker = record.unconfirmedMarker, record.stoppedBeforePost != true, record.remote == nil {
+        var checking = ConstanceReplica.Intent(wanted: try task.constanceFields(), expected: nil)
+        checking.id = marker
+        checking.phase = .creating
+        checking.receipt = record.remoteID
+        record.intent = checking
+        record.unconfirmedMarker = nil
+      } else if let peer = record.remote, try peer.value(config.mapping) != task.constanceFields() {
+        record.conflicted = true
+      }
+      replica.records[task.id] = record
+    }
+    replica.ignored.remove(task.id)
+    try saveBoard { constance = replica }
+    syncError = nil
+    syncMessage = "Задача вернулась к сверке. Правки не отправлены."
+  }
+
   func resolveBoardChange(_ item: ConstanceReplica.Review, keepingLocal: Bool,
                           confirming removal: BoardRemoval? = nil) throws {
     guard !synchronizing, var replica = constance, replica.config.project == uid,
@@ -214,6 +240,7 @@ extension Model {
         guard keepingLocal || (intent.heldBeforePost == true && intent.receipt == nil && record.remote == nil)
         else { throw ConstanceProblem.uncertain }
         record.unconfirmedMarker = intent.id
+        record.stoppedBeforePost = intent.heldBeforePost
         if keepingLocal { replica.ignored.insert(item.id) }
         else { replica.ignored.remove(item.id) }
       }
@@ -224,7 +251,7 @@ extension Model {
     }
     if keepingLocal {
       guard item.peer == nil else { throw ConstanceProblem.changed }
-      replica.records[item.id] = nil
+      // Keep the identity in case a collaborator restores the card.
       replica.ignored.insert(item.id)
       try saveBoard { constance = replica }
     } else if let value = item.peer {

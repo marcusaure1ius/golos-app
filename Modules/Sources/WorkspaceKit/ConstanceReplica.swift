@@ -8,6 +8,8 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     // If the user stops waiting for a lost acknowledgement, leave a
     // tombstone so a late response can never import another copy.
     var unconfirmedMarker: UUID?
+    // nil also covers old journals: never infer that a POST was safe to replay.
+    var stoppedBeforePost: Bool?
     var conflicted: Bool?
     var base: ConstanceFields?
     var remote: ConstanceCard?
@@ -87,17 +89,15 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   }
 
   private func review(_ id: Int, local task: Work?) throws -> Review? {
+    guard !ignored.contains(id) else { return nil }
     let current = try task?.constanceFields()
     let record = records[id]
     let peer = try record?.remote?.value(config.mapping)
     let reason: Review.Reason
     if let intent = record?.intent {
       reason = intent.phase == .queued ? .approved : .unknown
-    } else if current == peer || (ignored.contains(id) && peer == nil) { return nil }
-    else if record?.remoteID == nil {
-      if ignored.contains(id) { return nil }
-      reason = .new
-    } else if peer == nil { reason = .remoteRemoval }
+    } else if current == peer { return nil }
+    else if record?.remoteID == nil { reason = .new } else if peer == nil { reason = .remoteRemoval }
     else if record?.conflicted == true || peer != record?.base { reason = .conflict }
     else if current == nil { reason = .localRemoval }
     else { reason = .modified }
@@ -129,6 +129,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       // Recognise a late receipt on the next read before any new POST.
       record.intent?.id = marker
       record.unconfirmedMarker = nil
+      record.stoppedBeforePost = nil
     }
     records[preview.id] = record
   }
@@ -143,19 +144,27 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     var associated = Set<UUID>()
     var next = records
     for (id, var item) in records {
-      let current = try local[id].map { try work[$0].constanceFields() }
+      let localOnly = ignored.contains(id) && local[id] != nil
+      let current = localOnly ? nil : try local[id].map { try work[$0].constanceFields() }
       var peer = item.remoteID.flatMap { byID[$0] }
       let marker = item.intent?.expected == nil ? item.intent?.id ?? item.unconfirmedMarker : nil
       if let marker, let ack = byMarker[marker] {
         guard peer == nil || peer?.id == ack.id else { throw ConstanceProblem.duplicate }
         item.unconfirmedMarker = nil
-        ignored.remove(id)
+        item.stoppedBeforePost = nil
+        if !localOnly { ignored.remove(id) }
         peer = ack
         item.remoteID = ack.id
       }
       if let peer, !associated.insert(peer.id).inserted { throw ConstanceProblem.duplicate }
-      let value = try peer?.value(config.mapping)
       item.remote = peer
+      if localOnly {
+        // Recognise a late acknowledgement without opting the task back in
+        // or applying a remote edit to a deliberately local copy.
+        next[id] = item
+        continue
+      }
+      let value = try peer?.value(config.mapping)
       if let intent = item.intent {
         if intent.wanted == value && (peer != nil || intent.phase == .deleting) {
           item.conflicted = nil

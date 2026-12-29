@@ -13,6 +13,7 @@ struct WorkspaceVisualTests {
     case agentConsent, agentReview, agentSaved, agentStopped
     case agentBrief, boardConnect, boardConflict, boardDecision, boardTasks, suggestions, notificationOptions
     case rules, ruleHistory, ruleResult
+    case boardLocal, rulePaused, ruleSource
     case boardHeld, boardPending, inboxCompact, ruleCompact, ruleCompleted, ruleMissing
 
     var size: CGSize {
@@ -22,7 +23,7 @@ struct WorkspaceVisualTests {
       case .quick: CGSize(width: 366, height: 106)
       case .conversation: CGSize(width: 366, height: 650)
       case .board, .newTask, .narrow, .appearance, .agentConsent, .agentStopped,
-           .boardConnect, .rules, .notificationOptions, .inboxCompact, .ruleCompact, .ruleMissing, .boardPending: CGSize(width: 960, height: 635)
+           .boardConnect, .rules, .notificationOptions, .inboxCompact, .ruleCompact, .ruleMissing, .rulePaused, .ruleSource, .boardPending: CGSize(width: 960, height: 635)
       default: CGSize(width: 1360, height: 812)
       }
     }
@@ -78,7 +79,7 @@ struct WorkspaceVisualTests {
       agent.stepJSON = AgentFixture.comparisonPlan
       agent.route = ModelRoute(endpoint: try ModelEndpoint("http://127.0.0.1:8080/v1"), model: "local-model")
     }
-    if [.boardHeld, .boardPending, .inboxCompact, .ruleCompact, .ruleCompleted, .ruleMissing,
+    if [.boardLocal, .rulePaused, .ruleSource, .boardHeld, .boardPending, .inboxCompact, .ruleCompact, .ruleCompleted, .ruleMissing,
         .rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict, .boardDecision, .boardTasks].contains(scene) {
       let project = Model.empty(name: "Запуск сервиса")
       project.work = [.init(id: 1, name: "Обновить прототип", stage: .doing),
@@ -115,7 +116,7 @@ struct WorkspaceVisualTests {
       #expect(model.replyMode == .local)
       #expect(fixture.message.citations.contains { $0.taskID != nil })
     case .notificationOptions: model.browse(.preferences(.notifications))
-    case .boardHeld, .boardPending:
+    case .boardHeld, .boardPending, .boardLocal:
       model.work = []
       try model.connectBoard(board.config(model), board: board.snapshot, key: "test-only")
       model.work.append(.init(id: 2, name: "Договор с подрядчиком", who: "Юля", note: "Проверить срок", prefix: "T"))
@@ -128,7 +129,13 @@ struct WorkspaceVisualTests {
       let held = try #require(try model.constance?.review(2, work: model.work))
       #expect(held.record?.intent?.heldBeforePost == true)
       if scene == .boardHeld { decision = held }
-      else {
+      else if scene == .boardLocal {
+        try model.resolveBoardChange(held, keepingLocal: true)
+        model.constance?.refreshed = Date(timeIntervalSince1970: 1_797_800_000)
+        #expect(model.constance?.ignored == [2])
+        #expect(try model.constance?.reviews(for: model.work).isEmpty == true)
+        model.openConstance()
+      } else {
         model.work.append(.init(id: 3, name: "Проверить приложение", prefix: "T"))
         try model.approveBoardChange(try #require(try model.constance?.review(3, work: model.work)))
         #expect(model.constance?.activity.count == 2)
@@ -160,7 +167,7 @@ struct WorkspaceVisualTests {
       model.side = false
       model.open(.task)
       model.inbox = true
-    case .rules, .ruleHistory, .ruleResult, .suggestions, .ruleCompact, .ruleCompleted, .ruleMissing:
+    case .rules, .ruleHistory, .ruleResult, .suggestions, .rulePaused, .ruleSource, .ruleCompact, .ruleCompleted, .ruleMissing:
       let now = Date(timeIntervalSince1970: 1_797_800_000)
       model.meetings = [.init(name: "Подготовка к запуску",
         text: "01:15 Лев — Подготовлю смету.\n01:32 Мария — Согласую протокол.", date: now)]
@@ -184,10 +191,18 @@ struct WorkspaceVisualTests {
           let run = try #require(model.automation.runs.first)
           #expect(run.report?.missing == 2, "Оба поручения должны быть доступны в сцене \(scene.rawValue)")
           model.selectedRun = scene == .ruleHistory ? nil : run.id
-          if [.ruleCompact, .ruleCompleted, .ruleMissing].contains(scene) {
+          if [.ruleCompact, .ruleCompleted, .ruleMissing, .rulePaused, .ruleSource].contains(scene) {
             model.runOrigin = model.uid
           }
           if scene == .ruleMissing { model.meetings = [] }
+          if scene == .rulePaused { try model.setAutomation(.meeting, mode: .paused) }
+          if scene == .ruleSource {
+            let offers = try await model.reviewRun(run.id)
+            let link = try #require(offers.first?.row.links.first)
+            library.openRunSource(link, from: model, run: run.id)
+            #expect(model.viewedMeeting == model.meetings.first?.id)
+            #expect(model.runReturn?.run == run.id)
+          }
           if scene == .ruleCompleted {
             let offers = try await model.reviewRun(run.id)
             let first = try #require(offers.first)

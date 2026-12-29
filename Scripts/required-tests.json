@@ -440,6 +440,8 @@
       "WorkspaceKitTests.ConstanceSyncTests": [
         "testLastManualMatchImmediatelyImportsAllOtherCardsAndOnlyOnce",
         "testUnrelatedIncomingCardCanBeRuledOutBeforeFirstPostWithoutAutomaticRetry",
+        "testRestoringALocalOnlyTaskNeedsFreshApprovalAcrossRestart",
+        "testResumeAfterLostReplyOnlyReconcilesAndNeverCreatesAgain",
         "testReceiptSurvivesMarkerRemovalBetweenCreateAndTheFirstRead",
         "testSecondClientCannotReplayAnUnmarkedCreateOverAnEditedRemote",
         "testPersistenceFailureDoesNotClearTheAPIKeyOrTheOpenEditor",

@@ -55,6 +55,7 @@ struct ConstancePanel: View {
   @State private var disconnecting = false
   @State private var selected: ConstanceReplica.Review?
   @State private var page = 0
+  @State private var shownLocal: Int?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -106,6 +107,7 @@ struct ConstancePanel: View {
     disconnecting = false
     selected = nil
     page = 0
+    shownLocal = nil
   }
 
   private func report(_ error: Error) {
@@ -280,6 +282,33 @@ struct ConstancePanel: View {
     } else if let item = selected {
       ConstanceReviewView(item: item, close: { selected = nil }).id(item.id)
     } else if let reviews = try? replica.reviews(for: m.work) {
+      let local = m.work.filter { replica.ignored.contains($0.id) }
+      if !local.isEmpty {
+        let localLimit = shownLocal ?? (reviews.isEmpty ? 10 : 0)
+        Rule()
+        Button {
+          shownLocal = localLimit == 0 ? 10 : 0
+        } label: {
+          HStack {
+            Text("Только на Mac · " + String(local.count)).fontWeight(.medium)
+            Glyph(localLimit == 0 ? "chevron.right" : "chevron.down", 12).foregroundStyle(UI.muted)
+          }.padding(6).hover().padding(.leading, -6)
+        }.buttonStyle(Press()).accessibilityIdentifier("constance.local")
+        if localLimit > 0 {
+          Text("Эти задачи исключены из сверки. После возврата отправку правок нужно подтвердить отдельно.")
+            .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
+          ForEach(local.prefix(localLimit)) { task in
+            HStack(spacing: 12) {
+              Text(task.code + " · " + task.name).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+              Button("Вернуть к сверке") {
+                do { try m.resumeBoardTask(task, on: config); page = 0 }
+                catch { report(error) }
+              }.buttonStyle(Pill()).disabled(m.synchronizing).accessibilityIdentifier("constance.resume.\(task.id)")
+            }
+          }
+          if local.count > localLimit { Button("Показать ещё") { shownLocal = localLimit + 10 }.buttonStyle(Pill()) }
+        }
+      }
       if !reviews.isEmpty {
         Rule()
         Text("Изменения · \(reviews.count)").fontWeight(.medium)
@@ -305,7 +334,7 @@ struct ConstancePanel: View {
         }
       } else if replica.unassigned?.isEmpty == false {
         Text("На доске остались новые карточки. Нажми «Сверить», чтобы получить их.").foregroundStyle(UI.muted)
-      } else if m.syncError == nil { Text("Все задачи сверены").foregroundStyle(UI.muted) }
+      } else if local.isEmpty && m.syncError == nil { Text("Все задачи сверены").foregroundStyle(UI.muted) }
     } else { Text("Не удалось проверить изменения. Проверь срок и название задачи.").foregroundStyle(UI.danger) }
     Text("«Сверить» получает задачи и повторяет только подтверждённые отправки. Новый ключ можно указать здесь. Чтобы сменить доску или колонки, отключи её и подключи заново.")
       .foregroundStyle(UI.muted).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -376,6 +405,8 @@ struct ConstanceReviewView: View {
             }.buttonStyle(Pill(primary: true)).disabled(checking || m.synchronizing)
               .accessibilityIdentifier("constance.no-match")
           }
+          Text("Если оставить задачу на Mac, она не будет участвовать в сверке. Вернуть её можно в разделе «Только на Mac».")
+            .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
           Button("Оставить на Mac") { resolve(true) }.buttonStyle(Pill())
         } else {
           Button("Снять с отправки") { resolve(false) }.buttonStyle(Pill())
@@ -433,6 +464,8 @@ struct ConstanceReviewView: View {
         if item.peer != nil {
           Button(item.local == nil ? "Вернуть на Mac" : "Принять версию Constance") { resolve(false) }.buttonStyle(Pill())
         } else if item.reason == .remoteRemoval {
+          Text("Локальную задачу можно вернуть к сверке в разделе «Только на Mac».")
+            .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
           Button("Оставить только на Mac") { resolve(true) }.buttonStyle(Pill())
           Button("Удалить и на Mac…") {
             do { removal = try m.previewBoardRemoval(item) }
