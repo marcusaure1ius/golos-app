@@ -333,7 +333,8 @@ struct Palette: View {
           .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 17).padding(
             .top, 14)
         TextField("Поиск по проекту", text: $query).textFieldStyle(.plain).font(.system(size: 17))
-          .focused($typing).padding(17).task {
+          // Reserve the focused editor's line box before AppKit installs it.
+          .focused($typing).frame(minHeight: 21).padding(17).task {
             try? await Task.sleep(for: .milliseconds(35))
             typing = true
           }.onChange(of: query) {
