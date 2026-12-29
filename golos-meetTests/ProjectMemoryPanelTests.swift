@@ -491,6 +491,74 @@ import Testing
         await f.cleanup()
     }
 
+    @Test func reopeningAReplacedDraftRequiresAComparisonAndKeepsOnlyReviewedFields() async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project()
+        _ = try await f.base.document(owners: [p])
+        await f.worker.start(); await f.worker.waitUntilIdle()
+        try await f.open(p)
+        let drafts = MemoryEditDrafts()
+        f.model.drafts = drafts
+        let old = try #require(f.model.heads.first?.entry.event)
+        f.model.edit(old, retract: false)
+        f.model.editForm?.text = "Проверю новые сроки"
+        f.model.close()
+        let lease = try await f.base.history.beginCorrection(eventID: old.id, intentID: UUID())
+        let newDate = f.base.day("2026-12-15")
+        let version = MemoryDraft(statement: .init(subject: old.statement.subject, kind: .deadline,
+            conditions: old.statement.conditions, text: "Изменение во втором окне",
+            deadline: .init(earliest: newDate, latest: newDate)), evidenceChunkIDs: Set(old.evidenceChunkIDs))
+        let newID = try #require(try await f.base.history.publish([version], lease: lease).eventIDs.first)
+        f.model.start()
+        try await f.settle()
+        #expect(f.model.editForm?.text == "Проверю новые сроки")
+        #expect(!f.model.canReviewEdit && f.model.correction == nil)
+        #expect(f.model.replacement?.id == newID)
+        f.model.applyToReplacement()
+        #expect(f.model.editForm?.text == "Проверю новые сроки")
+        #expect(f.model.editForm?.earliest == newDate)
+        #expect(f.model.editForm?.event.id == newID && f.model.correction == nil)
+        #expect(try await f.base.history.history(projectID: p).entries.count == 2)
+        await f.cleanup()
+    }
+
+    @Test func sharedMeetingKeepsIndependentProjectDraftsAndChecksTheFileBeforeRestoring() async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project(), q = try await f.base.project("Юг")
+        let meetings = f.base.root.appendingPathComponent("meetings")
+        try await f.base.meeting("shared", text: "Обсудили смету", owners: [p, q])
+        let panel = ProjectMemoryPanelModel(store: f.base.store, worker: f.worker, meetingsRoot: meetings,
+                                          documentsRoot: f.base.root.appendingPathComponent("copies"), meetingID: "shared")
+        let drafts = MemoryEditDrafts()
+        f.track(panel)
+        panel.drafts = drafts
+        await f.worker.start(); await f.worker.waitUntilIdle()
+        panel.start(); try await f.settle(panel)
+        #expect(panel.allowedProjects == [p, q])
+        for (id, text) in [(p, "Северный черновик"), (q, "Южный черновик")] {
+            panel.projectID = id
+            try await f.settle(panel)
+            #expect(panel.editForm == nil)
+            let entry = try #require(panel.heads.first?.entry.event)
+            panel.edit(entry, retract: false)
+            panel.editForm?.text = text
+            panel.reviewEdit()
+            try await f.settle(panel)
+            _ = try #require(panel.correction)
+        }
+        for (id, text) in [(p, "Северный черновик"), (q, "Южный черновик")] {
+            panel.projectID = id
+            try await f.settle(panel)
+            #expect(panel.editForm?.text == text && panel.editForm?.event.projectID == id)
+            #expect(panel.correction == nil)
+        }
+        try FileManager.default.removeItem(at: meetings.appendingPathComponent("shared/transcript.json"))
+        panel.projectID = p
+        try await f.settle(panel)
+        #expect(panel.editForm == nil && panel.correction == nil)
+        #expect(panel.heads.allSatisfy { !$0.usable })
+        panel.close()
+        await f.cleanup()
+    }
+
     @Test func memoryLabelsDoNotExposeStorageKeysAsTitles() {
         let id = UUID().uuidString
         let doc = EmbeddingSourceKey(kind: .document, externalID: id)

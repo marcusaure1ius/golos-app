@@ -250,9 +250,17 @@ struct ProjectMemoryPanel: View {
                         Text("Готово \(job.completedChunks) из " + Self.counted(job.totalChunks, "фрагмента", "фрагментов", "фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
                         if !job.message.isEmpty { Text(job.message.replacingOccurrences(of:"batch",with:"набор фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72)) }
                         if job.state == .insufficient { Text("Все части посещены, но достаточных оснований для уверенного обзора нет.").font(.system(size:12)) }
-                        if job.state == .stale {
-                            Text("Повтор не исправляет устаревшую цепочку. Проверьте зависимость и явно отмените или исправьте неверное утверждение, сохранив историю.").font(.system(size:12))
-                            Button("Проверить утверждения") { tab = "Обзор"; model.reload() }.buttonStyle(GhostButton())
+                        if job.state == .stale || job.state == .limited {
+                            if job.state == .stale {
+                                Text("Проверь источники, исправь или отзови устаревшие записи. Предыдущие версии останутся в истории.")
+                                    .font(.system(size: 13))
+                            }
+                            Button(job.state == .limited ? "Открыть историю" : "Проверить записи") {
+                                model.filter = ""
+                                tab = job.state == .limited ? "История" : "Обзор"
+                                model.reload()
+                            }.buttonStyle(GhostButton()).disabled(model.busy)
+                                .accessibilityIdentifier("memory.queue.review")
                         }
                         VStack(alignment:.leading,spacing:8) {
                             if job.state == .needsConsent {

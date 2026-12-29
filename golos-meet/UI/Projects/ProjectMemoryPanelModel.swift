@@ -65,7 +65,14 @@ nonisolated struct MemoryEditForm {
             $0.id == draft.eventID && $0.entry.event.projectID == project
         }) else { return nil }
         pending[key] = nil
-        guard row.ancestry == .current, row.entry.evidenceState == .current, row.entry.event.action != .retraction else { return nil }
+        // A replacement retires the old event even with unchanged evidence.
+        // Keep the user's edits only if the original files are still verified
+        // and a single usable successor can be compared in the same project.
+        let canCompare = row.replaced && row.ancestry == .stale && row.entry.supersededBy.count == 1 &&
+            rows.contains { $0.id == row.entry.supersededBy.first && $0.usable && $0.canAmend &&
+                            $0.entry.event.projectID == project }
+        guard row.entry.evidenceState == .current, row.entry.event.action != .retraction,
+              row.ancestry == .current || canCompare else { return nil }
         return .init(event: row.entry.event, retracting: draft.retracting,
                      text: draft.text ?? row.entry.event.statement.text,
                      earliest: draft.earliest, latest: draft.latest,
@@ -84,7 +91,19 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
 /// The menu opens a specific project. Only a shared meeting or the global
 /// library may offer a project choice. Every round-trip is revision checked.
 @MainActor final class ProjectMemoryPanelModel: ObservableObject {
-    @Published var projectID: UUID? { didSet { if oldValue != projectID { editForm = nil; savedID = nil; invalidate(); reload() } } }
+    @Published var projectID: UUID? {
+        didSet {
+            guard oldValue != projectID else { return }
+            if projectID != nil, let oldValue, allowedProjects?.contains(oldValue) != false,
+               let draft = editForm, draft.event.projectID == oldValue {
+                drafts?.keep(draft, recording: meetingID)
+            }
+            editForm = nil
+            savedID = nil
+            invalidate()
+            reload()
+        }
+    }
     @Published var filter = "" { didSet { if oldValue != filter { savedID = nil; invalidateActions() } } }
     @Published private(set) var projects: [KnowledgeProject] = []
     @Published private(set) var sourceTitles: [EmbeddingSourceKey:String] = [:]
