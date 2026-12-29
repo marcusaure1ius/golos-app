@@ -133,6 +133,8 @@
       "MeetingAssignmentTests"
     ],
     "required": {
+      "KeychainTests": ["setGetDeleteRoundTrip"],
+      "TalkConnectionTests": ["checkedKeychainRoundTripUsesIsolatedService"],
       "KnowledgeQuestionServiceTests": ["pinnedLineAndParagraphLimitBothPreviewAndActualPayload"],
       "ThemePersistenceUITests": ["renderSettingsThemeStates", "themeChoiceSurvivesNewSettingsInstance"],
       "TestHostIsolationTests": ["acceptanceCopyRequiresItsOwnValidatedIdentifier"],

@@ -28,6 +28,15 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "NO">
+      <MacroExpansion>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "75EC79612FE330CC00D3BFD9"
+            BuildableName = "golos-meet.app"
+            BlueprintName = "golos-meet"
+            ReferencedContainer = "container:golos-meet.xcodeproj">
+         </BuildableReference>
+      </MacroExpansion>
       <Testables>
          <TestableReference
             skipped = "NO"
@@ -58,6 +67,21 @@
          <EnvironmentVariable
             key = "GOLOS_MEET_TEST_MODE"
             value = "1"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "HOME"
+            value = "$(PROJECT_TEMP_DIR)/host-home.xcode"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "CFFIXED_USER_HOME"
+            value = "$(PROJECT_TEMP_DIR)/host-home.xcode"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "GOLOS_TEST_HOME"
+            value = "$(PROJECT_TEMP_DIR)/host-home.xcode"
             isEnabled = "YES">
          </EnvironmentVariable>
       </EnvironmentVariables>
