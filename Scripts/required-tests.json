@@ -84,7 +84,7 @@
       "ProjectLibraryTests": 2,
       "ProjectMemoryHistoryTests": 13,
       "ProjectMemoryMigrationTests": 2,
-      "ProjectMemoryPanelTests": 22,
+      "ProjectMemoryPanelTests": 28,
       "ProjectMemoryQueueTests": 26,
       "ProjectMemoryUpdateTests": 15,
       "ProjectStoreTests": 4,
@@ -194,6 +194,12 @@
         "genuinePreviousSchemaPreservesEveryLegacyTableBlobOriginalAndManualInbox"
       ],
       "ProjectMemoryPanelTests": [
+        "supersededFactCannotAcquireAnotherCorrectionOrHideItsReplacement",
+        "savingAFilteredFactLeavesItsUpdatedVersionVisible",
+        "draftReturnsOnlyInTheOriginalWindowAndProjectWithoutApproval",
+        "fragmentCountsUseRussianWordEndings",
+        "memoryLabelsDoNotExposeStorageKeysAsTitles",
+        "runningPanelPersistsTwoDateChangesOnceIncludingRemovedDecision",
         "manualPreviewCASRejectsJournalChangeInsteadOfOverwritingIt",
         "previewBackKeepsInputButSwitchingProjectOrClosingDropsIt",
         "manualDateOnlyControlsPersistCanonicalCivilDaysWithoutImportDateSubstitution"

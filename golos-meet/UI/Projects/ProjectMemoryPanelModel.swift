@@ -23,9 +23,53 @@ nonisolated struct MemoryEditForm {
     var latest: Date
     var hasDecisionDate: Bool
     var decisionDate: Date
+    var hasChanges: Bool {
+        if retracting { return !text.isEmpty }
+        if text != event.statement.text || (hasDecisionDate ? decisionDate : nil) != event.decisionDate { return true }
+        guard let range = event.statement.deadline else { return false }
+        return earliest != range.earliest || latest != range.latest
+    }
     var valid: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         (retracting || event.statement.kind != .deadline || earliest <= latest)
+    }
+}
+
+/// Each window keeps only edited fields during navigation. Source text,
+/// permissions, previews and write leases are always read again.
+@MainActor final class MemoryEditDrafts {
+    private struct Key: Hashable { let project: UUID; let recording: String? }
+    private struct Changes {
+        let eventID: UUID
+        let retracting: Bool
+        let text: String?
+        let earliest: Date
+        let latest: Date
+        let hasDecisionDate: Bool
+        let decisionDate: Date
+    }
+    private var pending: [Key: Changes] = [:]
+
+    func keep(_ draft: MemoryEditForm, recording: String?) {
+        guard draft.hasChanges else { return }
+        let original = draft.retracting ? "" : draft.event.statement.text
+        pending[.init(project: draft.event.projectID, recording: recording)] = .init(
+            eventID: draft.event.id, retracting: draft.retracting,
+            text: draft.text == original ? nil : draft.text, earliest: draft.earliest, latest: draft.latest,
+            hasDecisionDate: draft.hasDecisionDate, decisionDate: draft.decisionDate)
+    }
+
+    func take(project: UUID, recording: String?, rows: [MemoryPanelEntry]) -> MemoryEditForm? {
+        let key = Key(project: project, recording: recording)
+        guard let draft = pending[key], let row = rows.first(where: {
+            $0.id == draft.eventID && $0.entry.event.projectID == project
+        }) else { return nil }
+        pending[key] = nil
+        guard row.ancestry == .current, row.entry.evidenceState == .current, row.entry.event.action != .retraction else { return nil }
+        return .init(event: row.entry.event, retracting: draft.retracting,
+                     text: draft.text ?? row.entry.event.statement.text,
+                     earliest: draft.earliest, latest: draft.latest,
+                     hasDecisionDate: draft.hasDecisionDate, decisionDate: draft.decisionDate)
     }
 }
 
@@ -40,8 +84,8 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
 /// The menu opens a specific project. Only a shared meeting or the global
 /// library may offer a project choice. Every round-trip is revision checked.
 @MainActor final class ProjectMemoryPanelModel: ObservableObject {
-    @Published var projectID: UUID? { didSet { if oldValue != projectID { editForm = nil; invalidate(); reload() } } }
-    @Published var filter = "" { didSet { if oldValue != filter { invalidateActions() } } }
+    @Published var projectID: UUID? { didSet { if oldValue != projectID { editForm = nil; savedID = nil; invalidate(); reload() } } }
+    @Published var filter = "" { didSet { if oldValue != filter { savedID = nil; invalidateActions() } } }
     @Published private(set) var projects: [KnowledgeProject] = []
     @Published private(set) var sourceTitles: [EmbeddingSourceKey:String] = [:]
     @Published private(set) var sourceOwners: [EmbeddingSourceKey:Set<UUID>] = [:]
@@ -60,6 +104,21 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     @Published private(set) var meetingStarts: [String: Date] = [:]
     @Published private(set) var inspectedState: MemoryEvidenceState?
     @Published var editForm: MemoryEditForm?
+    var drafts: MemoryEditDrafts?
+    @Published private(set) var savedID: UUID?
+    var savedEntry: MemoryHistoryEntry? { history.first(where: { $0.id == savedID })?.entry }
+    var editingRow: MemoryPanelEntry? {
+        guard let target = editForm?.event.id else { return nil }
+        return (heads + history).first { $0.id == target }
+    }
+    var canReviewEdit: Bool {
+        guard !stale, !loading, let row = editingRow else { return false }
+        return row.canAmend && !row.needsSourceCheck
+    }
+    var replacement: MemoryEvent? {
+        guard let row = editingRow, row.replaced, row.entry.supersededBy.count == 1 else { return nil }
+        return heads.first { $0.id == row.entry.supersededBy[0] && $0.usable && $0.canAmend }?.entry.event
+    }
     @Published private(set) var correction: MemoryCorrectionPreview?
     @Published private(set) var request: MemoryUpdateRequest?
     @Published private(set) var relatedEvents: [MemoryEvent] = []
@@ -142,7 +201,12 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
             }
         }
     }
-    func close() { active = false; watching?.cancel(); polling?.cancel(); editForm = nil; invalidateActions() }
+    func close() {
+        if let form = editForm, form.event.projectID == projectID { drafts?.keep(form, recording: meetingID) }
+        active = false; watching?.cancel(); polling?.cancel()
+        editForm = nil; savedID = nil
+        invalidateActions()
+    }
     func invalidateActions() {
         generation = UUID(); operation?.cancel(); operation = nil; busy = false
         if let request { Task { [worker] in await worker.discardPreview(request.id) } }
@@ -152,6 +216,10 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     }
     private func invalidate() { invalidateActions(); heads = []; history = []; queue = .init(); sourceTitles = [:]; sourceOwners = [:]; stale = true; stamp = nil; watchedSources = [] }
     func reload(before: Int64? = nil) {
+        readPage(before: before, retries: 2)
+    }
+
+    private func readPage(before: Int64?, retries: Int) {
         invalidateActions(); loading = true; notice = nil
         let id = generation, project = projectID
         operation = Task {
@@ -209,7 +277,21 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
                 sourceTitles = titles; sourceOwners = Dictionary(uniqueKeysWithValues:sourceCatalog.sources.map { ($0.key,$0.owners) }); headsLimited = h.limited
                 older = rows.nextBeforeSequence; page = before; stamp = initial; stale = false; loading = false
                 watchedSources = references; watchedIdentities = identities
-            } catch { if generation == id { fail(error,id:id); loading = false } }
+                if editForm == nil {
+                    editForm = drafts?.take(project: project, recording: meetingID, rows: heads + history)
+                }
+            } catch {
+                guard generation == id, !Task.isCancelled else { return }
+                // Reconciliation can invalidate an in-progress read right after a save.
+                // Discard the entire page, then read a fresh one. Never repeat a write
+                // or carry a preview/approval across snapshots.
+                if retries > 0, error as? ProjectMemoryError == .stale || error as? MemoryUpdateError == .stale {
+                    readPage(before: before, retries: retries - 1)
+                } else {
+                    fail(error, id: id)
+                    loading = false
+                }
+            }
         }
     }
     private func changedIfNeeded() async {
@@ -360,14 +442,28 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     func edit(_ event: MemoryEvent, retract: Bool) {
         guard !busy, event.projectID == projectID, event.action != .retraction else { return }
         dismissDetails()
+        savedID = nil
         let day = todayCivilDay
         editForm = .init(event: event, retracting: retract, text: retract ? "" : event.statement.text,
                          earliest: event.statement.deadline?.earliest ?? day,
                          latest: event.statement.deadline?.latest ?? day,
                          hasDecisionDate: event.decisionDate != nil, decisionDate: event.decisionDate ?? day)
     }
+    func applyToReplacement() {
+        guard let old = editForm, let next = replacement, !busy, !loading, !stale else { return }
+        edit(next, retract: old.retracting)
+        if old.retracting || old.text != old.event.statement.text { editForm?.text = old.text }
+        if let range = old.event.statement.deadline, range.earliest != old.earliest || range.latest != old.latest {
+            editForm?.earliest = old.earliest
+            editForm?.latest = old.latest
+        }
+        if (old.hasDecisionDate ? old.decisionDate : nil) != old.event.decisionDate {
+            editForm?.hasDecisionDate = old.hasDecisionDate
+            editForm?.decisionDate = old.decisionDate
+        }
+    }
     func reviewEdit() {
-        guard let form = editForm, form.valid, !stale, !loading else { return }
+        guard let form = editForm, form.valid, canReviewEdit else { return }
         prepareCorrection(form.event, text: form.text, retract: form.retracting,
                           earliest: form.earliest, latest: form.latest,
                           decision: form.hasDecisionDate && !form.retracting ? form.decisionDate : nil)
@@ -410,10 +506,16 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
         operation = Task {
             do {
                 guard try await store.memoryPanelStamp() == pending.stamp else { throw ProjectMemoryError.stale }
-                try current(id); _ = try await journal.publish([pending.draft],lease:pending.lease); try current(id)
+                try current(id)
+                let result = try await journal.publish([pending.draft],lease:pending.lease)
+                try current(id)
                 if editForm?.event.id == pending.event.id { editForm = nil }
                 correction = nil
-                await worker.changed(); try current(id); busy = false; reload()
+                await worker.changed(); try current(id)
+                busy = false
+                filter = ""
+                savedID = result.eventIDs.first
+                reload()
             } catch { fail(error,id:id) }
         }
     }

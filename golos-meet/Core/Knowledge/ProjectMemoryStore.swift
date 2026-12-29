@@ -47,6 +47,12 @@ extension ProjectStore {
                 fingerprint = MemoryEncoding.hash(try MemoryEncoding.encode(Input(sources: sources,
                     parents: parents.map(\.id), origin: origin, target: targetID)))
             }
+            if let targetID {
+                // Reject forks before changing the generation. A retry of a previously
+                // committed intent can only return its existing receipt.
+                try MemorySQL.checkCorrection(targetID, project: projectID, producer: producerKey,
+                                              fingerprint: fingerprint, db: db)
+            }
             try db.execute("INSERT INTO memory_state VALUES (?, ?, 0) ON CONFLICT(project_id) DO NOTHING", bindings: [projectID.uuidString, UUID().uuidString])
             let generation = UUID().uuidString
             try db.execute("UPDATE memory_state SET generation=? WHERE project_id=?", bindings: [generation, projectID.uuidString])
@@ -295,7 +301,24 @@ nonisolated enum MemorySQL {
         }
         return byID.keys.sorted().compactMap { byID[$0] }
     }
+    static func checkCorrection(_ id: UUID, project: UUID, producer: String, fingerprint: String,
+                                db: ProjectDatabase) throws {
+        let changed = try db.rows(
+            "SELECT 1 FROM memory_links WHERE target_id=? AND kind IN ('replaces','retracts','corrects') LIMIT 1",
+            bindings: [id.uuidString])
+        if !changed.isEmpty {
+            guard try !db.rows("SELECT 1 FROM memory_batches WHERE project_id=? AND producer_key=? AND fingerprint=?",
+                               bindings: [project.uuidString, producer, fingerprint]).isEmpty else {
+                throw ProjectMemoryError.stale
+            }
+        }
+    }
+
     static func validate(_ lease: MemoryLease, db: ProjectDatabase) throws {
+        if let id = lease.manualTargetID {
+            try checkCorrection(id, project: lease.projectID, producer: lease.producerKey,
+                                fingerprint: lease.fingerprint, db: db)
+        }
         guard try project(lease.projectID, db: db) != nil,
               try db.rows("SELECT generation,revision FROM memory_state WHERE project_id=?", bindings: [lease.projectID.uuidString]).first == [lease.generation, String(lease.baseRevision)],
               try db.rows("SELECT generation FROM assignment_epoch WHERE slot=1").first?.first == lease.assignmentEpoch,

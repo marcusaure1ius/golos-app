@@ -271,6 +271,41 @@ import Testing
         f.model.invalidateActions()
         #expect(f.model.correction == nil && f.model.editForm?.text == "Срок уточнён вручную")
         try capture("manual-return",height:820)
+        f.model.editForm?.hasDecisionDate = true
+        f.model.editForm?.decisionDate = f.base.day("2026-11-07")
+        f.model.reviewEdit(); try await f.settle()
+        _ = try #require(f.model.correction)
+        f.model.publishCorrection(); try await f.settle()
+        try capture("manual-receipt", height: 900)
+        let revised = try #require(f.model.savedEntry?.event)
+        #expect(revised.decisionDate == f.base.day("2026-11-07"))
+        f.model.edit(revised, retract: false)
+        f.model.editForm?.earliest = f.base.day("2026-12-08")
+        f.model.editForm?.latest = f.base.day("2026-12-10")
+        f.model.editForm?.hasDecisionDate = false
+        f.model.reviewEdit(); try await f.settle()
+        let comparison = try #require(f.model.correction)
+        #expect(comparison.draft.statement.text == revised.statement.text)
+        #expect(comparison.draft.statement.deadline?.earliest != revised.statement.deadline?.earliest)
+        #expect(comparison.draft.decisionDate == nil)
+        try capture("manual-date-preview", height: 920)
+        f.model.publishCorrection(); try await f.settle()
+        let shifted = try #require(f.model.savedEntry?.event)
+        #expect(shifted.decisionDate == nil && shifted.statement.deadline?.latest == f.base.day("2026-12-10"))
+        f.model.edit(revised, retract: false)
+        f.model.editForm?.text = "Согласовать новый срок"
+        #expect(!f.model.canReviewEdit && f.model.replacement?.id == shifted.id)
+        try capture("manual-replaced", height: 980)
+        f.model.applyToReplacement()
+        #expect(f.model.editForm?.text == "Согласовать новый срок")
+        #expect(f.model.editForm?.earliest == f.base.day("2026-12-08"))
+        #expect(f.model.editForm?.hasDecisionDate == false)
+        f.model.discardEdit()
+        f.model.edit(shifted, retract: true)
+        f.model.editForm?.text = "Планы изменились, срок согласуем заново"
+        f.model.reviewEdit(); try await f.settle()
+        #expect(f.model.correction?.draft.action == .retraction)
+        try capture("manual-retract", height: 920)
         f.model.discardEdit()
         f.model.cancelAction(); try capture("cancelled")
         let consent = try await f.base.project("Согласие",policy:.askEveryTime)
@@ -283,7 +318,7 @@ import Testing
         f.model.cancelAction(); try await f.settle()
         try await f.open(empty); try capture("empty")
         try JSONSerialization.data(withJSONObject:manifest,options:[.prettyPrinted,.sortedKeys]).write(to:root.appendingPathComponent("render-manifest.json"))
-        #expect(manifest.count == 24 && f.base.spy.calls == 1)
+        #expect(manifest.count == 32 && f.base.spy.calls == 1)
         await f.cleanup()
     }
 
@@ -343,6 +378,173 @@ import Testing
         let saved = try await f.base.history.history(projectID:p)
         #expect(saved.entries.filter { $0.event.statement.text == "Проверили новую версию" }.count == 1)
         await f.cleanup()
+    }
+
+    @Test func supersededFactCannotAcquireAnotherCorrectionOrHideItsReplacement() async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project()
+        let doc = try await f.base.document(owners:[p])
+        await f.worker.start(); await f.worker.waitUntilIdle(); try await f.open(p)
+        let previous = try #require(f.model.heads.first?.entry.event)
+        f.model.edit(previous, retract: false)
+        f.model.editForm?.text = "Уточнить на встрече"
+        f.model.editForm?.earliest = f.base.day("2026-12-18")
+        f.model.editForm?.latest = f.base.day("2026-12-18")
+        let hit = try await f.base.hit(doc.uuidString, project: p)
+        let lease = try await f.base.history.begin(projectID: p, producerKey: "background", hits: [hit])
+        let newer = MemoryDraft(statement: .init(subject: previous.statement.subject,
+            kind: previous.statement.kind, conditions: previous.statement.conditions, text: "Новый срок 9 декабря",
+            deadline: .init(earliest: f.base.day("2026-12-09"), latest: f.base.day("2026-12-09"))),
+            evidenceChunkIDs: [hit.id], links: [.init(targetID: previous.id, kind: .replaces)])
+        let current = try #require(try await f.base.history.publish([newer], lease: lease).eventIDs.first)
+        f.model.reload(); try await f.settle()
+        #expect(f.model.heads.contains { $0.id == current && $0.usable })
+        await #expect(throws: ProjectMemoryError.stale) {
+            try await f.base.history.beginCorrection(eventID: previous.id, intentID: UUID())
+        }
+        f.model.reviewEdit(); try await f.settle()
+        #expect(f.model.correction == nil)
+        f.model.publishCorrection(); try await f.settle()
+        #expect(f.model.editForm?.text == "Уточнить на встрече")
+        #expect(f.model.heads.contains { $0.id == current && $0.usable })
+        let history = try await f.base.history.history(projectID: p)
+        #expect(history.entries.count == 2)
+        #expect(f.model.replacement?.id == current)
+        f.model.applyToReplacement()
+        #expect(f.model.editForm?.event.id == current && f.model.correction == nil)
+        #expect(f.model.editForm?.earliest == f.base.day("2026-12-18"))
+        f.model.reviewEdit(); try await f.settle()
+        #expect(f.model.correction?.event.id == current)
+        f.model.publishCorrection(); try await f.settle()
+        #expect(f.model.heads.filter(\.usable).map(\.entry.event.statement.text) == ["Уточнить на встрече"])
+        await f.cleanup()
+    }
+
+    @Test func savingAFilteredFactLeavesItsUpdatedVersionVisible() async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project()
+        _ = try await f.base.document(owners: [p])
+        await f.worker.start(); await f.worker.waitUntilIdle(); try await f.open(p)
+        f.model.filter = "2026-11-26"
+        let original = try #require(f.model.visibleHeads.first?.entry.event)
+        f.model.edit(original, retract: false)
+        f.model.editForm?.text = "Срок уточнён вручную"
+        f.model.editForm?.earliest = f.base.day("2026-12-05")
+        f.model.editForm?.latest = f.base.day("2026-12-05")
+        f.model.reviewEdit(); try await f.settle()
+        _ = try #require(f.model.correction)
+        f.model.publishCorrection(); try await f.settle()
+        #expect(f.model.filter.isEmpty)
+        let saved = try #require(f.model.savedEntry)
+        #expect(saved.event.statement.text == "Срок уточнён вручную")
+        f.model.inspect(saved.event)
+        try await f.settle()
+        #expect(f.model.inspected != nil)
+        f.model.dismissDetails()
+        #expect(f.model.visibleHeads.contains {
+            $0.usable && $0.entry.event.statement.text == "Срок уточнён вручную" &&
+            $0.entry.event.statement.deadline?.latest == f.base.day("2026-12-05")
+        })
+        await f.cleanup()
+    }
+
+    @Test func draftReturnsOnlyInTheOriginalWindowAndProjectWithoutApproval() async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project(), other = try await f.base.project("Юг")
+        _ = try await f.base.document(owners: [p])
+        await f.worker.start(); await f.worker.waitUntilIdle(); try await f.open(p)
+        let drafts = MemoryEditDrafts()
+        f.model.drafts = drafts
+        let target = try #require(f.model.heads.first?.entry.event)
+        f.model.edit(target, retract: false)
+        f.model.editForm?.text = "Черновик к обсуждению"
+        f.model.editForm?.hasDecisionDate = true
+        f.model.editForm?.decisionDate = f.base.day("2026-11-09")
+        f.model.reviewEdit(); try await f.settle()
+        _ = try #require(f.model.correction)
+        f.model.close()
+        #expect(f.model.editForm == nil && f.model.correction == nil)
+
+        func reopen(_ id: UUID, _ shelf: MemoryEditDrafts) async throws -> ProjectMemoryPanelModel {
+            let m = ProjectMemoryPanelModel(store: f.base.store, worker: f.worker,
+                meetingsRoot: f.base.root.appendingPathComponent("meetings"),
+                documentsRoot: f.base.root.appendingPathComponent("copies"), projectID: id, enabled: false)
+            f.track(m)
+            m.drafts = shelf
+            m.start()
+            try await f.settle(m)
+            return m
+        }
+        let foreignProject = try await reopen(other, drafts)
+        #expect(foreignProject.editForm == nil)
+        foreignProject.close()
+        let foreignWindow = try await reopen(p, MemoryEditDrafts())
+        #expect(foreignWindow.editForm == nil)
+        foreignWindow.close()
+        let same = try await reopen(p, drafts)
+        #expect(same.correction == nil && same.editForm?.text == "Черновик к обсуждению")
+        #expect(same.editForm?.decisionDate == f.base.day("2026-11-09"))
+        same.publishCorrection()
+        #expect(!same.busy)
+        #expect(try await f.base.history.history(projectID: p).entries.count == 1)
+        same.discardEdit(); same.close()
+        let discarded = try await reopen(p, drafts)
+        #expect(discarded.editForm == nil)
+        discarded.close()
+        await f.cleanup()
+    }
+
+    @Test func memoryLabelsDoNotExposeStorageKeysAsTitles() {
+        let id = UUID().uuidString
+        let doc = EmbeddingSourceKey(kind: .document, externalID: id)
+        let call = EmbeddingSourceKey(kind: .meeting, externalID: "audio-123")
+        #expect(ProjectMemoryPanel.sourceLabel(doc, id, UUID().uuidString, "Регламент.txt") == "Регламент.txt")
+        #expect(ProjectMemoryPanel.sourceLabel(doc, " ", nil, id) == "Документ")
+        #expect(ProjectMemoryPanel.sourceLabel(call, "audio-123") == "Встреча")
+        #expect(ProjectMemoryPanel.sourceLabel(call, "  Обсуждение сметы  ", "версия 1") == "Обсуждение сметы")
+    }
+
+    @Test func runningPanelPersistsTwoDateChangesOnceIncludingRemovedDecision() async throws {
+        let f = try MemoryPanelFixture(), p = try await f.base.project()
+        _ = try await f.base.document(owners: [p])
+        await f.worker.start()
+        await f.worker.waitUntilIdle()
+        try await f.open(p)
+        f.model.start()
+        try await f.settle()
+        let original = try #require(f.model.heads.first?.entry.event)
+        let day = f.base.day("2026-11-03")
+        var current = original
+        for (end, known) in [("2026-12-05", true), ("2026-12-09", false)] {
+            f.model.edit(current, retract: false)
+            f.model.editForm?.earliest = f.base.day("2026-12-04")
+            f.model.editForm?.latest = f.base.day(end)
+            f.model.editForm?.hasDecisionDate = known
+            f.model.editForm?.decisionDate = day
+            f.model.reviewEdit(); try await f.settle()
+            let preview = try #require(f.model.correction)
+            #expect(preview.event.id == current.id)
+            #expect(preview.draft.statement.text == original.statement.text)
+            #expect(preview.draft.decisionDate == (known ? day : nil))
+            f.model.publishCorrection()
+            f.model.publishCorrection()
+            try await f.settle()
+            let saved = try #require(f.model.savedEntry?.event)
+            #expect(saved.id != current.id && saved.statement.deadline?.latest == f.base.day(end))
+            #expect(saved.decisionDate == (known ? day : nil))
+            #expect(f.model.visibleHeads.filter(\.usable).map(\.id) == [saved.id])
+            current = saved
+        }
+        await f.worker.waitUntilIdle()
+        let history = try await f.base.history.history(projectID: p)
+        #expect(history.entries.count == 3 && history.entries.first?.event.id == current.id)
+        #expect(f.base.spy.calls == 1)
+        await f.cleanup()
+    }
+
+    @Test func fragmentCountsUseRussianWordEndings() {
+        for (n, label) in [(1, "1 фрагмент"), (2, "2 фрагмента"), (5, "5 фрагментов"),
+                           (11, "11 фрагментов"), (14, "14 фрагментов"),
+                           (21, "21 фрагмент"), (102, "102 фрагмента"), (111, "111 фрагментов")] {
+            #expect(ProjectMemoryPanel.counted(n, "фрагмент", "фрагмента", "фрагментов") == label)
+        }
     }
 
     @Test func previewBackKeepsInputButSwitchingProjectOrClosingDropsIt() async throws {

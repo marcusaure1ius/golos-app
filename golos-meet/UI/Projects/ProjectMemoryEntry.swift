@@ -1,6 +1,11 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var memoryEditDrafts: MemoryEditDrafts? = nil
+}
+
 struct ProjectMemoryEntry: View {
+    @Environment(\.memoryEditDrafts) private var drafts
     var projectID: UUID?
     var meetingID: String?
     var onBack: (() -> Void)?
@@ -21,6 +26,7 @@ struct ProjectMemoryEntry: View {
             else { ProgressView("Открываем память проекта…") }
         }.task {
             if !loaded { model = makeModel(projectID,meetingID); loaded = true }
+            model?.drafts = drafts
             model?.start()
         }.onDisappear { model?.close() }
     }

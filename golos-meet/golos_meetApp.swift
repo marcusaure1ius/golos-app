@@ -67,6 +67,7 @@ struct golos_meetApp: App {
 }
 
 struct UnifiedWorkspace: View {
+    @State private var memoryDrafts = MemoryEditDrafts()
     @ObservedObject var state: AppLibraryState
     @ObservedObject var projects: ProjectLibrary
     @ObservedObject private var documents = DocumentLibrary.shared
@@ -124,7 +125,8 @@ struct UnifiedWorkspace: View {
                             return library.audioPlayer(for: id)
                         })) { destination in
             if let library = state.library {
-                return AnyView(RecordPane(library: library, destination: destination))
+                return AnyView(RecordPane(library: library, destination: destination)
+                    .environment(\.memoryEditDrafts, memoryDrafts))
             }
             return AnyView(Text(state.configurationError ?? "Библиотека недоступна"))
         }.task {

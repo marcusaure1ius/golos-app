@@ -4,6 +4,10 @@ import WorkspaceKit
 /// Local overview, history and corrections. Cloud updates have a separate
 /// preview with the exact context and all source owners.
 struct ProjectMemoryPanel: View {
+    static func counted(_ count: Int, _ one: String, _ few: String, _ many: String) -> String {
+        let ending = (11...14).contains(count % 100) ? 0 : count % 10
+        return "\(count) " + (ending == 1 ? one : (2...4).contains(ending) ? few : many)
+    }
     @ObservedObject var model: ProjectMemoryPanelModel
     @EnvironmentObject private var projects: ProjectLibrary
     @Environment(\.workspaceNavigation) private var navigation
@@ -33,6 +37,16 @@ struct ProjectMemoryPanel: View {
                             else if let form = Binding($model.editForm) { editor(form) }
                             else if let proof = model.inspected { details(proof) }
                             else if model.projectID != nil {
+                                if let entry = model.savedEntry {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "checkmark.circle")
+                                        Text(entry.event.action == .retraction ? "Запись отозвана" : "Изменение сохранено")
+                                            .font(.system(size: 14, weight: .medium))
+                                        Spacer(minLength: 0)
+                                        Button("Показать запись") { model.inspect(entry.event) }
+                                            .buttonStyle(GhostButton()).accessibilityIdentifier("memory.saved.open")
+                                    }.accessibilityIdentifier("memory.saved")
+                                }
                                 controls
                                 if tab == "Очередь" { jobs }
                                 else if tab == "История" { history }
@@ -213,7 +227,7 @@ struct ProjectMemoryPanel: View {
                     Button("Источники") { model.inspect(e) }.buttonStyle(GhostButton()).accessibilityIdentifier("memory.inspect.\(e.id)")
                     if e.projectID == model.projectID && row.canAmend {
                         Button("Изменить") { edit(e,false) }.buttonStyle(GhostButton()).accessibilityIdentifier("memory.edit.\(e.id)")
-                        Button("Отменить") { edit(e,true) }.buttonStyle(GhostButton()).help("Отменить запись")
+                        Button("Отозвать запись") { edit(e,true) }.buttonStyle(GhostButton()).help("Оставить запись только в истории")
                     }
                 }.disabled(model.busy)
             }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
@@ -233,7 +247,7 @@ struct ProjectMemoryPanel: View {
                     VStack(alignment:.leading,spacing:9) {
                         Text(sourceTitle(job.source)).font(.system(size:14,weight:.semibold))
                         Text(job.state.panelTitle).font(.system(size:13,weight:.semibold))
-                        Text("Обработано \(job.completedChunks) из \(job.totalChunks) фрагментов").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
+                        Text("Готово \(job.completedChunks) из " + Self.counted(job.totalChunks, "фрагмента", "фрагментов", "фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
                         if !job.message.isEmpty { Text(job.message.replacingOccurrences(of:"batch",with:"набор фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72)) }
                         if job.state == .insufficient { Text("Все части посещены, но достаточных оснований для уверенного обзора нет.").font(.system(size:12)) }
                         if job.state == .stale {
@@ -259,14 +273,20 @@ struct ProjectMemoryPanel: View {
     private func context(_ request: MemoryUpdateRequest) -> some View {
         VStack(alignment:.leading,spacing:16) {
             GSectionHeader("Выбранный контекст одной части")
-            Text("Получатель: \(model.provider). \(request.fragments.count) сырых фрагментов и \(request.parents.count) событий памяти. JSON: \(request.payload.count) символов / \(request.payload.utf8.count) байт.").font(.system(size:13))
+            Text("Запрос получит \(model.provider). Состав запроса — " +
+                 Self.counted(request.fragments.count, "исходный фрагмент", "исходных фрагмента", "исходных фрагментов") +
+                 " и " + Self.counted(request.parents.count, "запись памяти", "записи памяти", "записей памяти") + ".")
+                .font(.system(size: 13))
+            Text("Размер запроса в JSON — " + Self.counted(request.payload.count, "символ", "символа", "символов") +
+                 " · " + Self.counted(request.payload.utf8.count, "байт", "байта", "байт"))
+                .font(.system(size: 12)).foregroundStyle(p.ink.opacity(0.72))
             Text("Передадим имя проекта, выбранные тексты, заголовки, локации и метаданные ниже. Скрытые исходные зависимости производной памяти не добавляются как сырой текст.").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
             ForEach(request.checkpoint.projects) { owner in
                 Text("\(owner.name) — \(owner.cloudPolicy.questionLabel)").font(.system(size:13,weight:.semibold))
             }
             ForEach(Array(request.fragments.enumerated()),id:\.element.id) { i,hit in
                 VStack(alignment:.leading,spacing:6) {
-                    Text("S\(i+1) · \(hit.source.title) · \(KnowledgeSearchLocation.label(hit.chunk))").font(.system(size:13,weight:.semibold))
+                    Text("S\(i+1) · \(Self.sourceLabel(hit.source.key, hit.source.title, model.sourceTitles[hit.source.key], hit.source.document?.originalName)) · \(KnowledgeSearchLocation.label(hit.chunk))").font(.system(size:13,weight:.semibold))
                     Text("Дата источника неизвестна").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
                     if let doc = hit.source.document { Text("Импорт: \(importDay(doc.importedAt)) — не дата решения").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72)) }
                     Text("Владельцы: " + owners(hit.source.owners,in:request)).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
@@ -285,7 +305,9 @@ struct ProjectMemoryPanel: View {
                 }
                 Divider()
             }
-            Text("Полное происхождение: \(request.consumedSources.count) опорных фрагментов. Разрешения всех их первоначальных и текущих владельцев проверяются перед каждой отправкой.").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
+            Text("В основе ответа " + Self.counted(request.consumedSources.count, "фрагмент", "фрагмента", "фрагментов") +
+                 ". Перед отправкой Голос проверит разрешения всех проектов, которым принадлежали и принадлежат источники.")
+                .font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
             ForEach(Array(request.consumedSources.enumerated()),id:\.offset) { _,ref in Text(displayTitle(ref) + " · " + KnowledgeSearchLocation.label(ref.chunk)).font(.system(size:12)) }
             DisclosureGroup("Точный JSON запроса") { Text(request.payload).font(.system(size:11,design:.monospaced)).textSelection(.enabled) }
             if request.denied { status("Отправка запрещена","Один из владельцев выбрал локальную обработку. Разовое согласие не отменяет запрет.") }
@@ -324,7 +346,7 @@ struct ProjectMemoryPanel: View {
                     if e.projectID == model.projectID && e.action != .retraction && !model.retiredEvents.contains(e.id) {
                         VStack(alignment:.leading,spacing:8) {
                             Button("Исправить утверждение") { edit(e,false) }.buttonStyle(GhostButton())
-                            Button("Отменить утверждение") { edit(e,true) }.buttonStyle(GhostButton())
+                            Button("Отозвать запись") { edit(e,true) }.buttonStyle(GhostButton())
                         }.disabled(model.busy)
                     }
                     Divider()
@@ -362,23 +384,42 @@ struct ProjectMemoryPanel: View {
         let draft = form.wrappedValue
         let event = draft.event, retracting = draft.retracting
         return VStack(alignment:.leading,spacing:14) {
-            GSectionHeader(retracting ? "Отменить запись" : "Изменить запись")
+            GSectionHeader(retracting ? "Отозвать запись" : "Изменить запись")
             if model.stale {
                 Text("Твоя правка осталась в редакторе. Обнови память и проверь изменение ещё раз.")
                     .font(.system(size:14)).foregroundStyle(p.muted)
                 Button("Обновить память") { model.reload() }.buttonStyle(GhostButton())
+            } else if !model.canReviewEdit {
+                if let replacement = model.replacement {
+                    status("Запись уже изменилась", "Сравни черновик с новой версией перед сохранением.")
+                    version("Сейчас в памяти", replacement.statement, decision: replacement.decisionDate)
+                    Button("Продолжить с новой версией") { model.applyToReplacement() }
+                        .buttonStyle(GhostButton()).accessibilityIdentifier("memory.edit.rebase")
+                } else {
+                    status("Версия недоступна", "Проверь историю записи и доступ к источникам. Текст черновика можно скопировать.")
+                }
             } else {
                 Text(event.statement.text).font(.system(size:14)).textSelection(.enabled)
                 conditions(event.statement)
             }
             Text("Сохраним предыдущую версию и ссылки на источники. Модель не перезапишет твою правку.").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
-            TextField(retracting ? "Причина отмены" : "Исправленный текст", text: form.text, axis: .vertical)
+            TextField(retracting ? "Причина отзыва" : "Исправленный текст", text: form.text, axis: .vertical)
                 .lineLimit(3...10).textFieldStyle(.plain).font(.system(size: 14)).padding(12)
                 .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(p.fieldBorder))
                 .accessibilityIdentifier("memory.edit.text")
             if event.statement.kind == .deadline && !retracting {
-                DatePicker("Срок с",selection:form.earliest,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!)
-                DatePicker("Срок по",selection:form.latest,displayedComponents:.date).environment(\.timeZone,TimeZone(secondsFromGMT:0)!)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                    GridRow {
+                        Text("Срок с")
+                        DatePicker("Срок с", selection: form.earliest, displayedComponents: .date).labelsHidden()
+                            .accessibilityIdentifier("memory.edit.earliest")
+                    }
+                    GridRow {
+                        Text("Срок по")
+                        DatePicker("Срок по", selection: form.latest, displayedComponents: .date).labelsHidden()
+                            .accessibilityIdentifier("memory.edit.latest")
+                    }
+                }.environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
                 if draft.earliest > draft.latest { Text("Конец периода должен быть не раньше начала.").foregroundStyle(p.danger) }
             }
             if !retracting {
@@ -387,27 +428,40 @@ struct ProjectMemoryPanel: View {
             }
             Button("Проверить изменение") {
                 model.reviewEdit()
-            }.buttonStyle(PrimaryButton()).disabled(model.busy || model.stale || !draft.valid)
+            }.buttonStyle(PrimaryButton()).disabled(model.busy || !model.canReviewEdit || !draft.valid)
                 .accessibilityIdentifier("memory.edit.prepare")
-            Button("Закрыть редактор") { model.discardEdit() }.buttonStyle(GhostButton())
+            Button(draft.hasChanges ? "Удалить черновик" : "Закрыть редактор") { model.discardEdit() }.buttonStyle(GhostButton())
         }.disabled(model.busy)
     }
     private func correctionPreview(_ preview: MemoryCorrectionPreview) -> some View {
         VStack(alignment:.leading,spacing:14) {
             GSectionHeader("Проверь изменение")
-            Text("Было: " + preview.event.statement.text).font(.system(size:14))
-            Text((preview.draft.action == .retraction ? "Отмена: " : "Станет: ") + preview.draft.statement.text).font(.system(size:14,weight:.semibold)).textSelection(.enabled)
-            conditions(preview.draft.statement)
-            if let range = preview.draft.statement.deadline { Text(deadline(range)) }
-            Text(preview.draft.decisionDate.map { "Дата решения: " + day($0) } ?? "Дата решения неизвестна")
+            version("Было", preview.event.statement, decision: preview.event.decisionDate)
+            if preview.draft.action == .retraction {
+                status("Причина отзыва", preview.draft.statement.text)
+                Text("Запись останется в истории. Голос больше не будет использовать её для ответов.")
+                    .font(.system(size: 13))
+            } else {
+                version("Станет", preview.draft.statement, decision: preview.draft.decisionDate)
+            }
             Text("Перед сохранением на этом Mac ещё раз сверим запись с источниками. Статус задач не изменится.").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
             ForEach(Array(preview.lease.sources.enumerated()),id:\.offset) { _,ref in Text(displayTitle(ref) + " · " + KnowledgeSearchLocation.label(ref.chunk)).font(.system(size:12)) }
-            Button(preview.draft.action == .retraction ? "Подтвердить отмену" : "Сохранить изменение") { model.publishCorrection() }.buttonStyle(PrimaryButton()).disabled(model.busy).accessibilityIdentifier("memory.edit.commit")
+            Button(preview.draft.action == .retraction ? "Отозвать запись" : "Сохранить изменение") { model.publishCorrection() }.buttonStyle(PrimaryButton()).disabled(model.busy).accessibilityIdentifier("memory.edit.commit")
             if model.editForm != nil {
                 Button("К редактированию") { model.invalidateActions() }
                     .buttonStyle(GhostButton()).disabled(model.busy).accessibilityIdentifier("memory.edit.back")
             }
             Button("Отменить изменение") { model.discardEdit() }.buttonStyle(GhostButton()).disabled(model.busy)
+        }
+    }
+    private func version(_ title: String, _ statement: MemoryStatement, decision: Date?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.muted)
+            Text(statement.text).font(.system(size: 14)).textSelection(.enabled)
+            conditions(statement)
+            if let range = statement.deadline { Text(deadline(range)).font(.system(size: 13, weight: .medium)) }
+            Text(decision.map { "Решение от " + day($0) } ?? "Дата решения не указана")
+                .font(.system(size: 13)).foregroundStyle(p.ink.opacity(0.72))
         }
     }
     @ViewBuilder private func conditions(_ statement: MemoryStatement) -> some View {
@@ -432,13 +486,24 @@ struct ProjectMemoryPanel: View {
     private func status(_ title: String,_ detail: String) -> some View {
         VStack(alignment:.leading,spacing:6) { Text(title).font(.system(size:15,weight:.semibold)); Text(detail).font(.system(size:13)).foregroundStyle(p.ink.opacity(0.72)) }.frame(maxWidth:.infinity,alignment:.leading)
     }
-    private func displayTitle(_ ref: MemorySourceReference) -> String {
-        let label = ref.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !label.isEmpty, label != ref.key.externalID, UUID(uuidString: label) == nil { return label }
-        if let current = model.sourceTitles[ref.key], current != ref.key.externalID, !current.isEmpty { return current }
-        return ref.key.kind == .meeting ? "Встреча" : (ref.document?.originalName ?? "Документ")
+    static func sourceLabel(_ source: EmbeddingSourceKey, _ candidates: String?...) -> String {
+        for name in candidates {
+            if let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !trimmed.isEmpty, trimmed != source.externalID, UUID(uuidString: trimmed) == nil {
+                return trimmed
+            }
+        }
+        return source.kind == .meeting ? "Встреча" : "Документ"
     }
-    private func sourceTitle(_ source: EmbeddingSourceKey) -> String { model.sourceTitles[source] ?? model.heads.flatMap { $0.entry.event.sources }.first { $0.key == source }?.title ?? (source.kind == .meeting ? "Встреча \(source.externalID)" : "Документ \(source.externalID.prefix(8))") }
+
+    private func displayTitle(_ ref: MemorySourceReference) -> String {
+        Self.sourceLabel(ref.key, ref.title, model.sourceTitles[ref.key], ref.document?.originalName)
+    }
+
+    private func sourceTitle(_ source: EmbeddingSourceKey) -> String {
+        let ref = model.heads.lazy.flatMap { $0.entry.event.sources }.first { $0.key == source }
+        return Self.sourceLabel(source, model.sourceTitles[source], ref?.title, ref?.document?.originalName)
+    }
     private func openPolicies(_ job: MemoryQueueJob? = nil) {
         let raw = job.map { model.sourceOwners[$0.source] ?? [] } ?? Set(model.sourceOwners.values.flatMap { $0 })
         owners = model.request?.ownerProjectIDs ?? Set(model.heads.flatMap { $0.entry.event.ownerProjectIDs }).union(raw).union(model.projectID.map { [$0] } ?? [])
