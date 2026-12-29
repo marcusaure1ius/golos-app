@@ -355,6 +355,7 @@
         "testMemorySourceApprovalAndRevalidation",
         "testMissingNoteAndAmbiguousAssignments",
         "testSelectedDocumentIsolationPreviewAndStaleVersion",
+        "testReviewRequiresTheSameRecentMeetingWindow",
         "testThreeMeetingsEditCancelPersistAndRepeat",
         "testTimeoutCancellationAndProjectChangeStopProgress",
         "testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview",
@@ -413,6 +414,8 @@
       ],
       "WorkspaceKitTests.CommitmentRegressionTests": [
         "testInflectedCancellationsAndCompletedPredicatesBlockInboxAndChat",
+        "testSkippedClauseCannotApproveButLongNeutralDiscussionDoesNotHideValidWork",
+        "testCancellationInLongReplyPreventsChatAndInboxProposals",
         "testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit",
         "testNegationHomonymsCompletedAndThirdMentionOfCancelledWork"
       ],

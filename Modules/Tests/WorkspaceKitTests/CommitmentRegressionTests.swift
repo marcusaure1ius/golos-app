@@ -41,6 +41,37 @@ import XCTest
     }
   }
 
+  func testCancellationInLongReplyPreventsChatAndInboxProposals() async throws {
+    let cancellation = "Задачу подготовить договор отменили."
+    let context = "Далее обсуждали сроки поставки. "
+    for length in [130, 560, 561, 1_100, 1_111, 2_430] {
+      let padding = String(repeating: context, count: 100).prefix(length - cancellation.count - 2)
+      for reply in [cancellation + " " + padding + ".", padding + ". " + cancellation] {
+        let f = AgentFixture()
+        f.m.meetings = [.init(name: "Цикл", text: "Подготовлю договор.\n" + reply)]
+        let scan = try await f.m.analyzeProject()
+        XCTAssertTrue(scan.rows.isEmpty, "inbox, \(reply.count) characters")
+        try await f.send(AgentFixture.compare, cloud: false)
+        XCTAssertNil(f.message.status)
+        XCTAssertNil(f.review, "chat, \(reply.count) characters")
+      }
+    }
+  }
+
+  func testSkippedClauseCannotApproveButLongNeutralDiscussionDoesNotHideValidWork() async throws {
+    for readable in [true, false] {
+      let f = AgentFixture()
+      let tail = readable ? String(repeating: "Далее обсуждали сроки поставки. ", count: 29)
+        : String(repeating: "слово ", count: 100) + "Задачу подготовить договор отменили."
+      f.m.meetings = [.init(name: "Цикл", text: "Подготовлю договор.\n" + tail)]
+      let scan = try await f.m.analyzeProject()
+      XCTAssertEqual(scan.rows.count, readable ? 1 : 0)
+      try await f.send(AgentFixture.compare, cloud: false)
+      XCTAssertEqual(f.review?.edits.count ?? 0, readable ? 1 : 0)
+      if !readable { XCTAssertTrue(f.message.detail?.contains("частично") == true) }
+    }
+  }
+
   func testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit() async throws {
     for count in [3_000, 3_001] {
       let f = AgentFixture()

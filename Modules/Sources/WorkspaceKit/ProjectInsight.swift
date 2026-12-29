@@ -109,8 +109,9 @@ struct InsightComparison: Sendable {
       result.append(row)
     }
     if !truncatedMeetings {
-      let proposals = try MeetingCommitment.review(lines, tasks: tasks)
-      for item in proposals where item.outcome == .proposed && !item.title.clean.isEmpty {
+      let (proposals, incomplete) = try MeetingCommitment.review(lines, tasks: tasks)
+      if incomplete { limited = true }
+      for item in proposals where !incomplete && item.outcome == .proposed && !item.title.clean.isEmpty {
         guard item.actor.count <= 80 else { limited = true; continue }
         append(.init(project: project, kind: .missing(title: item.title, actor: item.actor, due: item.deadline),
                      evidence: item.evidence.map { Evidence(fragment: $0.quote, source: $0.source) }))

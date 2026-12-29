@@ -1,8 +1,34 @@
 import Foundation
 
-struct AgentMeeting: Sendable {
+struct AgentMeeting: Equatable, Sendable {
   let date: Date
   let link: Attachment
+
+  /// Pin the query, not only the cited rows. A newer meeting can cancel a
+  /// promise while the user is reading the proposed changes.
+  struct Window: Equatable, Sendable {
+    let count: Int
+    let rows: [AgentMeeting]
+
+    @MainActor init(in model: Model, count: Int) throws {
+      guard count > 0, case .scanned(let unavailable) = model.recordingSource.availability(model.uid) else {
+        throw AgentFailure.unavailable
+      }
+      let sorted = (model.meetings.map { AgentMeeting(date: $0.date, link: Attachment($0)) } +
+                    model.recordings.map { AgentMeeting(date: $0.date, link: Attachment($0)) })
+        .sorted { $0.date > $1.date }
+      if let unavailable, sorted.count < count || unavailable >= sorted[count - 1].date {
+        throw AgentFailure.unavailable
+      }
+      if sorted.count > count && sorted[count].date == sorted[count-1].date { throw AgentFailure.stale }
+      self.count = count
+      rows = Array(sorted.prefix(count))
+    }
+
+    @MainActor func check(_ model: Model) throws {
+      guard try Self(in: model, count: count) == self else { throw AgentFailure.stale }
+    }
+  }
 }
 
 struct AgentLine: Sendable {
@@ -56,21 +82,11 @@ extension AgentRun {
   }
 
   func listMeetings(count: Int) throws {
-    guard case .scanned(let unavailable) = model.recordingSource.availability(scope.project) else {
-      throw AgentFailure.unavailable
-    }
-    let sorted = (model.meetings.map { AgentMeeting(date: $0.date, link: Attachment($0)) } +
-                  model.recordings.map { AgentMeeting(date: $0.date, link: Attachment($0)) })
-      .sorted { $0.date > $1.date }
-    if let unavailable, sorted.count < count || unavailable >= sorted[count - 1].date {
-      throw AgentFailure.unavailable
-    }
-    if sorted.count > count && sorted[count].date == sorted[count-1].date {
-      throw AgentFailure.stale
-    }
-    latest = Array(sorted.prefix(count))
-    if sorted.count < count && !sorted.isEmpty {
-      notes.append("Доступно встреч · \(sorted.count) из \(count).")
+    let window = try AgentMeeting.Window(in: model, count: count)
+    recent = window
+    latest = window.rows
+    if latest.count < count && !latest.isEmpty {
+      notes.append("Доступно встреч · \(latest.count) из \(count).")
     }
     if latest.isEmpty {
       sections.append("В проекте пока нет встреч.")

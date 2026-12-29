@@ -38,6 +38,7 @@ enum AgentEvent {
   private var seen = Set<AgentTool>()
   var turn: Turn { scope.turn }
   var latest: [AgentMeeting] = []
+  var recent: AgentMeeting.Window?
   var lines: [AgentLine] = []
   var tasks: [Work] = []
   var changes: [AgentEdit] = []
@@ -79,6 +80,7 @@ enum AgentEvent {
     guard !cancelled else { throw CancellationError() }
     guard started.duration(to: .now) < limit else { throw AgentFailure.timeout }
     try scope.check(model, links: references + transcriptPins + searchResults)
+    try recent?.check(model)
     if let briefPin, !briefPin.matches(model) { throw AgentFailure.stale }
     if let validatedTasks, model.work != validatedTasks { throw AgentFailure.stale }
     for (id, text) in manualTexts where !model.meetings.contains(where: { $0.id == id && $0.text == text }) {

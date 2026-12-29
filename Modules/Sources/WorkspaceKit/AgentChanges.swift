@@ -37,6 +37,7 @@ struct AgentEdit: Identifiable {
   let permit: AgentPermit
   let sources: [Attachment]
   let memoryLinks: [Attachment]
+  let recent: AgentMeeting.Window?
   let manualTexts: [UUID: String]
   let membership: UUID?
   var edits: [AgentEdit]
@@ -66,6 +67,7 @@ struct AgentEdit: Identifiable {
     permit = run.permit
     sources = run.references + run.transcriptPins + run.scope.turn.targets
     memoryLinks = run.memoryLinks
+    recent = run.recent
     manualTexts = run.manualTexts
     membership = run.scope.membership
     edits = run.changes
@@ -85,6 +87,7 @@ struct AgentEdit: Identifiable {
 
   func check(_ model: Model) throws {
     try Task.checkCancellation()
+    try recent?.check(model)
     guard model.agentReviews[id] === self, model.uid == project, model.name == name, !model.demo,
           model.host?.membershipRevision == membership, model.host?.m === model || model.host == nil,
           model.linked || permit.service == nil, model.host?.busy != true, model.host?.blocked != true,

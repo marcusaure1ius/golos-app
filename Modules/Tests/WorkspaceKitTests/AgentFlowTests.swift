@@ -3,6 +3,33 @@ import XCTest
 @testable import WorkspaceKit
 
 @MainActor final class AgentFlowTests: XCTestCase {
+  func testReviewRequiresTheSameRecentMeetingWindow() async throws {
+    for change in ["cancelled", "unavailable", "loading", "older", "tie"] {
+      let f = AgentFixture()
+      try await f.send(AgentFixture.compare, cloud: false)
+      let review = try XCTUnwrap(f.review)
+      XCTAssertEqual(review.edits.map { $0.draft.title }, ["Подготовить макет"])
+      let before = f.m.work
+      switch change {
+      case "loading": f.m.recordingSource = WorkspaceRecordings(availability: { _ in .loading })
+      case "unavailable": f.m.recordingSource = WorkspaceRecordings(availability: { _ in .scanned(latestUnavailable: .distantFuture) })
+      default:
+        let date = change == "older" ? Date.distantPast : change == "tie" ? f.m.meetings[1].date : .distantFuture
+        f.m.meetings.append(Minutes(name: "Совещание", text: "Задачу подготовить макет отменили.", date: date))
+      }
+      await review.apply(to: f.m)
+      if change == "older" {
+        XCTAssertNil(review.failed)
+        XCTAssertEqual(f.m.work.count, before.count + 1)
+        XCTAssertEqual(f.m.work.last?.name, "Подготовить макет")
+      } else {
+        XCTAssertEqual(f.m.work, before, change)
+        XCTAssertTrue(f.message.agentReviewPending == true, change)
+        XCTAssertNotNil(review.failed, change)
+      }
+    }
+  }
+
   func testThreeMeetingsEditCancelPersistAndRepeat() async throws {
     for cloud in [false, true] {
       let f = AgentFixture()

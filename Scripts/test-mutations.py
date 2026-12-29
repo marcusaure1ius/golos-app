@@ -27,6 +27,8 @@ DEFECTS = [
      "AutomationFlowTests.testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce"),
     ("AgentScope", "guard !used, let access,", "guard let access,",
      "ProjectBriefTests.testPermitRejectsExtraMissingAndReplayedConsent"),
+    ("AgentChanges", "try recent?.check(model)", "// Ignore newer cancellations",
+     "AgentFlowTests.testReviewRequiresTheSameRecentMeetingWindow"),
     ("AgentChanges", "model.work == before, let (i,j)", "let (i,j)",
      "AgentFlowTests.testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview"),
     ("ConstanceGrant", "!rows.contains(where: { $0.policy == .denied })", "true",

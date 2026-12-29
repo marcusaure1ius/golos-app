@@ -120,7 +120,40 @@ struct MeetingCommitment: Sendable {
     return Self(title: title, actor: person, deadline: due, outcome: status, evidence: [line])
   }
 
-  static func review(_ lines: [AgentLine], tasks: [Work]) throws -> [Self] {
+  /// A second sentence can withdraw a previous commitment. Never turn an
+  /// isolated part of a quote or conditional into a new task. Keep citations
+  /// anchored to the original segment, even when checking its clauses.
+  private static func readings(_ line: AgentLine, incomplete: inout Bool) throws -> [Self] {
+    let raw = line.text
+    guard raw.utf8.count <= 32_000 else { incomplete = true; return [] }
+    let whole = extract(line)
+    let boundaries = raw.matches(of: #/[.!?;]\s+|,\s+(?:а|но)\s+/#)
+    if boundaries.isEmpty {
+      if raw.clean.count > 560 { incomplete = true }
+      return whole.map { [$0] } ?? []
+    }
+    var result = [Self]()
+    var start = raw.startIndex
+    for end in boundaries.map(\.range) + [raw.endIndex..<raw.endIndex] {
+      try Task.checkCancellation()
+      let clause = String(raw[start..<end.lowerBound]).clean
+      start = end.upperBound
+      guard clause.count <= 560 else { incomplete = true; continue }
+      let section = AgentLine(text: clause, date: line.date, source: line.source, speaker: line.speaker)
+      if var item = extract(section), item.outcome != .proposed {
+        if raw[end].first == "?" || raw.contains("«") || raw.contains("“") || raw.contains("\"") {
+          item.outcome = .ambiguous
+        }
+        item.evidence = [line]
+        result.append(item)
+      }
+    }
+    if let whole, !result.contains(where: { $0.key == whole.key }) { result.append(whole) }
+    return result
+  }
+
+  static func review(_ lines: [AgentLine], tasks: [Work]) throws -> (rows: [Self], incomplete: Bool) {
+    var incomplete = false
     var index: [String: Int] = [:]
     var results = [Self]()
     // Meetings arrive newest first. Keep the source order within each call
@@ -130,18 +163,19 @@ struct MeetingCommitment: Sendable {
     }
     for (_,line) in ordered {
       try Task.checkCancellation()
-      guard var row = extract(line) else { continue }
-      if let i = index[row.key] {
-        let old = results[i]
-        if row.outcome == .proposed && (old.outcome != .proposed ||
-            (old.actor != row.actor && old.actor != "Без исполнителя" && row.actor != "Без исполнителя")) {
-          row.outcome = .ambiguous
+      for var row in try readings(line, incomplete: &incomplete) {
+        if let i = index[row.key] {
+          let old = results[i]
+          if row.outcome == .proposed && (old.outcome != .proposed ||
+              (old.actor != row.actor && old.actor != "Без исполнителя" && row.actor != "Без исполнителя")) {
+            row.outcome = .ambiguous
+          }
+          row.evidence = [old.evidence.first ?? line, line]
+          results[i] = row
+        } else {
+          index[row.key] = results.count
+          results.append(row)
         }
-        row.evidence = [old.evidence.first ?? line, line]
-        results[i] = row
-      } else {
-        index[row.key] = results.count
-        results.append(row)
       }
     }
     let keys = tasks.map { (task: $0, key: AgentEdit.key($0.name)) }
@@ -162,7 +196,7 @@ struct MeetingCommitment: Sendable {
         })) { results[i].outcome = .ambiguous }
       }
     }
-    return results
+    return (results, incomplete)
   }
 }
 
@@ -171,8 +205,12 @@ extension AgentRun {
     guard !latest.isEmpty else { return }
     let data = lines, cards = tasks
     let job = Task.detached(priority: .userInitiated) { try MeetingCommitment.review(data, tasks: cards) }
-    let rows = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+    let (rows, incomplete) = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     try await validate()
+    if incomplete && !truncated {
+      truncated = true
+      notes.append("Длинные реплики проверены частично. Сверь поручения в расшифровке.")
+    }
     guard !rows.isEmpty else {
       sections.append("Не нашёл явных поручений. Проверь расшифровки встреч.")
       for meeting in latest { _ = cite(meeting.link) }
