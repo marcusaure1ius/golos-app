@@ -123,18 +123,18 @@ extension Model {
     return try ConstanceMCP(endpoint: link.config.endpoint, key: token)
   }
 
-  func updateBoardKey(_ key: String, checked: ConstanceConfig) async throws {
+  func updateBoardKey(_ key: String, checked: ConstanceConfig, session: URLSession = ModelEndpoint.session) async throws {
     guard !synchronizing, canSync, constance?.config == checked, let vault = knowledge?.constance
     else { throw ConstanceProblem.changed }
     let pin = syncGeneration
-    let service = try ConstanceMCP(endpoint: checked.endpoint, key: key)
+    let service = try ConstanceMCP(endpoint: checked.endpoint, key: key, session: session)
     _ = try await service.board(checked.environment.id)
     guard !synchronizing, constance?.config == checked, syncGeneration == pin, canSync else { throw ConstanceProblem.changed }
     // A successful GET only proves that this token works. The user may have
     // disconnected the board in a second window since this one loaded it.
-    let owner = host
-    guard owner?.reserveCatalogWrite() != false else { throw ConstanceProblem.changed }
-    defer { owner?.releaseCatalogWrite() }
+    let keyOwner = host
+    guard keyOwner?.reserveCatalogWrite() != false else { throw ConstanceProblem.changed }
+    defer { keyOwner?.releaseCatalogWrite() }
     let prior: Data?
     do {
       prior = try vault.read(checked.account)
@@ -186,7 +186,7 @@ extension Model {
     guard !synchronizing, var replica = constance, replica.active, replica.config.project == uid,
           try replica.review(item.id, work: work) == item, item.record?.needsIdentification == true,
           item.record?.intent?.phase == .creating, item.matches?.contains(card) == true,
-          replica.records.values.filter(\.needsIdentification).count == 1 else { throw ConstanceProblem.changed }
+          item.record?.intent?.heldBeforePost != true else { throw ConstanceProblem.changed }
     var updated = work, last = high
     try replica.importSeparately(card, work: &updated, high: &last)
     try saveBoard {

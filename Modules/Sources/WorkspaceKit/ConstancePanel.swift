@@ -382,6 +382,18 @@ struct ConstanceReviewView: View {
         if item.record?.intent?.phase == .creating {
           if item.record?.intent?.receipt == nil, let cards = item.matches, !cards.isEmpty {
             Text("Отправка приостановлена, чтобы не создать дубль. Сравни задачу с карточками на доске. Связь сохранится только на этом Mac.").foregroundStyle(UI.muted)
+            if !item.otherMatches.isEmpty {
+              Text("Проверь также другие задачи без подтверждения. Добавь карточку отдельно, только если она не относится ни к одной из них.")
+                .foregroundStyle(UI.muted)
+              ForEach(item.otherMatches) { candidate in
+                VStack(alignment: .leading, spacing: 3) {
+                  Text(candidate.code + " · " + (candidate.title ?? "Удалена на Mac"))
+                  if let previous = candidate.approvedTitle, previous != candidate.title {
+                    Text("При отправке · " + previous).foregroundStyle(UI.muted)
+                  }
+                }
+              }
+            }
             ForEach(cards) { card in
               if let fields = try? card.value(item.config.mapping) {
                 value("Constance · " + String(card.id.uuidString.prefix(8)), fields)
@@ -389,8 +401,7 @@ struct ConstanceReviewView: View {
                   do { try m.linkBoardCard(card, to: item); close() }
                   catch { m.syncError = error.localizedDescription }
                 }.buttonStyle(Pill()).disabled(m.synchronizing)
-                if item.record?.intent?.heldBeforePost != true,
-                   m.constance?.records.values.filter(\.needsIdentification).count == 1 {
+                if item.record?.intent?.heldBeforePost != true {
                   Button("Добавить как отдельную задачу") {
                     do { try m.importSeparateCard(card, for: item); close() }
                     catch { m.syncError = error.localizedDescription }

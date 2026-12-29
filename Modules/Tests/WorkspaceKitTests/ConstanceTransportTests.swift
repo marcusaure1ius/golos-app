@@ -125,6 +125,45 @@ private final class ConstanceWire: URLProtocol, @unchecked Sendable {
     }
   }
 
+  func testStaleWindowCannotRestoreOrEvenBrieflyRewriteARevokedCredential() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appending(path: "workspace.json")
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ConstanceWire.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let board = TestBoard(environmentID: try XCTUnwrap(UUID(uuidString: "9124350a-a8d7-4753-891b-5dfa1ef45d4a")))
+    let m = Model.empty(name: "Орбита")
+    m.knowledge = board.knowledge
+    let config = ConstanceConfig(project: m.uid, endpoint: try ConstanceEndpoint("https://board.invalid"),
+                                 environment: board.environment, mapping: .init(board.columns))
+    try m.connectBoard(config, board: board.snapshot, key: "old-test-value")
+    let first = Library(location: url, knowledge: board.knowledge)
+    defer { first.pending?.cancel() }
+    first.projects = [m]
+    first.wire(m)
+    XCTAssertTrue(first.persist())
+    let second = Library(location: url, knowledge: board.knowledge)
+    defer { second.pending?.cancel() }
+    let old = try XCTUnwrap(second.projects.first { $0.uid == m.uid })
+    try await m.updateBoardKey("synthetic-key", checked: config, session: session)
+    XCTAssertEqual(board.keys[config.account], Data("synthetic-key".utf8))
+    try m.disconnectBoard()
+    XCTAssertTrue(board.keys.isEmpty)
+    let writes = board.vaultWrites
+    do {
+      try await old.updateBoardKey("synthetic-key", checked: config, session: session)
+      XCTFail("Окно со старой версией проекта восстановило подключение")
+    } catch { XCTAssertEqual(error as? ConstanceProblem, .changed) }
+    XCTAssertEqual(board.vaultWrites, writes)
+    XCTAssertTrue(board.keys.isEmpty)
+    let restarted = Library(location: url, knowledge: board.knowledge)
+    defer { restarted.pending?.cancel() }
+    XCTAssertEqual(restarted.m.uid, m.uid)
+    XCTAssertNil(restarted.m.constance)
+  }
+
   func testBoardCreateUpdateMoveAndDeleteFollowTheSixToolContract() async throws {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [ConstanceWire.self]

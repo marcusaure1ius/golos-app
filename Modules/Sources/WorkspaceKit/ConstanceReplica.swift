@@ -50,6 +50,16 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     let peer: ConstanceFields?
     let matches: [ConstanceCard]?
     let reason: Reason
+    struct PossibleMatch: Equatable, Sendable, Identifiable {
+      let id: Int
+      let marker: UUID
+      let code: String
+      let title: String?
+      let approvedTitle: String?
+    }
+    // Each decision to import an unrelated card must hold for all outstanding
+    // creates, including those left on this Mac by another review.
+    var otherMatches: [PossibleMatch] = []
     var status: String {
       if record?.intent?.heldBeforePost == true {
         return matches?.isEmpty == false ? "Выбери карточку" : "Проверь совпадения"
@@ -95,10 +105,28 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   }
 
   func review(_ id: Int, work: [Work]) throws -> Review? {
-    try review(id, local: work.first(where: { $0.id == id }))
+    let local = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    guard local.count == work.count else { throw ConstanceProblem.invalid }
+    return try review(id, local: local[id], possible: possibleMatches(local))
   }
 
-  private func review(_ id: Int, local task: Work?) throws -> Review? {
+  // Keep the marker for a delayed receipt even when its deliberately excluded
+  // local copy was deleted. An invisible tombstone cannot resolve a match.
+  private func mayClaim(_ row: Record, id: Int, present: Bool) -> Bool {
+    row.needsIdentification && (present || !ignored.contains(id))
+  }
+
+  private func possibleMatches(_ local: [Int:Work]) -> [Review.PossibleMatch] {
+    guard unassigned?.isEmpty == false else { return [] }
+    return records.compactMap { id, row in
+      guard mayClaim(row, id: id, present: local[id] != nil),
+            let marker = row.intent?.id ?? row.unconfirmedMarker else { return nil }
+      return Review.PossibleMatch(id: id, marker: marker, code: local[id]?.code ?? "T-\(id)",
+                                  title: local[id]?.name, approvedTitle: row.intent?.wanted?.title)
+    }.sorted { $0.id < $1.id }
+  }
+
+  private func review(_ id: Int, local task: Work?, possible: [Review.PossibleMatch]) throws -> Review? {
     guard !ignored.contains(id) else { return nil }
     let current = try task?.constanceFields()
     let record = records[id]
@@ -112,14 +140,16 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     else if current == nil { reason = .localRemoval }
     else { reason = .modified }
     return .init(config: config, id: id, code: task?.code ?? "T-\(id)", local: current, record: record, links: task?.links ?? [], peer: peer,
-                 matches: record?.intent?.phase == .creating ? unassigned : nil, reason: reason)
+                 matches: record?.intent?.phase == .creating ? unassigned : nil, reason: reason,
+                 otherMatches: record?.intent?.phase == .creating ? possible.filter { $0.id != id } : [])
   }
 
   func reviews(for work: [Work]) throws -> [Review] {
     let byID = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { a,_ in a })
     guard byID.count == work.count else { throw ConstanceProblem.invalid }
     let ids = Set(byID.keys).union(records.keys)
-    return try ids.sorted().compactMap { try review($0, local: byID[$0]) }.sorted { lhs,rhs in
+    let possible = possibleMatches(byID)
+    return try ids.sorted().compactMap { try review($0, local: byID[$0], possible: possible) }.sorted { lhs,rhs in
       (lhs.reason == .new ? 1 : 0) < (rhs.reason == .new ? 1 : 0)
     }
   }
@@ -239,7 +269,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       for (id, row) in next {
         // A read while excluded must not turn a lost reply into a second
         // local task before the user can resume and identify it.
-        if row.needsIdentification { unassigned = anonymous }
+        if mayClaim(row, id: id, present: local[id] != nil) { unassigned = anonymous }
         guard let intent = row.intent, intent.expected == nil, intent.wanted != nil,
               intent.receipt == nil, row.remote == nil else { continue }
         if intent.phase == .queued { next[id]?.intent?.heldBeforePost = true }
@@ -258,7 +288,8 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   /// Once the last match is resolved the rest belong to this same snapshot.
   mutating func settleMatches(work: inout [Work], high: inout Int) throws {
     guard let cards = unassigned else { return }
-    if !cards.isEmpty && records.values.contains(where: \.needsIdentification) { return }
+    let present = Set(work.map(\.id))
+    if !cards.isEmpty && records.contains(where: { mayClaim($0.value, id: $0.key, present: present.contains($0.key)) }) { return }
     try importCards(cards, work: &work, high: &high)
     unassigned = nil
   }

@@ -22,6 +22,7 @@ import XCTest
   var uncertainBeforeCreate = false
   var actions: [String] = []
   var keys: [String:Data] = [:]
+  var vaultWrites = 0
   var vaultDenied = false
   var vault: WorkspaceConstance {
     WorkspaceConstance(read: { [unowned self] id in
@@ -29,6 +30,7 @@ import XCTest
       return self.keys[id]
     }, write: { [unowned self] data, id in
       if self.vaultDenied { throw ConstanceProblem.keychain }
+      self.vaultWrites += 1
       self.keys[id] = data
     })
   }
@@ -276,6 +278,73 @@ import XCTest
       XCTAssertEqual(board.actions, ["create"])
       XCTAssertEqual(board.rows.count, 2)
     }
+  }
+
+  func testDeletingAnExcludedUnknownTaskUnblocksImportsAndKeepsItsLateReceipt() async throws {
+    let board = TestBoard()
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appending(path: "Workspace.json")
+    let library = Library(location: url, knowledge: board.knowledge)
+    defer { library.pending?.cancel() }
+    let m = try board.connected()
+    library.projects = [m]
+    library.wire(m)
+    m.work.append(.init(id: 2, name: "Финальный счёт"))
+    m.high = 2
+    try m.approveBoardChange(review(m, 2))
+    board.failAfterWrite = true
+    await failure(.uncertain) { try await m.syncBoard(using: board) }
+    let late = board.rows.removeLast()
+    try m.resolveBoardChange(review(m, 2), keepingLocal: true)
+    let other = ConstanceCard(id: UUID(), columnId: board.columns[0].id, title: "Проверка доставки", updatedAt: "1")
+    board.rows.append(other)
+    try await m.syncBoard(using: board, sendApproved: false)
+    XCTAssertEqual(m.work.count, 2, "При живой локальной задаче карточке всё ещё нужна идентификация")
+    m.eraseTask(2)
+    try await m.syncBoard(using: board, sendApproved: false)
+    let reopened = Library(location: url, knowledge: board.knowledge)
+    defer { reopened.pending?.cancel() }
+    for _ in 0..<2 { try await reopened.m.syncBoard(using: board) }
+    XCTAssertEqual(reopened.m.work.map(\.name), ["Смета", "Проверка доставки"])
+    XCTAssertEqual(reopened.m.constance?.records[2]?.unconfirmedMarker, late.metadata.marker)
+    XCTAssertNil(reopened.m.constance?.unassigned)
+    board.rows.append(late)
+    for _ in 0..<2 { try await reopened.m.syncBoard(using: board) }
+    XCTAssertEqual(reopened.m.constance?.records[2]?.remoteID, late.id)
+    XCTAssertEqual(reopened.m.work.map(\.name), ["Смета", "Проверка доставки"])
+    XCTAssertEqual(try review(reopened.m, 2).reason, .conflict)
+    XCTAssertEqual(board.actions, ["create"])
+  }
+
+  func testTwoLostRepliesCanExplicitlyExcludeOneUnrelatedCardAfterFreshReview() async throws {
+    let board = TestBoard(), m = try board.connected()
+    board.uncertainBeforeCreate = true
+    for id in [2,3] {
+      m.work.append(.init(id: id, name: "Отправка \(id)"))
+      try m.approveBoardChange(review(m, id))
+      await failure(.uncertain) { try await m.syncBoard(using: board) }
+    }
+    board.uncertainBeforeCreate = false
+    let unrelated = ConstanceCard(id: UUID(), columnId: board.columns[0].id,
+                                  title: "Пересчитать скидку", updatedAt: "1")
+    board.rows.append(unrelated)
+    try await m.syncBoard(using: board, sendApproved: false)
+    XCTAssertEqual(m.work.count, 3)
+    let stale = try review(m, 2)
+    m.work[2].name = "Изменено на Mac"
+    XCTAssertThrowsError(try m.importSeparateCard(unrelated, for: stale))
+    let fresh = try review(m, 2)
+    XCTAssertEqual(fresh.otherMatches.map(\.title), ["Изменено на Mac"])
+    XCTAssertEqual(fresh.otherMatches.map(\.approvedTitle), ["Отправка 3"])
+    try m.importSeparateCard(unrelated, for: fresh)
+    XCTAssertThrowsError(try m.importSeparateCard(unrelated, for: fresh))
+    for _ in 0..<2 { await failure(.uncertain) { try await m.syncBoard(using: board) } }
+    XCTAssertEqual(m.work.map(\.name), ["Смета", "Отправка 2", "Изменено на Mac", "Пересчитать скидку"])
+    XCTAssertEqual(m.constance?.records[4]?.remoteID, unrelated.id)
+    XCTAssertNil(m.constance?.unassigned)
+    XCTAssertEqual(m.constance?.queued, 2)
+    XCTAssertEqual(board.actions, ["interrupted", "interrupted"])
   }
 
   func testUnrelatedCardCanBeImportedWithoutRetryingAnIndeterminatePost() async throws {

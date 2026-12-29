@@ -451,12 +451,15 @@
         "testNegationHomonymsCompletedAndThirdMentionOfCancelledWork"
       ],
       "WorkspaceKitTests.ConstanceTransportTests": [
+        "testStaleWindowCannotRestoreOrEvenBrieflyRewriteARevokedCredential",
         "testBoardCreateUpdateMoveAndDeleteFollowTheSixToolContract",
         "testBothJSONAndFragmentedSSECarryTheAuthenticatedCallAndPreserveUnicode",
         "testMapAuthenticationConflictAndTransientErrorsIndependently",
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testDeletingAnExcludedUnknownTaskUnblocksImportsAndKeepsItsLateReceipt",
+        "testTwoLostRepliesCanExplicitlyExcludeOneUnrelatedCardAfterFreshReview",
         "testUnrelatedCardCanBeImportedWithoutRetryingAnIndeterminatePost",
         "testReceiptForANewIDSurvivesExclusionWhenTheVerificationReadFails",
         "testRevokedSourceDoesNotBlockUnrelatedApprovedCardOrLeakTheQuote",
