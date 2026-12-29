@@ -167,7 +167,15 @@ struct Conversation: Identifiable, Codable {
   var preview: LocalDoc?
   var previewLink: Attachment?
   var knowledge: WorkspaceKnowledge?
-  var automation = AutomationBook() { didSet { save?() } }
+  // A preview is valid only for the configuration it was made against.
+  // Removing a rule must not restore the consent that preceded its creation.
+  private(set) var automationRevision = UUID()
+  var automation = AutomationBook() {
+    didSet {
+      if oldValue.rules.map(\.version) != automation.rules.map(\.version) { automationRevision = UUID() }
+      save?()
+    }
+  }
   var runningAutomation = false
   var automationError: InsightProblem?
   var runOrigin: UUID?

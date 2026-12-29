@@ -208,8 +208,6 @@ import XCTest
     p.meetings.append(entry)
     await l.runDueAutomations(at: now.addingTimeInterval(5))
     let run = try XCTUnwrap(p.automation.runs.first)
-    let rows = try await p.reviewRun(run.id)
-    let row = try XCTUnwrap(rows.first)
     var lock = false
     p.recordingSource = .init(availability: { [weak p] _ in
       if !lock, let p {
@@ -224,6 +222,8 @@ import XCTest
     do { _ = try await p.reviewRun(run.id); XCTFail("Повторно включённый сценарий требует новой проверки") }
     catch { XCTAssertEqual(error as? InsightProblem, .stale) }
     XCTAssertTrue(lock)
+    let rows = try await p.reviewRun(run.id)
+    let row = try XCTUnwrap(rows.first)
     lock = false
     do { _ = try await l.confirmInsight(row, runID: run.id); XCTFail("Устаревшее подтверждение создало задачу") }
     catch { XCTAssertEqual(error as? InsightProblem, .stale) }
@@ -396,9 +396,14 @@ import XCTest
 
   @MainActor private final class Gate {
     var permitted = true
+    var duringNextRead: (@MainActor () async throws -> Void)?
     var service: WorkspaceKnowledge {
       let service = WorkspaceAgentService(authorize: { [self] id,_ in
-        .init(revision: "same", owners: permitted ? [.init(id: id, name: "Локально", policy: .denied)] : [])
+        if let call = duringNextRead {
+          duringNextRead = nil
+          try await call()
+        }
+        return .init(revision: "same", owners: permitted ? [.init(id: id, name: "Локально", policy: .denied)] : [])
       }, route: { .init(model: "test") }, key: { _ in XCTFail("No generation"); return "" })
       return .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) },
                    extract: { _ in [] }, agent: service, enqueue: { _,_ in XCTFail() })
@@ -459,6 +464,83 @@ import XCTest
     XCTAssertEqual(m.automation.run(run.id)?.completed, [.inspect, .compare, .deliver])
     XCTAssertEqual(m.automation.run(run.id)?.report?.missing, 0)
     XCTAssertEqual(m.automation.run(run.id)?.state, .done)
+  }
+
+  func testDisableInvalidatesSuspendedEnableAndStalePreview() async throws {
+    let l = setup()
+    let p = l.m, gate = Gate(), stamp = now
+    p.knowledge = gate.service
+    p.linked = true
+    let preview = try await p.previewAutomation(.meeting, now: stamp)
+    var toggled = false
+    gate.duringNextRead = {
+      try await p.enableAutomation(preview, at: stamp)
+      XCTAssertEqual(p.automation.rule(.meeting)?.mode, .active)
+      try p.setAutomation(.meeting, mode: nil)
+      toggled = true
+    }
+    for _ in 1...2 {
+      do { try await p.enableAutomation(preview, at: stamp); XCTFail("Старое согласие повторно включило правило") }
+      catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+      XCTAssertTrue(toggled)
+      XCTAssertTrue(p.automation.rules.isEmpty)
+    }
+    p.meetings.append(entry)
+    await p.processAutomations()
+    XCTAssertTrue(p.automation.runs.isEmpty)
+    if p.automation.rules.isEmpty {
+      let newPreview = try await p.previewAutomation(.meeting)
+      try await p.enableAutomation(newPreview)
+      XCTAssertEqual(p.automation.rule(.meeting)?.mode, .active)
+    }
+  }
+
+  func testReplacedSnapshotRemovesOldEvidenceFromTheOpenReport() async throws {
+    let l = setup(), p = l.m
+    try await enable(p)
+    let source = entry
+    p.meetings.append(source)
+    await p.processAutomations(at: now.addingTimeInterval(5))
+    let run = try XCTUnwrap(p.automation.runs.first)
+    let rows = try await p.reviewRun(run.id)
+    XCTAssertEqual(rows.count, 2)
+    XCTAssertTrue(rows.allSatisfy { p.canReview($0) })
+    p.meetings.removeLast()
+    await p.refreshInsights(force: true)
+    XCTAssertTrue(try XCTUnwrap(p.insights).matches(p))
+    XCTAssertFalse(rows.contains { p.canReview($0) })
+    do { _ = try await p.reviewRun(run.id); XCTFail("Удалённая встреча осталась доступна") }
+    catch { XCTAssertEqual(error as? InsightProblem, .missingMeeting) }
+    p.meetings.append(source)
+    let restored = try await p.reviewRun(run.id)
+    XCTAssertEqual(restored.count, 2)
+    p.meetings[p.meetings.count - 1].text = "01:15 Лев — Подготовлю смету.\n01:32 Мария — Подготовлю план."
+    await p.refreshInsights(force: true)
+    XCTAssertEqual(try XCTUnwrap(p.insights).rows.count, 3)
+    XCTAssertFalse(restored.contains { $0.title.contains("протокол") && p.canReview($0) })
+    XCTAssertEqual(p.automation.runs.first, run)
+    XCTAssertEqual(p.work.count, 1)
+  }
+
+  func testResumeRequiresANewOfferEvenWhenTheEvidenceIsIdentical() async throws {
+    let l = setup(), p = l.m
+    try await enable(p)
+    p.meetings.append(entry)
+    await p.processAutomations(at: now.addingTimeInterval(5))
+    let run = try XCTUnwrap(p.automation.runs.first)
+    let rows = try await p.reviewRun(run.id)
+    let old = try XCTUnwrap(rows.first)
+    try p.setAutomation(.meeting, mode: .paused)
+    try p.setAutomation(.meeting, mode: .active)
+    let next = try await p.reviewRun(run.id)
+    let fresh = try XCTUnwrap(next.first)
+    XCTAssertEqual(old.id, fresh.id)
+    do { _ = try await l.confirmInsight(old, runID: run.id); XCTFail("Старое подтверждение прошло после паузы") }
+    catch { XCTAssertEqual(error as? InsightProblem, .stale) }
+    XCTAssertEqual(p.work.count, 1)
+    XCTAssertEqual(p.automation.runs.first, run)
+    try await l.confirmInsight(fresh, runID: run.id)
+    XCTAssertEqual(p.work.count, 2)
   }
 
   func testConcurrentEnableCannotSurviveDisable() async throws {

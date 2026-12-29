@@ -4,7 +4,7 @@ struct AutomationResult: View {
   @Environment(Library.self) private var library
   let owner: Model
   let run: AutomationRun
-  @State private var offers = [ProjectInsight]()
+  @State private var offers = [AutomationOffer]()
   @State private var error: String?
   @State private var failedOffer: String?
   @State private var saving = false
@@ -94,7 +94,7 @@ struct AutomationResult: View {
         }.disabled(saving)
       }
       Rule()
-      Text("Ход проверки").font(.system(size: 15, weight: .medium))
+      Text(error != nil && run.delivered ? "Ход первоначальной проверки" : "Ход проверки").font(.system(size: 15, weight: .medium))
       VStack(alignment: .leading, spacing: 10) {
         ForEach(Array(AutomationRun.Step.allCases.enumerated()), id: \.offset) { i, step in
           HStack(spacing: 9) {
@@ -124,10 +124,9 @@ struct AutomationResult: View {
     }
   }
 
-  private var visibleOffers: [ProjectInsight] {
-    guard !checking, run.state == .review, owner.automation.rule(run.kind)?.mode == .active,
-          owner.insights?.matches(owner) == true else { return [] }
-    return offers.filter { !owner.hiddenFromAutomation($0.id) }
+  private var visibleOffers: [AutomationOffer] {
+    guard !checking, run.state == .review else { return [] }
+    return offers.filter { $0.run == run.id && owner.canReview($0) }
   }
 
   @ViewBuilder private var review: some View {
@@ -147,14 +146,15 @@ struct AutomationResult: View {
         Text("Некоторые предложения отложены, уже обработаны или потеряли актуальность.")
           .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
       }
-      ForEach(available) { row in
+      ForEach(available) { offer in
+        let row = offer.row
         VStack(alignment: .leading, spacing: 10) {
           Text(row.title).font(.system(size: 16, weight: .semibold))
           Text(row.reason).foregroundStyle(UI.muted)
           ForEach(row.evidence.indices, id: \.self) { i in
             let proof = row.evidence[i]
             Button {
-              guard owner.canCite(row.links) else { report(InsightProblem.stale, row: row); return }
+              guard owner.canReview(offer) else { report(InsightProblem.stale, row: row); return }
               library.visit(owner) { owner.settings = false; owner.view(proof.source) }
             } label: {
               InsightQuote(item: proof)
@@ -165,7 +165,7 @@ struct AutomationResult: View {
             error = nil
             Task {
               defer { saving = false }
-              do { try await library.confirmInsight(row, runID: run.id) }
+              do { try await library.confirmInsight(offer, runID: run.id) }
               catch { report(error, row: row) }
             }
           }.buttonStyle(Pill(primary: true)).disabled(saving).accessibilityIdentifier("automation.approve")

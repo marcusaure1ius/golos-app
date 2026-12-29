@@ -81,21 +81,30 @@ extension Library {
     inboxSettings.read.insert(id)
   }
 
-  @discardableResult func confirmInsight(_ row: ProjectInsight, runID: UUID? = nil) async throws -> Int? {
-    // Capture the rule before any callbacks to the host. Pausing and
-    // re-enabling in the meantime must invalidate this approval as well.
-    let book = runID == nil ? nil : projects.first(where: { $0.uid == row.project })?.automation
-    let run = runID.flatMap { book?.run($0) }
-    let version = run.flatMap { book?.rule($0.kind)?.version }
+  @discardableResult func confirmInsight(_ row: ProjectInsight) async throws -> Int? {
+    try await commitInsight(row, offer: nil)
+  }
+
+  @discardableResult func confirmInsight(_ offer: AutomationOffer, runID: UUID) async throws -> Int? {
+    guard offer.run == runID else { throw InsightProblem.stale }
+    return try await commitInsight(offer.row, offer: offer)
+  }
+
+  private func commitInsight(_ row: ProjectInsight, offer: AutomationOffer?) async throws -> Int? {
+    let runID = offer?.run
     let project = try owner(of: row, runID: runID)
+    let run = runID.flatMap { project.automation.run($0) }
+    if let offer, !project.canReview(offer) { throw InsightProblem.stale }
     func current() -> Bool {
       guard let run else { return runID == nil && inboxSettings.suggestions != false }
-      return project.automation.run(run.id) == run && project.automation.rule(run.kind)?.version == version
+      return project.automation.run(run.id) == run && project.automation.rule(run.kind)?.version == offer?.version
     }
     let expected = project.insights?.memoryRevision
+    let access = project.insights?.accessRevision
     let fresh = try await project.analyzeProject(including: run?.meeting, while: current)
     try Task.checkCancellation()
-    guard try owner(of: row, runID: runID) === project, current(), fresh.memoryRevision == expected, fresh.rows.contains(row) else {
+    guard try owner(of: row, runID: runID) === project, current(), fresh.memoryRevision == expected,
+          fresh.accessRevision == access, fresh.rows.contains(row) else {
       project.insights = fresh
       throw InsightProblem.stale
     }

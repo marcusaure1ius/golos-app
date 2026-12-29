@@ -40,17 +40,20 @@ extension Model {
 
   func previewAutomation(_ kind: AutomationKind, hour: Int = 9, now: Date = .now) async throws -> AutomationPreview {
     guard (0..<24).contains(hour), allowsAnalysis else { throw InsightProblem.denied }
+    let revision = automationRevision
     let rule = automation.rule(kind)
-    let scan = try await analyzeProject(at: now)
+    let scan = try await analyzeProject(at: now) { self.automationRevision == revision }
+    guard automationRevision == revision else { throw InsightProblem.stale }
     let event = kind == .meeting ? scan.inputs.meetingEvents.last : nil
-    return .init(kind: kind, hour: hour, scan: scan, event: event, report: report(scan, event: event), rule: rule)
+    return .init(revision: revision, kind: kind, hour: hour, scan: scan, event: event, report: report(scan, event: event), rule: rule)
   }
 
   func enableAutomation(_ preview: AutomationPreview, at date: Date = .now) async throws {
-    guard preview.scan.matches(self), automation.rule(preview.kind) == preview.rule,
+    guard preview.revision == automationRevision, preview.scan.matches(self), automation.rule(preview.kind) == preview.rule,
           preview.rule == nil, (0..<24).contains(preview.hour) else { throw InsightProblem.stale }
     let fresh = try await previewAutomation(preview.kind, hour: preview.hour, now: date)
-    guard fresh.rule == nil, fresh.report == preview.report, fresh.event == preview.event,
+    guard fresh.revision == preview.revision, fresh.rule == nil, fresh.report == preview.report, fresh.event == preview.event,
+          fresh.scan.accessRevision == preview.scan.accessRevision,
           fresh.scan.memoryRevision == preview.scan.memoryRevision, preview.scan.matches(self) else { throw InsightProblem.stale }
     // Existing meetings were used for the preview only. Enabling cannot dump
     // the entire archive into the user's inbox.
@@ -61,7 +64,7 @@ extension Model {
     }
     rule.seen.formUnion(automation.runs.filter { $0.kind == preview.kind }.map(\.event))
     try updateBook { book in
-      guard book.rule(preview.kind) == nil else { throw InsightProblem.stale }
+      guard automationRevision == preview.revision, book.rule(preview.kind) == nil else { throw InsightProblem.stale }
       book.rules.append(rule)
     }
   }
@@ -238,7 +241,16 @@ extension Model {
     } catch { automationError = error as? InsightProblem ?? .storage }
   }
 
-  func reviewRun(_ id: UUID) async throws -> [ProjectInsight] {
+  func canReview(_ offer: AutomationOffer) -> Bool {
+    guard let run = automation.run(offer.run), run.project == uid, run.state == .review,
+          let rule = automation.rule(run.kind), rule.mode == .active, rule.version == offer.version,
+          run.pending.contains(offer.row.approvalID), !hiddenFromAutomation(offer.id),
+          let scan = insights, scan.memoryRevision == offer.memory, scan.accessRevision == offer.access,
+          scan.rows.contains(offer.row), scan.matches(self), canCite(offer.row.links) else { return false }
+    return true
+  }
+
+  func reviewRun(_ id: UUID) async throws -> [AutomationOffer] {
     guard let run = automation.run(id), run.project == uid, run.state == .review,
           let rule = automation.rule(run.kind), rule.mode == .active else { throw InsightProblem.stale }
     func current() -> Bool {
@@ -246,9 +258,14 @@ extension Model {
     }
     let latest = try await analyzeProject(including: run.meeting, while: current)
     guard current() else { throw InsightProblem.stale }
-    if let meeting = run.meeting, !latest.readMeetings.contains(meeting) { throw InsightProblem.denied }
+    if let meeting = run.meeting, !latest.readMeetings.contains(meeting) {
+      if latest.inputs.available && !latest.inputs.meetingEvents.contains(meeting) { throw InsightProblem.missingMeeting }
+      throw InsightProblem.unreadable
+    }
     insights = latest
-    return latest.rows.filter { run.pending.contains($0.approvalID) && !hiddenFromAutomation($0.id) }
+    return latest.rows.filter { run.pending.contains($0.approvalID) && !hiddenFromAutomation($0.id) }.map {
+      AutomationOffer(row: $0, run: id, version: rule.version, memory: latest.memoryRevision, access: latest.accessRevision)
+    }
   }
 }
 

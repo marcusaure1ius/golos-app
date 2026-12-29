@@ -247,7 +247,20 @@ struct AutomationBook: Equatable, Codable, Sendable {
   }
 }
 
+/// An ephemeral offer is not a receipt. Neither the excerpt nor an
+/// approval capability is stored on disk.
+struct AutomationOffer: Equatable, Identifiable, Sendable {
+  let row: ProjectInsight
+  let run: UUID
+  let version: UUID
+  let memory: String?
+  let access: String?
+  var id: String { row.id }
+  var title: String { row.title }
+}
+
 struct AutomationPreview {
+  let revision: UUID
   let kind: AutomationKind
   let hour: Int
   let scan: InsightScan

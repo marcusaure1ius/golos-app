@@ -1,11 +1,12 @@
 import Foundation
 
 enum InsightProblem: Error, LocalizedError, Equatable {
-  case stale, denied, unreadable, full, storage, busy
+  case stale, denied, missingMeeting, unreadable, full, storage, busy
   var errorDescription: String? {
     switch self {
     case .stale: "Данные изменились. Обнови предложения и проверь их ещё раз."
     case .denied: "Нет доступа к проекту или источнику. Проверь подключение."
+    case .missingMeeting: "Этой встречи больше нет в проекте. Верни встречу в проект или пропусти оставшиеся предложения."
     case .unreadable: "Не удалось прочитать материалы. Проверь доступ к файлам и расшифровкам."
     case .full: "Проект слишком велик для полной проверки."
     case .storage: "Не удалось сохранить результат. Проверь доступ к хранилищу."
