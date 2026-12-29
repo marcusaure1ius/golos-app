@@ -131,6 +131,85 @@ final class CatalogTests: XCTestCase {
     XCTAssertEqual(next.m.threads[0].draft, "Не потерять")
   }
 
+  @MainActor func testBoardCleanupRespectsAnActiveConnectionAndAStaleWindow() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("Workspace.json")
+    let board = TestBoard()
+    let owner = try board.connected()
+    let db = Library(location: url, knowledge: board.knowledge)
+    db.projects = [owner]
+    db.wire(owner)
+    let config = board.config(owner)
+    db.retiredKeys = [config.credential]
+    XCTAssertTrue(db.persist())
+    let stale = Library(location: url, knowledge: board.knowledge)
+    db.retryRetiredKeys()
+    XCTAssertTrue(db.retiredKeys.isEmpty)
+    XCTAssertNotNil(board.keys[config.account])
+    board.vaultDenied = true
+    await db.deleteProject(owner)
+    XCTAssertEqual(db.retiredKeys, [config.credential])
+    board.vaultDenied = false
+    stale.retryRetiredKeys()
+    XCTAssertTrue(stale.blocked)
+    XCTAssertNotNil(board.keys[config.account])
+    await db.refreshBoards(at: .now.addingTimeInterval(301))
+    XCTAssertNil(board.keys[config.account])
+    XCTAssertTrue(Library(location: url, knowledge: board.knowledge).retiredKeys.isEmpty)
+  }
+
+  @MainActor func testDeletionCleansOnlyCommittedBoardCredentialsAcrossRestart() async throws {
+    for scenario in ["locked", "committed", "notCommitted", "rejected", "archive"] {
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: folder) }
+      let file = folder.appendingPathComponent("Workspace.json")
+      let board = TestBoard()
+      let first = try board.connected(), second = try board.connected()
+      let one = WorkspaceProject(id: first.uid, name: first.name)
+      let two = WorkspaceProject(id: second.uid, name: second.name)
+      let account = board.config(first).account, other = board.config(second).account
+      let token = try XCTUnwrap(board.keys[account])
+      let catalog = WorkspaceCatalog { change in
+        XCTAssertEqual(change, .remove(one.id))
+        if scenario == "rejected" { throw CocoaError(.fileWriteNoPermission) }
+        return [two]
+      }
+      let db = Library(location: file, catalog: catalog, knowledge: board.knowledge)
+      db.projects = [first, second]
+      db.wire(first)
+      db.wire(second)
+      db.synchronize([one, two])
+      XCTAssertTrue(db.persist())
+      switch scenario {
+      case "committed", "notCommitted":
+        db.pendingDeletion = one.id // Quit after writing the intent.
+        XCTAssertTrue(db.persist())
+      case "archive": db.archive(first)
+      default:
+        board.vaultDenied = scenario == "locked"
+        await db.deleteProject(first)
+      }
+      XCTAssertEqual(board.keys[account], token)
+      XCTAssertFalse(try Data(contentsOf: file).contains(token))
+      board.vaultDenied = false
+      let reopened = Library(location: file, catalog: catalog, knowledge: board.knowledge)
+      reopened.catalogueUnavailable()
+      XCTAssertEqual(board.keys[account], token)
+      let removed = ["locked", "committed"].contains(scenario)
+      let live = removed ? [two] : [one, two]
+      reopened.synchronize(live)
+      XCTAssertEqual(board.keys[account], removed ? nil : token, scenario)
+      XCTAssertEqual(board.keys[other], token)
+      XCTAssertEqual((reopened.projects + reopened.archived).contains { $0.uid == one.id }, !removed)
+      XCTAssertNil(reopened.pendingDeletion)
+      // Consumed deletions must not replay on another startup.
+      board.keys[account] = Data("replacement".utf8)
+      Library(location: file, catalog: catalog, knowledge: board.knowledge).synchronize(live)
+      XCTAssertEqual(board.keys[account], Data("replacement".utf8))
+    }
+  }
+
   @MainActor func testDeletionWaitsForKnownOwnershipAndWritableWorkspaceThenRecovers() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

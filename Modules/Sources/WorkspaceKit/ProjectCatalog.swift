@@ -47,11 +47,12 @@ extension Library {
       // failed/unknown catalogue must never be interpreted as an empty one.
       pendingDeletion = nil
       if !rows.contains(where: { $0.id == id }), let owner = projects.first(where: { $0.uid == id }) {
-        remove(owner)
+        finishDeletion(owner)
       }
       persist()
     }
     catalogRows = rows
+    retryRetiredKeys()
     let index = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     for item in projects + archived {
       if let match = index[item.uid] { item.link(match) }
@@ -219,12 +220,47 @@ extension Library {
         return
       }
     }
-    if let pair = owner.constance?.config {
-      do { try owner.forgetConstanceKey(pair) }
-      catch { m.warning = ConstanceProblem.keychain.localizedDescription }
+    finishDeletion(owner)
+    if persist() { cleanRetiredKeys(at: .now) }
+  }
+
+  private func finishDeletion(_ owner: Model) {
+    if let identity = owner.constance?.config.credential, identity.project == owner.uid,
+       !retiredKeys.contains(identity) {
+      retiredKeys.append(identity)
     }
     remove(owner)
-    persist()
+  }
+
+  /// Retry under the same writer lease used for the catalogue. Never let a
+  /// stale window, an offline catalogue or an exported copy delete credentials.
+  func retryRetiredKeys(at now: Date = .now) {
+    guard !retiredKeys.isEmpty, !busy, !blocked, pendingDeletion == nil,
+          catalog == nil || catalogReady,
+          now.timeIntervalSince(lastKeyCleanup ?? .distantPast) >= 300,
+          reserveCatalogWrite() else { return }
+    defer { releaseCatalogWrite() }
+    if persist() { cleanRetiredKeys(at: now) }
+  }
+
+  private func cleanRetiredKeys(at now: Date) {
+    guard !retiredKeys.isEmpty, let vault = knowledge?.constance else { return }
+    let live = Set((projects + archived).map(\.uid) + catalogRows.map(\.id))
+    let active = Set((projects + archived).compactMap { $0.constance?.config.account })
+    let notify = lastKeyCleanup == nil
+    lastKeyCleanup = now
+    let pending = retiredKeys
+    retiredKeys = pending.filter { identity in
+      // A restored connection supersedes any pending cleanup of its account.
+      guard !active.contains(identity.account) else { return false }
+      guard !live.contains(identity.project) else { return true }
+      do { try vault.write(nil, identity.account); return false }
+      catch { return true }
+    }
+    if retiredKeys != pending { persist() }
+    if notify && !retiredKeys.isEmpty {
+      m.warning = "Не удалось удалить ключ Constance. Голос повторит попытку, когда Связка ключей станет доступна."
+    }
   }
 }
 

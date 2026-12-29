@@ -221,8 +221,20 @@ struct ConstanceConfig: Sendable, Codable, Equatable {
   let endpoint: ConstanceEndpoint
   let environment: ConstanceEnvironment
   var mapping: ConstanceMap
+  var credential: ConstanceCredential {
+    .init(project: project, endpoint: endpoint, environment: environment.id)
+  }
+  var account: String { credential.account }
+}
+
+/// Only identity, never a credential value or an arbitrary Keychain account.
+/// A retry can only target the Constance namespace of the selected profile.
+struct ConstanceCredential: Sendable, Codable, Equatable {
+  let project: UUID
+  let endpoint: ConstanceEndpoint
+  let environment: UUID
   var account: String {
-    let identity = [project.uuidString, endpoint.url.absoluteString, environment.id.uuidString].joined(separator: "/")
+    let identity = [project.uuidString, endpoint.url.absoluteString, environment.uuidString].joined(separator: "/")
     return "constance-" + SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 }

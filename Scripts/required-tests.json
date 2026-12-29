@@ -412,6 +412,12 @@
         "testLocalCivilTimeSleepRestartAndRepeatedHourAreOneReviewPerDay",
         "testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary"
       ],
+      "WorkspaceKitTests.CatalogTests": [
+        "testBoardCleanupRespectsAnActiveConnectionAndAStaleWindow",
+        "testDeletionCleansOnlyCommittedBoardCredentialsAcrossRestart",
+        "testDeletionWaitsForKnownOwnershipAndWritableWorkspaceThenRecovers",
+        "testOneProjectSurvivesMultipleStoresRenameArchiveRestoreAndRestart"
+      ],
       "WorkspaceKitTests.CommitmentRegressionTests": [
         "testInflectedCancellationsAndCompletedPredicatesBlockInboxAndChat",
         "testSkippedClauseCannotApproveButLongNeutralDiscussionDoesNotHideValidWork",

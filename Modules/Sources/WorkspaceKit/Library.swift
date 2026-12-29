@@ -224,6 +224,7 @@ struct Snapshot: Codable {
   var archived: [ProjectData]?
   var startPage: Bool?
   var pendingDeletion: UUID?
+  var retiredKeys: [ConstanceCredential]?
   var projects: [ProjectData], active: Int
   var appearance: String?
   var showTasks: Bool?
@@ -242,6 +243,8 @@ struct Snapshot: Codable {
   var busy = false
   var catalogReady = false
   var pendingDeletion: UUID?
+  var retiredKeys = [ConstanceCredential]()
+  @ObservationIgnored var lastKeyCleanup: Date?
   var isStartPage = false
   var active = 0 {
     didSet {
@@ -342,6 +345,7 @@ struct Snapshot: Codable {
         active = snap.active
         isStartPage = snap.startPage == true && m.isPristine
         pendingDeletion = snap.pendingDeletion
+        retiredKeys = snap.retiredKeys ?? []
         if let saved = snap.notifications { inboxSettings = saved }
         if let appearance = snap.appearance, ["Системная", "Светлая", "Тёмная"].contains(appearance) { m.appearance = appearance }
         m.showTasks = snap.showTasks ?? true
@@ -404,7 +408,8 @@ struct Snapshot: Codable {
     encoder.outputFormatting = [.sortedKeys]
     return try encoder.encode(
       Snapshot(archived: archived.map(ProjectData.init), startPage: isStartPage,
-               pendingDeletion: recovery ? nil : pendingDeletion, projects: projects.map(ProjectData.init),
+               pendingDeletion: recovery ? nil : pendingDeletion,
+               retiredKeys: recovery || retiredKeys.isEmpty ? nil : retiredKeys, projects: projects.map(ProjectData.init),
                active: active, appearance: m.appearance, showTasks: m.showTasks,
                searchScope: m.defaultScope, replyLength: m.length, notifications: inboxSettings))
   }

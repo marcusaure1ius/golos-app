@@ -13,6 +13,7 @@ import Foundation
 extension Library {
   func refreshBoards(at now: Date = .now) async {
     guard !busy, !blocked else { return }
+    retryRetiredKeys(at: now)
     for m in projects where m.constance?.periodic == true && m.canSync && !m.synchronizing {
       guard !Task.isCancelled else { return }
       guard now.timeIntervalSince(m.lastBoardAttempt ?? m.constance?.refreshed ?? .distantPast) >= 300 else { continue }
