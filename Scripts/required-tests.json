@@ -378,6 +378,10 @@
       ],
       "WorkspaceKitTests.AutomationFlowTests": [
         "testCancelDuringReadAndRevokeBeforeDeliveryCannotPublish",
+        "testConcurrentEnableCannotSurviveDisable",
+        "testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce",
+        "testLostOwnerAfterCheckpointAndAtConfirmationCannotWriteOrPublish",
+        "testThirteenMeetingsAfterPauseDoNotStarveOldestOrInventCancelledWork",
         "testCrashAfterDurableComparisonResumesOnlyDeliveryAndNeverWritesToConstance",
         "testFailedDeliveryRestartAndRetryRetainsProgressApprovalsAndNoUserTextInJournal",
         "testLocalCivilTimeSleepRestartAndRepeatedHourAreOneReviewPerDay",

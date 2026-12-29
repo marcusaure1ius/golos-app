@@ -55,7 +55,10 @@ extension Model {
       rule.seen.formUnion(fresh.scan.inputs.meetingEvents)
     }
     rule.seen.formUnion(automation.runs.filter { $0.kind == preview.kind }.map(\.event))
-    try updateBook { $0.rules.append(rule) }
+    try updateBook { book in
+      guard book.rule(preview.kind) == nil else { throw InsightProblem.stale }
+      book.rules.append(rule)
+    }
   }
 
   func setAutomation(_ kind: AutomationKind, mode: AutomationRule.Mode?) throws {
@@ -86,6 +89,13 @@ extension Model {
     try updateBook { book in
       guard let i = book.runs.firstIndex(where: { $0.id == id && $0.state == .stopped }),
             book.rule(book.runs[i].kind)?.mode == .active else { throw InsightProblem.stale }
+      if book.runs[i].reason == .changed {
+        // Explicitly start a fresh comparison after invalidation. A retry
+        // of an unchanged delivery must never run the comparison twice.
+        book.runs[i].completed.removeAll { $0 == .compare }
+        book.runs[i].report = nil
+        book.runs[i].inputDigest = nil
+      }
       book.runs[i].reason = nil
       book.runs[i].state = .running
     }
@@ -137,6 +147,10 @@ extension Model {
       event = token
       if let existing = automation.runs.first(where: { $0.kind == kind && $0.event == event }) {
         selectedRun = existing.id
+        if existing.state == .stopped {
+          try retryRun(existing.id)
+          await processAutomations(at: now)
+        }
         return
       }
     } else { event = ProjectInsight.hash(["manual", UUID().uuidString]) }
@@ -178,19 +192,16 @@ extension Model {
             var next = current
             switch step {
             case .inspect:
-              if linked, let service = knowledge?.agent {
-                let access = try await service.authorize(uid, [])
-                guard access.owners.contains(where: { $0.id == uid }) else { throw InsightProblem.denied }
-              }
+              _ = try await analysisRevision(.init(self, event: run.meeting))
             case .compare:
-              let scan = try await analyzeProject(at: now)
+              let scan = try await analyzeProject(at: now, including: run.meeting)
               if let event = run.meeting {
-                guard scan.inputs.meetingEvents.suffix(12).contains(event) else { throw InsightProblem.full }
                 guard scan.readMeetings.contains(event) else { throw InsightProblem.unreadable }
               }
               next.report = report(scan, event: run.meeting)
-              if host?.inboxSettings.suggestions != false { insights = scan }
+              next.inputDigest = try scan.inputs.digest(access: scan.accessRevision, memory: scan.memoryRevision)
             case .deliver:
+              try await validateAutomationInputs(current)
               guard let report = current.report else { throw InsightProblem.stale }
               next.state = report.choices.isEmpty ? .done : .review
             }
@@ -222,7 +233,7 @@ extension Model {
 
   func reviewRun(_ id: UUID) async throws -> [ProjectInsight] {
     guard let run = automation.run(id), run.project == uid, run.state == .review else { throw InsightProblem.stale }
-    let latest = try await analyzeProject()
+    let latest = try await analyzeProject(including: run.meeting)
     guard automation.run(id) == run else { throw InsightProblem.stale }
     if let meeting = run.meeting, !latest.readMeetings.contains(meeting) { throw InsightProblem.denied }
     insights = latest

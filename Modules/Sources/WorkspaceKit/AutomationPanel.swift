@@ -123,7 +123,8 @@ private struct AutomationRuleView: View {
           }
         } else {
           if rule.mode == .paused {
-            Text("После возобновления проверю новые встречи и сегодняшний обзор по расписанию этого сценария.")
+            Text(kind == .meeting ? "После возобновления проверю встречи, добавленные за время паузы." :
+              "После возобновления подготовлю сегодняшний обзор, если его время уже наступило.")
               .foregroundStyle(UI.muted).font(.system(size: 13))
           }
           ViewThatFits(in: .horizontal) {
@@ -149,7 +150,7 @@ private struct AutomationRuleView: View {
             }
             Text(preview.report.summary).lineSpacing(4)
           }
-          Text("До 12 последних встреч и по 20 документов из проекта и локальных папок. Предпросмотр ничего не сохраняет.")
+          Text("До 12 встреч за проверку и по 20 документов из проекта и локальных папок. Предпросмотр ничего не сохраняет.")
             .font(.system(size: 13)).foregroundStyle(UI.muted)
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
           .background(UI.faint, in: RoundedRectangle(cornerRadius: 13))

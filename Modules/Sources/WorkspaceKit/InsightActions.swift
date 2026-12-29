@@ -77,7 +77,7 @@ extension Library {
   @discardableResult func confirmInsight(_ row: ProjectInsight, runID: UUID? = nil) async throws -> Int? {
     let project = try owner(of: row, runID: runID)
     let expected = project.insights?.memoryRevision
-    let fresh = try await project.analyzeProject()
+    let fresh = try await project.analyzeProject(including: runID.flatMap { project.automation.run($0)?.meeting })
     try Task.checkCancellation()
     guard try owner(of: row, runID: runID) === project, fresh.memoryRevision == expected, fresh.rows.contains(row) else {
       project.insights = fresh

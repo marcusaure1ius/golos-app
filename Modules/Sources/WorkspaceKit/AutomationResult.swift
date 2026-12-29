@@ -59,7 +59,7 @@ struct AutomationResult: View {
       if !run.terminal {
         HStack {
           if run.state == .stopped {
-            Button("Повторить со сбоя") {
+            Button(run.reason == .changed ? "Проверить заново" : "Повторить со сбоя") {
               do {
                 try owner.retryRun(run.id)
                 Task { await owner.processAutomations() }

@@ -30,11 +30,13 @@ struct InsightScan: Sendable {
     let manual: [Minutes]
     let remote: [WorkspaceRecording]
     let revisions: [String?]
+    let event: String?
     let documents: [WorkspaceDocument]
     let local: [Local]
     let available: Bool
 
-    @MainActor init(_ model: Model) {
+    @MainActor init(_ model: Model, event: String? = nil) {
+      self.event = event
       uid = model.uid
       name = model.name
       linked = model.linked
@@ -44,7 +46,9 @@ struct InsightScan: Sendable {
       documents = model.availableDocuments
       local = model.docs.map { .init(url: $0.url, revision: $0.revision) }
       remote = model.recordings
-      revisions = remote.prefix(12).map { model.recordingSource.revision?(model.uid, $0.id) }
+      revisions = remote.filter { Attachment($0).meetingToken == event }.prefix(1).map {
+        model.recordingSource.revision?(model.uid, $0.id)
+      } + remote.prefix(12).map { model.recordingSource.revision?(model.uid, $0.id) }
       if case .scanned(let unavailable) = model.recordingSource.availability(model.uid) {
         available = unavailable == nil
       } else { available = false }
@@ -57,9 +61,10 @@ struct InsightScan: Sendable {
   let memoryRevision: String?
   let checkedAt: Date
   let readMeetings: Set<String>
+  let accessRevision: String?
 
   @MainActor func matches(_ m: Model) -> Bool {
-    m.allowsAnalysis && inputs == Inputs(m)
+    m.allowsAnalysis && inputs == Inputs(m, event: inputs.event)
   }
 }
 
@@ -72,14 +77,16 @@ extension Model {
 
   /// Bounded, local read only. No planner, generation, external service,
   /// assignment or indexing request is made along this path.
-  func analyzeProject(at now: Date = .now) async throws -> InsightScan {
+  func analyzeProject(at now: Date = .now, including event: String? = nil) async throws -> InsightScan {
     guard allowsAnalysis else { throw InsightProblem.denied }
-    let inputs = InsightScan.Inputs(self)
+    let inputs = InsightScan.Inputs(self, event: event)
+    let permission = try await analysisRevision(inputs)
     func check() throws {
       try Task.checkCancellation()
       guard allowsAnalysis else { throw InsightProblem.denied }
-      guard inputs == InsightScan.Inputs(self) else { throw InsightProblem.stale }
+      guard inputs == InsightScan.Inputs(self, event: event) else { throw InsightProblem.stale }
     }
+    try check()
     let memory = linked ? knowledge?.memory : nil
     let snapshot = try await memory?.read(uid)
     try check()
@@ -96,9 +103,11 @@ extension Model {
       guard let a = verifiedLinks(for: pair.first)?.first, let b = verifiedLinks(for: pair.second)?.first else { continue }
       comparison.conflicts.append([.init(fragment: pair.first.text, source: a), .init(fragment: pair.second.text, source: b)])
     }
-    let meetings = inputs.manual.map { ($0.date, Attachment($0)) } + inputs.remote.map { ($0.date, Attachment($0)) }
-    if meetings.count > 12 { comparison.partial = true }
-    let recent = meetings.sorted { $0.0 == $1.0 ? $0.1.logicalID < $1.1.logicalID : $0.0 > $1.0 }.prefix(12)
+    let recent = inputs.selectedMeetings
+    if inputs.manual.count + inputs.remote.count > recent.count { comparison.partial = true }
+    // An older target still gets a report. Never create a proposal if a
+    // later cancellation could have fallen in a gap in the reading window.
+    if let event, !inputs.meetingEvents.suffix(12).contains(event) { comparison.truncatedMeetings = true }
     var readMeetings = Set<String>()
     for (_, source) in recent {
       try Task.checkCancellation()
@@ -166,9 +175,10 @@ extension Model {
     let result = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     if let revision = snapshot?.revision, let read = memory?.currentRevision,
        try await read() != revision { throw InsightProblem.stale }
+    guard try await analysisRevision(inputs) == permission else { throw InsightProblem.stale }
     try check()
     guard result.rows.allSatisfy({ canCite($0.links) }) else { throw InsightProblem.stale }
-    return .init(inputs: inputs, rows: result.rows, limited: result.limited, memoryRevision: snapshot?.revision, checkedAt: now, readMeetings: readMeetings)
+    return .init(inputs: inputs, rows: result.rows, limited: result.limited, memoryRevision: snapshot?.revision, checkedAt: now, readMeetings: readMeetings, accessRevision: permission)
   }
 
   func refreshInsights(at now: Date = .now, force: Bool = false) async {

@@ -129,6 +129,7 @@ struct AutomationRun: Identifiable, Equatable, Codable, Sendable {
   var reason: Reason?
   var stops: [Reason] = []
   var report: AutomationReport?
+  var inputDigest: String?
   var receipts: [Receipt] = []
   var pending: [String] { (report?.choices ?? []).filter { id in !receipts.contains { $0.choice == id } } }
   var next: Step? { Step.allCases.first { !completed.contains($0) } }

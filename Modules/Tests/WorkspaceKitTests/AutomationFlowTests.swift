@@ -168,6 +168,118 @@ import XCTest
     }
   }
 
+  @MainActor private final class Gate {
+    var permitted = true
+    var service: WorkspaceKnowledge {
+      let service = WorkspaceAgentService(authorize: { [self] id,_ in
+        .init(revision: "same", owners: permitted ? [.init(id: id, name: "Локально", policy: .denied)] : [])
+      }, route: { .init(model: "test") }, key: { _ in XCTFail("No generation"); return "" })
+      return .init(read: { _,_ in [] }, lookup: { _,_ in .init(entries: []) },
+                   extract: { _ in [] }, agent: service, enqueue: { _,_ in XCTFail() })
+    }
+  }
+
+  func testLostOwnerAfterCheckpointAndAtConfirmationCannotWriteOrPublish() async throws {
+    for phase in ["delivery", "commit"] {
+      let l = setup()
+      defer { l.pending?.cancel() }
+      let m = l.m, gate = Gate()
+      m.knowledge = gate.service
+      m.linked = true
+      try await enable(m)
+      m.meetings.append(entry)
+      await m.processAutomations { _, step in
+        if phase == "delivery" && step == .deliver { throw InsightProblem.unreadable }
+      }
+      let run = try XCTUnwrap(m.automation.runs.first)
+      if phase == "delivery" {
+        m.automation = try JSONDecoder().decode(AutomationBook.self, from: JSONEncoder().encode(m.automation))
+        gate.permitted = false
+        try m.retryRun(run.id)
+        await m.processAutomations()
+        XCTAssertEqual(m.automation.run(run.id)?.reason, .access)
+        XCTAssertEqual(m.automation.run(run.id)?.delivered, false)
+        XCTAssertNil(m.insights)
+      } else {
+        let rows = try await m.reviewRun(run.id)
+        let row = try XCTUnwrap(rows.first)
+        gate.permitted = false
+        do { _ = try await l.confirmInsight(row, runID: run.id); XCTFail("Отозван доступ") }
+        catch { XCTAssertEqual(error as? InsightProblem, .denied) }
+      }
+      XCTAssertEqual(m.work.count, 1)
+      XCTAssertEqual(m.automation.run(run.id)?.receipts.count, 0)
+    }
+  }
+
+  func testDurableComparisonCannotPublishAfterEditAndCanBeRefreshedOnce() async throws {
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    try await enable(m)
+    m.meetings.append(entry)
+    await m.processAutomations { _, step in
+      if step == .deliver { throw InsightProblem.storage }
+    }
+    let run = try XCTUnwrap(m.automation.runs.first)
+    XCTAssertEqual(run.report?.missing, 2)
+    m.meetings[1].text = "02:10 Лев — Вопрос решён."
+    try m.retryRun(run.id)
+    await m.processAutomations()
+    XCTAssertEqual(m.automation.run(run.id)?.delivered, false)
+    XCTAssertEqual(m.automation.run(run.id)?.reason, .changed)
+    try await m.runAutomationNow(.meeting)
+    XCTAssertEqual(m.automation.runs.count, 1)
+    XCTAssertEqual(m.automation.run(run.id)?.completed, [.inspect, .compare, .deliver])
+    XCTAssertEqual(m.automation.run(run.id)?.report?.missing, 0)
+    XCTAssertEqual(m.automation.run(run.id)?.state, .done)
+  }
+
+  func testConcurrentEnableCannotSurviveDisable() async throws {
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    let preview = try await m.previewAutomation(.meeting, now: now)
+    // Both callers begin against a missing rule before the detached comparison returns.
+    let calls = (0...1).map { _ in Task { @MainActor in
+      do { try await m.enableAutomation(preview, at: now); return true }
+      catch { XCTAssertEqual(error as? InsightProblem, .stale); return false }
+    }}
+    var accepted = 0
+    for call in calls where await call.value { accepted += 1 }
+    XCTAssertEqual(accepted, 1)
+    XCTAssertEqual(m.automation.rules.count, 1)
+    try m.setAutomation(.meeting, mode: nil)
+    m.meetings.append(entry)
+    await m.processAutomations()
+    XCTAssertTrue(m.automation.rules.isEmpty)
+    XCTAssertTrue(m.automation.runs.isEmpty)
+  }
+
+  func testThirteenMeetingsAfterPauseDoNotStarveOldestOrInventCancelledWork() async throws {
+    let l = setup()
+    defer { l.pending?.cancel() }
+    let m = l.m
+    try await enable(m)
+    try m.setAutomation(.meeting, mode: .paused)
+    m.meetings.append(entry)
+    for i in 2...13 {
+      let text = i == 2 ? "Лев — Задачу подготовить смету отменили." : "Обсудили статус проекта."
+      m.meetings.append(.init(name: "Статус", text: text, date: now.addingTimeInterval(Double(i))))
+    }
+    try m.setAutomation(.meeting, mode: .active)
+    for _ in 0..<3 { await m.processAutomations(at: now.addingTimeInterval(20)) }
+    XCTAssertEqual(m.automation.runs.count, 13)
+    XCTAssertEqual(Set(m.automation.runs.map(\.event)).count, 13)
+    XCTAssertTrue(m.automation.runs.allSatisfy { $0.delivered && $0.reason == nil })
+    let first = try XCTUnwrap(m.automation.runs.first { $0.meeting == Attachment(m.meetings[1]).meetingToken })
+    XCTAssertEqual(first.report?.limited, true)
+    if first.state == .review {
+      let rows = try await m.reviewRun(first.id)
+      XCTAssertFalse(rows.contains { $0.title.contains("смету") })
+    }
+  }
+
   func testLocalCivilTimeSleepRestartAndRepeatedHourAreOneReviewPerDay() async throws {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
