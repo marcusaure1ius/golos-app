@@ -222,7 +222,7 @@ import WorkspaceKit
         let line = "Когда открыть выставку?"
         func write(_ text: String) throws {
             let data = try JSONSerialization.data(withJSONObject: ["meetingId":"seminar", "segments":[
-                ["start": 19.5, "end": 24.0, "text": text], ["start": 19.5, "end": 23.0, "text": "Другой вопрос"]
+                ["start": 19.5, "end": 24.0, "text": text, "speaker": "Вера"], ["start": 19.5, "end": 23.0, "text": "Другой вопрос", "speaker": "Мария"]
             ]])
             try data.write(to: url.appendingPathComponent("transcript.json"), options: .atomic)
         }
@@ -242,6 +242,10 @@ import WorkspaceKit
         _ = try await f.adapter.journal.publish([draft], lease: lease)
         let corrected = try await f.adapter.overview(f.a)
         #expect(corrected.current.first?.text == draft.statement.text)
+        let pinned = try #require(corrected.current.first)
+        #expect(pinned.participants == ["Вера"])
+        #expect(pinned.recordedAt != nil)
+        #expect(try #require(pinned.version) > 1)
         #expect(corrected.withdrawn == [.recording(id: "seminar", start: 19.5, digest: WorkspaceMemory.lineDigest(line))])
         let stale = try await f.adapter.prepareNote(f.a, source: route)
         try write("Перенесли открытие")
@@ -274,6 +278,72 @@ import WorkspaceKit
         #expect(stale.current.isEmpty)
         #expect(stale.omitted)
         #expect(try await history.history(projectID: f.a).entries.count == 1)
+    }
+
+    @Test func twoDecisionsNeedBothRevisionsAndADeletedSourceNeverReappears() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = try await Fixture(root: dir)
+        let history = f.adapter.journal
+        var versions = Set<UUID>()
+        var ids = [UUID]()
+        for (name, value) in [("Альфа", 12), ("Гамма", 21)] {
+            let doc = try await f.add("Источник,Лимит\n\(name),\(value)", owner: f.a)
+            versions.insert(doc.chatDocument.version)
+            let search = try await f.adapter.search.search(name, scope: .project(f.a))
+            let hit = try #require(search.hits.first)
+            let lease = try await history.begin(projectID: f.a, producerKey: name, hits: [hit])
+            let s = MemoryStatement(subject: "Лимит заявок", kind: .decision, conditions: [:], text: "Лимит заявок равен \(value).")
+            let saved = try await history.publish([.init(statement: s, evidenceChunkIDs: [hit.id])], lease: lease)
+            ids += saved.eventIDs
+        }
+        let current = try await f.adapter.overview(f.a)
+        #expect(current.current.isEmpty)
+        let conflict = try #require(current.conflicts.first)
+        #expect(versions.count == 2)
+        let citations = [conflict.first, conflict.second].flatMap(\.sources)
+        let cited = citations.compactMap { match -> UUID? in
+            if case .document(let doc) = match.source { return doc.version }
+            return nil
+        }
+        #expect(Set(cited) == versions)
+        #expect(try await f.adapter.overview(f.b).conflicts.isEmpty)
+        let event = try await f.store.memoryEvent(try #require(ids.last))
+        let lease = try await history.beginCorrection(eventID: event.id, intentID: UUID())
+        let corrected = MemoryStatement(subject: event.statement.subject, kind: .decision,
+                                         conditions: [:], text: "Лимит заявок равен 12.")
+        _ = try await history.publish([.init(statement: corrected, evidenceChunkIDs: Set(event.evidenceChunkIDs))], lease: lease)
+        let result = try await f.adapter.overview(f.a)
+        #expect(result.current.map(\.text) == [corrected.text])
+        #expect(result.conflicts.isEmpty)
+        #expect(try await history.history(projectID: f.a).entries.count == 3)
+        let search = try await f.adapter.search.search("Гамма", scope: .project(f.a))
+        let hit = try #require(search.hits.first)
+        let replay = try await history.begin(projectID: f.a, producerKey: "new-extractor", hits: [hit])
+        let duplicate = MemoryStatement(subject: "Новый ключ", kind: .decision, conditions: [:], text: event.statement.text)
+        _ = try await history.publish([.init(statement: duplicate, evidenceChunkIDs: [hit.id])], lease: replay)
+        #expect(try await history.heads(projectID: f.a).heads.count == 1)
+        #expect(try await f.adapter.overview(f.a).current.map(\.text) == [corrected.text])
+    }
+
+    @Test func manualRisksAndPromisesRemainScopedAndEditable() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = try await Fixture(root: dir)
+        let doc = try await f.add("План,Срок\nСогласую поставку,завтра", owner: f.a)
+        let ref = doc.chatDocument
+        let chunk = try #require(try await f.adapter.read(f.a, document: ref).first)
+        for (kind, text) in [(WorkspaceMemory.Kind.risk, "Возможна задержка"), (.promise, "Согласую поставку")] {
+            let note = try await f.adapter.prepareNote(f.a, source: .document(ref, fragment: chunk.id))
+            #expect(try await note.commit(kind, text) == .saved)
+            #expect(try await note.commit(kind, text) == .alreadyInHistory)
+        }
+        let snapshot = try await f.adapter.overview(f.a)
+        #expect(Set(snapshot.current.map(\.kind)) == [.risk, .promise])
+        #expect(snapshot.current.allSatisfy { $0.manual && $0.recordedAt != nil && $0.version != nil })
+        #expect(try await f.adapter.overview(f.b).current.isEmpty)
+        _ = try await f.add("План,Срок\nРешение,позже", owner: f.a, update: doc.id)
+        #expect(try await f.adapter.overview(f.a).current.isEmpty)
     }
 
     @Test func watchedFileUsesFullLocalTextWithoutChunkOverlap() async throws {

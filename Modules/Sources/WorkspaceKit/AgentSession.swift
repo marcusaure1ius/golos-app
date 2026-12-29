@@ -52,6 +52,7 @@ enum AgentEvent {
   var truncated = false
   var validatedTasks: [Work]?
   var transcriptPins: [Attachment] = []
+  var memoryRevision: String?
   var briefPin: ProjectBrief.Pin?
   var manualTexts: [UUID: String] = [:]
   var eventObserver: ((AgentEvent) -> Void)?
@@ -88,6 +89,8 @@ enum AgentEvent {
   func validate() async throws {
     try check()
     try await permit.validate(additional: references + transcriptPins + searchResults)
+    if let memoryRevision, let read = model.knowledge?.memory?.currentRevision,
+       try await read() != memoryRevision { throw AgentFailure.stale }
     try check()
   }
 
@@ -160,7 +163,9 @@ enum AgentEvent {
     }
     guard !sections.isEmpty else { throw AgentFailure.invalidPlan }
     return LocalAnswer(text: sections.joined(separator: "\n\n"), sources: references,
-                       note: notes.isEmpty ? nil : notes.joined(separator: " "))
+                       note: notes.isEmpty ? nil : notes.joined(separator: " "),
+                       memoryProjectID: (seen.contains(.searchMemory) || (turn.query.requestsBrief && !turn.selected &&
+                        turn.scope == "Весь проект" && scope.linked)) ? scope.project : nil)
   }
 
   func cite(_ link: Attachment) -> Int {

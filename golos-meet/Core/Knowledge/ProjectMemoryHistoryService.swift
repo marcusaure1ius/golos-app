@@ -25,7 +25,7 @@ actor ProjectMemoryHistoryService {
                   kind: MemoryFactKind, text: String) async throws -> MemoryPublication {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.count <= 4000, !value.contains("\0"),
-              [.decision, .agreement, .openQuestion].contains(kind),
+              [.decision, .agreement, .promise, .risk, .openQuestion].contains(kind),
               hit.scope == .project(projectID), hit.source.owners.contains(projectID) else {
             throw ProjectMemoryError.invalid
         }
@@ -54,7 +54,9 @@ actor ProjectMemoryHistoryService {
         // Final SQLite CAS/source/owner check and append in ONE transaction.
         // Files and SQLite are not atomic; mutations after the last file check
         // cannot be prevented by this local contract. Every read checks again.
-        return try await store.publishMemory(drafts, lease: lease, extractedAt: extractedAt, updateGuard: updateGuard)
+        let participants = try await reader.participants(in: lease.sources)
+        return try await store.publishMemory(drafts, lease: lease, extractedAt: extractedAt, updateGuard: updateGuard,
+                                             participants: participants)
     }
     func history(projectID: UUID, beforeSequence: Int64? = nil, limit: Int = 100) async throws -> MemoryHistoryPage {
         let fetched = try await store.memoryHistoryRows(projectID: projectID, before: beforeSequence, limit: limit)
@@ -76,6 +78,19 @@ actor ProjectMemoryHistoryService {
         }
         return .init(heads: heads, limited: fetched.count > limit)
     }
+    /// A conflict may point at an older event in the same slot. Do not
+    /// confuse 'not the latest head' with 'superseded' or skip file checks.
+    func conflictPeer(_ id: UUID, of event: MemoryEvent) async throws -> MemoryHistoryEntry? {
+        let peer = try await store.memoryEvent(id)
+        guard peer.projectID == event.projectID, peer.action == .assertion,
+              try await store.memoryPanelAncestryState(id) == .current else { return nil }
+        let sequence = try await store.memoryEventSequence(id)
+        guard let entry = try await checkedEntries([(sequence, peer)]).first, entry.evidenceState == .current,
+              entry.supersededBy.isEmpty,
+              try await store.memoryReadStatus([event]).first?.conflicts.contains(id) == true else { return nil }
+        return entry
+    }
+
     func provenance(eventID: UUID) async throws -> MemoryProvenance {
         let first = try await store.memoryClosure(eventID)
         let unavailable = try await unavailableSources(first.sources)

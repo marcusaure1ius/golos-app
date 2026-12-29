@@ -17,6 +17,22 @@ actor KnowledgeSearchSourceReader {
         documents = DocumentImporter(store: store, root: documentsRoot)
     }
 
+    /// Read speakers from the exact cited revision, never from model output.
+    func participants(in sources: [MemorySourceReference]) async throws -> [String: String] {
+        var values = [String: String]()
+        let meetingsOnly = sources.filter { $0.key.kind == .meeting }
+        for (id, group) in Dictionary(grouping: meetingsOnly, by: { $0.key.externalID }) {
+            try Task.checkCancellation()
+            let located = try await meetings.readLocated(meetingID: id)
+            for ref in group {
+                guard located.snapshot.revision == ref.revision,
+                      let line = located.line(for: ref.chunk) else { throw ProjectMemoryError.stale }
+                if let speaker = located.participants[line] { values[ref.chunk.id] = speaker }
+            }
+        }
+        return values
+    }
+
     /// A user can select a just-finished call before the first background
     /// scan. Only build local text chunks for a meeting in the visible scope.
     /// Re-reading the catalogue, checkpoint and file identity after this

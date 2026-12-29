@@ -35,7 +35,7 @@ final class MemoryNoteDraft: Identifiable {
   var canSave: Bool {
     preview != nil && result == nil && !saving && !text.clean.isEmpty
       && text.clean.count <= 4000 && !text.contains("\0")
-      && [.decision, .agreement, .openQuestion].contains(kind)
+      && [.decision, .agreement, .promise, .risk, .openQuestion].contains(kind)
   }
 
   func select(_ target: Int) {
@@ -148,7 +148,7 @@ struct MemoryNoteForm: View {
   @Environment(Model.self) private var m
   @Bindable var note: MemoryNoteDraft
   @FocusState private var editing: Bool
-  private let kinds: [WorkspaceMemory.Kind] = [.decision, .agreement, .openQuestion]
+  private let kinds: [WorkspaceMemory.Kind] = [.decision, .agreement, .promise, .risk, .openQuestion]
 
   var body: some View {
     FormCard(title: title, cancel: { m.dismissModal() }) {

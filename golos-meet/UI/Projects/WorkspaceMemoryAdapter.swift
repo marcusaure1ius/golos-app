@@ -7,7 +7,9 @@ extension WorkspaceKnowledgeAdapter {
     nonisolated func overview(_ project: UUID) async throws -> WorkspaceMemory.Snapshot {
         let stamp = try await store.memoryPanelStamp()
         let page = try await journal.heads(projectID: project, limit: 50)
-        var facts = [WorkspaceMemory.Fact]()
+        var candidates = [(MemoryEvent, WorkspaceMemory.Fact)]()
+        var conflicts = [WorkspaceMemory.Conflict]()
+        var corrected = Set<String>()
         var withdrawn = Set<WorkspaceMemory.WithdrawnSource>()
         var meetingEvidence = [String: [KnowledgeChunk]]()
         var omitted = false
@@ -20,6 +22,7 @@ extension WorkspaceKnowledgeAdapter {
                 let evidence = event.sources.filter { event.evidenceChunkIDs.contains($0.chunk.id) }
                 if evidence.isEmpty || evidence.count != event.evidenceChunkIDs.count { omitted = true }
                 for ref in evidence where ref.ownerProjectIDs.contains(project) {
+                    corrected.insert(ref.identity)
                     switch ref.key.kind {
                     case .document:
                         guard let file = ref.document else { omitted = true; continue }
@@ -31,41 +34,24 @@ extension WorkspaceKnowledgeAdapter {
                 }
                 if event.action == .retraction { continue }
             }
-            guard event.projectID == project, head.usableAsCurrent,
+            guard event.projectID == project, event.action == .assertion,
+                  head.entry.evidenceState == .current, head.entry.supersededBy.isEmpty,
                   try await store.memoryPanelAncestryState(event.id) == .current,
-                  let kind = WorkspaceMemory.Kind(rawValue: event.statement.kind.rawValue) else {
+                  let primary = try memoryFact(head.entry, project: project) else {
                 omitted = true
                 continue
             }
-            let evidence = event.sources.filter { event.evidenceChunkIDs.contains($0.chunk.id) }
-            guard !evidence.isEmpty, evidence.count == event.evidenceChunkIDs.count,
-                  evidence.allSatisfy({ $0.ownerProjectIDs.contains(project) }) else {
-                omitted = true
-                continue
-            }
-            let links = try evidence.map { source -> WorkspaceMatch in
-                let origin: WorkspaceMatch.Source
-                switch source.key.kind {
-                case .document:
-                    guard let file = source.document else { throw ProjectMemoryError.stale }
-                    origin = .document(.init(id: source.key.chunkSourceID, version: file.versionID,
-                                             title: source.title, filename: file.originalName))
-                case .meeting:
-                    origin = .recording(id: source.key.externalID, start: source.chunk.location.startSeconds)
+            if head.conflictingEventIDs.isEmpty {
+                candidates.append((event, primary))
+            } else {
+                for peerID in head.conflictingEventIDs.prefix(4) {
+                    try Task.checkCancellation()
+                    guard let peer = try await journal.conflictPeer(peerID, of: event),
+                          let secondary = try memoryFact(peer, project: project) else { omitted = true; continue }
+                    conflicts.append(.init(primary, secondary))
                 }
-                return WorkspaceMatch(source: origin, passage: Self.passage(source.chunk), semantic: false, ownerID: project,
-                                      transcriptRevision: source.key.kind == .meeting ? WorkspaceMemory.lineDigest(source.fileStamp) : nil)
+                if head.conflictingEventIDs.count > 4 { omitted = true }
             }
-            let day = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "ru_RU"),
-                                       timeZone: TimeZone(secondsFromGMT: 0)!)
-            var qualifiers = event.statement.conditions.sorted { $0.key < $1.key }.map { $0.key + " — " + $0.value }
-            if let date = event.decisionDate { qualifiers.append("решение от " + date.formatted(day)) }
-            if let range = event.statement.deadline {
-                let a = range.earliest.formatted(day), b = range.latest.formatted(day)
-                qualifiers.append(a == b ? a : a + " – " + b)
-            }
-            facts.append(.init(kind: kind, text: event.statement.text, sources: links,
-                               manual: event.origin == .manual, qualifications: qualifiers))
         }
         // Resolve once per meeting, with current ownership. If the original
         // bytes are gone we cannot safely use a raw fallback for this question.
@@ -89,7 +75,50 @@ extension WorkspaceKnowledgeAdapter {
             }
         }
         guard stamp == (try await store.memoryPanelStamp()) else { throw ProjectMemoryError.stale }
-        return .init(current: facts, omitted: omitted, limited: page.limited, withdrawn: withdrawn)
+        // A later model run may choose a different subject for the same
+        // corrected evidence. A different slot cannot restore a revoked quote.
+        let facts = candidates.compactMap { event, fact -> WorkspaceMemory.Fact? in
+            if event.origin == .model && event.sources.contains(where: {
+                event.evidenceChunkIDs.contains($0.chunk.id) && corrected.contains($0.identity)
+            }) { return nil }
+            return fact
+        }
+        return .init(current: facts, omitted: omitted, limited: page.limited, withdrawn: withdrawn,
+                     conflicts: conflicts, revision: stamp)
+    }
+
+    nonisolated private func memoryFact(_ entry: MemoryHistoryEntry, project: UUID) throws -> WorkspaceMemory.Fact? {
+        let event = entry.event
+        guard let kind = WorkspaceMemory.Kind(rawValue: event.statement.kind.rawValue) else { return nil }
+        let evidence = event.sources.filter { event.evidenceChunkIDs.contains($0.chunk.id) }
+        guard !evidence.isEmpty, evidence.count == event.evidenceChunkIDs.count,
+              evidence.allSatisfy({ $0.ownerProjectIDs.contains(project) }) else {
+            return nil
+        }
+        let links = try evidence.map { source -> WorkspaceMatch in
+            let origin: WorkspaceMatch.Source
+            switch source.key.kind {
+            case .document:
+                guard let file = source.document else { throw ProjectMemoryError.stale }
+                origin = .document(.init(id: source.key.chunkSourceID, version: file.versionID,
+                                         title: source.title, filename: file.originalName))
+            case .meeting:
+                origin = .recording(id: source.key.externalID, start: source.chunk.location.startSeconds)
+            }
+            return WorkspaceMatch(source: origin, passage: Self.passage(source.chunk), semantic: false, ownerID: project,
+                                  transcriptRevision: source.key.kind == .meeting ? WorkspaceMemory.lineDigest(source.fileStamp) : nil)
+        }
+        let day = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "ru_RU"),
+                                   timeZone: TimeZone(secondsFromGMT: 0)!)
+        var qualifiers = event.statement.conditions.sorted { $0.key < $1.key }.map { $0.key + " — " + $0.value }
+        if let date = event.decisionDate { qualifiers.append("решение от " + date.formatted(day)) }
+        if let range = event.statement.deadline {
+            let a = range.earliest.formatted(day), b = range.latest.formatted(day)
+            qualifiers.append(a == b ? a : a + " – " + b)
+        }
+        return .init(kind: kind, text: event.statement.text, sources: links,
+                     manual: event.origin == .manual, qualifications: qualifiers,
+                     participants: event.participants ?? [], version: entry.sequence, recordedAt: event.extractedAt)
     }
 }
 

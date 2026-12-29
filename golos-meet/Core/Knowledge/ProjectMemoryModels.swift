@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import WorkspaceKit
 
 nonisolated enum ProjectMemoryError: Error, LocalizedError, Equatable {
     case invalid, stale, unavailable, limited, missing
@@ -13,7 +14,7 @@ nonisolated enum ProjectMemoryError: Error, LocalizedError, Equatable {
         }
     }
 }
-nonisolated enum MemoryFactKind: String, Codable, Sendable { case decision, agreement, deadline, openQuestion, completionClaim }
+nonisolated enum MemoryFactKind: String, Codable, Sendable { case decision, agreement, deadline, openQuestion, completionClaim, risk, promise }
 nonisolated enum MemoryAction: String, Codable, Sendable { case assertion, retraction }
 nonisolated enum MemoryOrigin: String, Codable, Sendable { case model, manual }
 nonisolated enum MemoryLinkKind: String, Codable, Sendable { case related, compatible, conflicts, replaces, retracts, corrects, derivedFrom }
@@ -117,6 +118,7 @@ nonisolated struct MemoryEvent: Codable, Equatable, Identifiable, Sendable {
     let ownerProjectIDs: [UUID]
     let decisionDate: Date?
     let extractedAt: Date
+    var participants: [String]? = nil
 }
 nonisolated struct MemoryHistoryEntry: Sendable {
     let sequence: Int64
@@ -185,6 +187,9 @@ nonisolated enum MemoryEncoding {
     }
     static func relation(_ a: MemoryStatement, _ b: MemoryStatement) -> MemoryLinkKind {
         guard a.subject == b.subject, a.kind == b.kind, a.conditions == b.conditions else { return .related }
+        if [.decision, .agreement, .promise].contains(a.kind), WorkspaceMemory.inconsistent(a.text, b.text) {
+            return .conflicts
+        }
         guard a.kind == .deadline, let x = a.deadline, let y = b.deadline else { return .related }
         return x.latest < y.earliest || y.latest < x.earliest ? .conflicts : .compatible
     }

@@ -266,7 +266,13 @@ extension AgentRun {
   func searchMemory(_ argument: String) async throws {
     guard scope.linked, let memory = model.knowledge?.memory else { throw AgentFailure.restricted }
     let snapshot = try await memory.read(scope.project)
+    memoryRevision = snapshot.revision
     try check()
+    if let conflict = model.conflictAnswer(snapshot, for: turn.query) {
+      references = conflict.sources
+      sections.append(conflict.text)
+      return
+    }
     let compare = turn.query.comparesMemoryWithSources
     if compare { sections.append("**Текущие записи в памяти проекта**") }
     var found = [String]()
@@ -285,7 +291,7 @@ extension AgentRun {
         }
         return "[\(index)]"
       }.joined(separator: " ")
-      let text = ([fact.text] + fact.qualifications).map(Self.literal).joined(separator: " · ")
+      let text = ([fact.text] + fact.qualifications + fact.participants).map(Self.literal).joined(separator: " · ")
       let manual = fact.manual ? " · вручную" : ""
       let caveat = fact.kind == .completionClaim ? " (статус задачи не проверен)" : ""
       found.append("- **\(fact.kind.label)\(manual)** · \(text)\(caveat) \(citations)")

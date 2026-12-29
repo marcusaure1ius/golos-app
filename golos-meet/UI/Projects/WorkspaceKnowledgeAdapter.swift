@@ -147,6 +147,7 @@ extension DocumentLibrary {
             generation: WorkspaceQuestionAdapter.production(search: search),
             agent: WorkspaceQuestionAdapter.agent(store: ProjectLibrary.shared.store),
             memory: WorkspaceMemory(prepare: { try await adapter.prepareNote($0, source: $1) },
+                                    currentRevision: { try await adapter.store.memoryPanelStamp() },
                                     read: { try await adapter.overview($0) }),
             folderText: { try await WorkspaceKnowledgeAdapter.folderText($0, excluding: history) },
             enqueue: { project, files in

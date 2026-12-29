@@ -201,9 +201,15 @@ struct ProjectMemoryPanel: View {
                 Text(e.statement.text).font(.system(size:14)).textSelection(.enabled)
                 if let range = e.statement.deadline { Text(deadline(range)).font(.system(size:13,weight:.semibold)) }
                 conditions(e.statement)
-                dates(e)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Версия " + String(row.entry.sequence))
+                    dates(e)
+                }.font(.system(size: 12.5)).foregroundStyle(p.ink.opacity(0.76))
+                if let people = e.participants, !people.isEmpty {
+                    Text("Участники · " + people.joined(separator: ", ")).font(.system(size: 13))
+                }
                 if e.statement.kind == .completionClaim { Text("Заявление о выполнении. Статус задачи в других сервисах не проверялся.").font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72)) }
-                if let head = row.head, !head.conflictingEventIDs.isEmpty { Text("Есть противоречивые сведения: \(head.conflictingEventIDs.count). Откройте зависимости и историю.").font(.system(size:12)).foregroundStyle(p.danger) }
+                if let head = row.head, !head.conflictingEventIDs.isEmpty { Text("Какая версия актуальна? Сравни записи в разделе «Источники».").font(.system(size:12)).foregroundStyle(p.danger) }
                 if row.needsSourceCheck {
                     Text("Не удалось подтвердить запись по её источникам. Голос не использует её в ответах.")
                         .font(.system(size: 12)).foregroundStyle(p.danger)
@@ -447,8 +453,8 @@ struct ProjectMemoryPanel: View {
 }
 
 extension MemoryFactKind {
-    static var panelKinds: [Self] { [.decision,.agreement,.deadline,.openQuestion,.completionClaim] }
-    var panelTitle: String { switch self { case .decision:"Решения"; case .agreement:"Договорённости"; case .deadline:"Сроки и изменения"; case .openQuestion:"Открытые вопросы"; case .completionClaim:"Заявления о выполнении" } }
+    static var panelKinds: [Self] { [.decision,.agreement,.promise,.risk,.deadline,.openQuestion,.completionClaim] }
+    var panelTitle: String { switch self { case .decision:"Решения"; case .promise:"Обещания"; case .risk:"Риски"; case .agreement:"Договорённости"; case .deadline:"Сроки и изменения"; case .openQuestion:"Открытые вопросы"; case .completionClaim:"Заявления о выполнении" } }
 }
 extension MemoryQueueState {
     var panelTitle: String {

@@ -16,6 +16,7 @@ actor MeetingEmbeddingSnapshotReader {
     nonisolated struct Located: Sendable {
         let snapshot: EmbeddingSourceSnapshot
         let lines: [ExtractedTextBlock]
+        let participants: [String?]
         let lineIndices: [Int]
         func line(for chunk: KnowledgeChunk) -> Int? {
             guard lineIndices.indices.contains(chunk.ordinal),
@@ -67,9 +68,14 @@ actor MeetingEmbeddingSnapshotReader {
             throw EmbeddingIndexError.invalidTranscript
         }
         let key = EmbeddingSourceKey(kind: .meeting, externalID: meetingID)
+        var participants: [String?] = []
         let blocks = transcript.segments.compactMap { segment -> ExtractedTextBlock? in
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
+            let name = segment.speaker?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let name, !name.isEmpty, name.count <= 80, name.rangeOfCharacter(from: .controlCharacters) == nil {
+                participants.append(Speaker(rawValue: name)?.displayName ?? name)
+            } else { participants.append(nil) }
             return .init(text: text, location: .init(startSeconds: segment.start, endSeconds: segment.end))
         }
         let document = ExtractedDocument(title: meetingID, contentHash: revision, blocks: blocks)
@@ -77,7 +83,7 @@ actor MeetingEmbeddingSnapshotReader {
         let chunks = KnowledgeChunker.chunks(from: document, sourceID: key.chunkSourceID) { origins.append($0) }
         guard !chunks.isEmpty else { throw EmbeddingIndexError.invalidTranscript }
         return Located(snapshot: .init(key: key, revision: revision, chunks: chunks),
-                       lines: blocks, lineIndices: origins)
+                       lines: blocks, participants: participants, lineIndices: origins)
     }
 
     /// Observe the catalog instance before reading the file. Fingerprints alone
@@ -108,5 +114,18 @@ actor MeetingEmbeddingSnapshotReader {
     }
 
     private struct IndexTranscript: Decodable { let meetingId: String; let segments: [IndexSegment] }
-    private struct IndexSegment: Decodable { let start: Double; let end: Double; let text: String }
+    private struct IndexSegment: Decodable {
+        let start: Double
+        let end: Double
+        let text: String
+        let speaker: String?
+        private enum Keys: CodingKey { case start, end, text, speaker }
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            start = try container.decode(Double.self, forKey: .start)
+            end = try container.decode(Double.self, forKey: .end)
+            text = try container.decode(String.self, forKey: .text)
+            speaker = try? container.decode(String.self, forKey: .speaker)
+        }
+    }
 }

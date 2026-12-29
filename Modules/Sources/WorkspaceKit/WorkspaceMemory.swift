@@ -5,13 +5,15 @@ import CryptoKit
 /// claim. These values are local only. They cannot become generation inputs.
 public struct WorkspaceMemory: Sendable {
   public enum Kind: String, Sendable, CaseIterable, Hashable {
-    case decision, agreement, deadline, openQuestion, completionClaim
+    case decision, agreement, deadline, openQuestion, completionClaim, promise, risk
 
     var label: String {
       switch self {
       case .decision: "Решение"
       case .agreement: "Договорённость"
       case .deadline: "Срок"
+      case .promise: "Обещание"
+      case .risk: "Риск"
       case .openQuestion: "Открытый вопрос"
       case .completionClaim: "Сообщение о выполнении"
       }
@@ -23,9 +25,16 @@ public struct WorkspaceMemory: Sendable {
     public let text: String
     public let sources: [WorkspaceMatch]
     public let manual: Bool
+    public let participants: [String]
+    public let version: Int64?
+    public let recordedAt: Date?
     public let qualifications: [String]
     public init(kind: Kind, text: String, sources: [WorkspaceMatch], manual: Bool,
-                qualifications: [String] = []) {
+                qualifications: [String] = [], participants: [String] = [], version: Int64? = nil,
+                recordedAt: Date? = nil) {
+      self.participants = participants
+      self.version = version
+      self.recordedAt = recordedAt
       self.kind = kind
       self.text = text
       self.sources = sources
@@ -56,13 +65,32 @@ public struct WorkspaceMemory: Sendable {
 
   public struct Snapshot: Sendable {
     public let current: [Fact]
+    public let conflicts: [Conflict]
+    public let revision: String?
     public let omitted: Bool
     public let limited: Bool
     public let withdrawn: Set<WithdrawnSource>
     public init(current: [Fact], omitted: Bool = false, limited: Bool = false,
-                withdrawn: Set<WithdrawnSource> = []) {
+                withdrawn: Set<WithdrawnSource> = [], conflicts: [Conflict] = [], revision: String? = nil) {
+      self.revision = revision
       self.withdrawn = withdrawn
-      self.current = current
+      var pairs = conflicts
+      var contested = Set<Int>()
+      // Also compare independent manual notes, which intentionally never
+      // share a database slot. Ownership is checked again before rendering.
+      let indices = current.indices.prefix(50)
+      for i in indices where [.decision, .agreement, .promise].contains(current[i].kind) {
+        for j in indices where i < j && current[i].kind == current[j].kind &&
+            current[i].qualifications == current[j].qualifications &&
+            Set(current[i].sources.compactMap(\.ownerID)) == Set(current[j].sources.compactMap(\.ownerID)) {
+          if WorkspaceMemory.inconsistent(current[i].text, current[j].text) {
+            pairs.append(.init(current[i], current[j]))
+            contested.formUnion([i,j])
+          }
+        }
+      }
+      self.conflicts = pairs
+      self.current = current.indices.compactMap { contested.contains($0) ? nil : current[$0] }
       self.omitted = omitted
       self.limited = limited
     }
@@ -97,8 +125,11 @@ public struct WorkspaceMemory: Sendable {
 
   public typealias Prepare = @Sendable (UUID, Source) async throws -> Preview
   let prepare: Prepare?
+  let currentRevision: (@Sendable () async throws -> String)?
   let read: @Sendable (UUID) async throws -> Snapshot
-  public init(prepare: Prepare? = nil, read: @escaping @Sendable (UUID) async throws -> Snapshot) {
+  public init(prepare: Prepare? = nil,
+              currentRevision: (@Sendable () async throws -> String)? = nil, read: @escaping @Sendable (UUID) async throws -> Snapshot) {
+    self.currentRevision = currentRevision
     self.prepare = prepare
     self.read = read
   }
@@ -118,14 +149,14 @@ extension LocalQuestion {
       "о чем договорились по проекту", "что решили по проекту", "что мы решили по проекту",
       "что известно о проекте", "что ты знаешь о проекте", "обзор проекта", "сводка по проекту",
       "обзор по проекту", "контекст проекта", "решения по проекту", "решения проекта",
-      "открытые вопросы проекта", "договоренности по проекту", "сроки по проекту", "сроки проекта"
+      "риски проекта", "риски по проекту", "обещания по проекту", "обещания проекта", "открытые вопросы проекта", "договоренности по проекту", "сроки по проекту", "сроки проекта"
     ])
   }
 
   private static let memoryGrammar = Set(words("""
     проект проекту проекта память памяти обзор сводка контекст хранится сохранено сохранили внесено
     знаешь известно запомнил решения решили договорились договоренности сроки дата числа
-    дедлайн даты когда открытые вопросы вопрос осталось остались выполнено выполнили выполнении завершено
+    риски риск обещания обещали обещал дедлайн даты когда открытые вопросы вопрос осталось остались выполнено выполнили выполнении завершено
     актуальные записано говорят нам него сейчас данным нашей нового последняя
     """).map(root))
 
@@ -161,9 +192,13 @@ extension LocalQuestion {
     let questions = Self.has(normalized, ["вопрос", "не решено"])
     let completion = Self.has(normalized, ["выполн", "заверш", "сделано"])
     let decision = decisions && (!date || Self.has(normalized, ["решения и", "договоренности и"]))
-    if date || questions || completion || decision {
+    let risk = Self.has(normalized, ["риск"])
+    let promise = Self.has(normalized, ["обещан", "обещал"])
+    if date || questions || completion || decision || risk || promise {
       switch fact.kind {
       case .decision, .agreement: guard decision else { return false }
+      case .risk: guard risk else { return false }
+      case .promise: guard promise else { return false }
       case .openQuestion: guard questions else { return false }
       case .deadline: guard date else { return false }
       case .completionClaim: guard completion else { return false }
@@ -192,9 +227,10 @@ extension Model {
     try Task.checkCancellation()
     guard uid == id, linked else { throw LocalReadError.sourceUnavailable }
     withdrawn = snapshot.withdrawn
+    if let conflict = conflictAnswer(snapshot, for: turn.query) { return conflict }
     var sources = [Attachment]()
     var lines = [(String, [String])]()
-    var omitted = snapshot.omitted
+    var omitted = snapshot.omitted || !snapshot.conflicts.isEmpty
     var limited = snapshot.limited
     let limit = turn.query.short ? 2 : 6
     for item in snapshot.current where turn.query.wantsFact(item) {
@@ -212,7 +248,7 @@ extension Model {
         if let i = sources.firstIndex(of: link) { indices.append(String(i + 1)) }
       }
       let label = item.kind.label + (item.manual ? " · вручную" : "")
-      let fields = [item.text] + item.qualifications
+      let fields = [item.text] + item.qualifications + item.participants
       var claim = fields.map(Self.memoryText).joined(separator: " · ")
       if item.kind == .completionClaim { claim += " (статус задачи не проверен)" }
       lines.append(("- **\(label)** — \(claim)", indices))

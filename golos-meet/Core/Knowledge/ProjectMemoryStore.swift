@@ -62,7 +62,8 @@ extension ProjectStore {
         try memoryTransaction { db in try MemorySQL.validate(lease, db: db) }
     }
 
-    func publishMemory(_ drafts: [MemoryDraft], lease: MemoryLease, extractedAt: Date, updateGuard: MemoryUpdateGuard? = nil) throws -> MemoryPublication {
+    func publishMemory(_ drafts: [MemoryDraft], lease: MemoryLease, extractedAt: Date, updateGuard: MemoryUpdateGuard? = nil,
+                       participants: [String: String] = [:]) throws -> MemoryPublication {
         guard !drafts.isEmpty, drafts.count <= 32, extractedAt.timeIntervalSince1970.isFinite,
               lease.origin != .manual || drafts.count == 1 else { throw ProjectMemoryError.invalid }
         return try memoryTransaction(validating: updateGuard?.hits ?? []) { db in
@@ -123,12 +124,18 @@ extension ProjectStore {
                 let event = MemoryEvent(id: UUID(), projectID: lease.projectID, origin: lease.origin, action: draft.action,
                     statement: draft.statement, evidenceChunkIDs: draft.evidenceChunkIDs.sorted(),
                     parentEventIDs: lease.parents.map(\.id), sources: lease.sources,
-                    ownerProjectIDs: lease.ownerProjectIDs, decisionDate: draft.decisionDate, extractedAt: extractedAt)
+                    ownerProjectIDs: lease.ownerProjectIDs, decisionDate: draft.decisionDate, extractedAt: extractedAt,
+                    participants: Array(Set(draft.evidenceChunkIDs.compactMap { participants[$0] })).sorted())
                 try db.execute("INSERT INTO memory_events(id, project_id, slot, body) VALUES (?, ?, ?, ?)",
                     bindings: [event.id.uuidString, lease.projectID.uuidString, slot, try MemoryEncoding.encode(event)])
                 for parent in lease.parents { try MemorySQL.link(event.id, parent.id, .derivedFrom, db: db) }
                 for link in supersessions { try MemorySQL.link(event.id, link.targetID, link.kind, db: db) }
-                if draft.action == .assertion {
+                // An extractor upgrade may pick a different subject. Keep
+                // the history, but never let an automatic use of the same
+                // reviewed evidence replace a manual correction/retraction.
+                let retiredQuote = try lease.origin == .model && MemorySQL.reviewedEvidence(
+                    project: lease.projectID, chunkIDs: draft.evidenceChunkIDs, db: db)
+                if draft.action == .assertion && !retiredQuote {
                     for row in active {
                         let old = try MemoryEncoding.decode(MemoryEvent.self, row[0])
                         try MemorySQL.link(event.id, old.id, MemoryEncoding.relation(event.statement, old.statement), db: db)
@@ -137,7 +144,7 @@ extension ProjectStore {
                 let manualHead = try db.rows("SELECT manual FROM memory_head_versions WHERE project_id=? AND slot=? ORDER BY sequence DESC LIMIT 1", bindings: [lease.projectID.uuidString, slot]).first?.first == "1"
                 // Automatic publications append evidence but never replace a
                 // selected manual correction, including after restart/reindex.
-                if lease.origin == .manual || !manualHead {
+                if lease.origin == .manual || (!manualHead && !retiredQuote) {
                     try db.execute("INSERT INTO memory_head_versions(project_id, slot, event_id, manual) VALUES (?, ?, ?, ?)",
                         bindings: [lease.projectID.uuidString, slot, event.id.uuidString, lease.origin == .manual ? "1" : "0"])
                 }
@@ -148,6 +155,14 @@ extension ProjectStore {
             if let queue = updateGuard?.queue { try MemoryQueueSQL.finish(queue, selectedKey: lease.producerKey, outcome: "completed", ids: eventIDs, db: db) }
             try Task.checkCancellation()
             return .inserted(eventIDs)
+        }
+    }
+
+    func memoryEventSequence(_ id: UUID) throws -> Int64 {
+        try memoryTransaction { db in
+            guard let value = try db.rows("SELECT sequence FROM memory_events WHERE id=?", bindings: [id.uuidString]).first?.first,
+                  let number = Int64(value) else { throw ProjectMemoryError.missing }
+            return number
         }
     }
 
@@ -206,6 +221,17 @@ extension ProjectStore {
 
 /// No connection escapes these synchronous store transactions.
 nonisolated enum MemorySQL {
+    static func reviewedEvidence(project: UUID, chunkIDs: Set<String>, db: ProjectDatabase) throws -> Bool {
+        guard !chunkIDs.isEmpty else { return false }
+        let sql = """
+        SELECT 1 FROM memory_events e, json_each(e.body,'$.evidenceChunkIDs') c
+        WHERE e.project_id=? AND json_extract(e.body,'$.origin')='manual'
+          AND json_array_length(e.body,'$.parentEventIDs')>0
+          AND c.value IN (SELECT value FROM json_each(?)) LIMIT 1
+        """
+        return try !db.rows(sql, bindings: [project.uuidString, MemoryEncoding.encode(chunkIDs.sorted())]).isEmpty
+    }
+
     static func readStatus(_ events: [MemoryEvent], db: ProjectDatabase) throws -> [(state: MemoryEvidenceState, superseded: [UUID], conflicts: [UUID])] {
             try events.map { event in
                 let known = try event.ownerProjectIDs.allSatisfy { try project($0, db: db) != nil }

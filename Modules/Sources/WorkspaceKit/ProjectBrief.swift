@@ -36,6 +36,13 @@ struct ProjectBrief {
   var limited = false
   private var bytes = 0
 
+  mutating func include(_ conflict: LocalAnswer) {
+    guard refs.isEmpty, conflict.text.utf8.count + bytes + 2 < 11_000 else { limited = true; return }
+    refs = conflict.sources
+    bytes += conflict.text.utf8.count + 2
+    lines.append(conflict.text)
+  }
+
   mutating func row(_ label: String, _ body: String, _ links: [Attachment] = []) {
     var next = refs
     var suffix = ""
@@ -74,6 +81,12 @@ extension AgentRun {
     let needsMemory = whole || picked.contains { $0.agentSource != nil }
     let snapshot = try await (needsMemory && scope.linked ? model.knowledge?.memory : nil)?.read(scope.project)
     try check()
+    memoryRevision = snapshot?.revision
+    if let snapshot, let conflict = model.conflictAnswer(snapshot, for: turn.query, selected: scope.targets) {
+      // The conflict text already has stable, verified indices. Start with
+      // those references before adding the remaining context.
+      brief.include(conflict)
+    }
     if turn.selected {
       for target in picked {
         try await appendBriefItem(target, to: &brief, memory: snapshot, explicit: true)
@@ -94,7 +107,7 @@ extension AgentRun {
           for fact in snapshot.current {
             guard let links = model.verifiedLinks(for: fact) else { continue }
             guard count < (turn.query.short ? 1 : 3) else { brief.limited = true; break }
-            brief.row(fact.kind.label, ([fact.text] + fact.qualifications).joined(separator: " · "), links)
+            brief.row(fact.kind.label, fact.presentation, links)
             count += 1
           }
           if snapshot.omitted || snapshot.limited { brief.limited = true }
@@ -144,7 +157,7 @@ extension AgentRun {
       for fact in memory.current {
         guard let links = model.verifiedLinks(for: fact),
               links.allSatisfy({ $0.identity == link.identity }) else { continue }
-        brief.row(fact.kind.label, link.name + " — " + ([fact.text] + fact.qualifications).joined(separator: " · "), links)
+        brief.row(fact.kind.label, link.name + " — " + fact.presentation, links)
         return
       }
     }
