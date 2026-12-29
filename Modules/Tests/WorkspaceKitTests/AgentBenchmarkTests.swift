@@ -158,14 +158,18 @@ private struct TrialReport: Encodable {
       .filter { answer.localizedCaseInsensitiveContains($0) }.count
     let taskCodes = Set(answer.matches(of: #/\bT-\d+\b/#).map { String($0.0) })
     errors += taskCodes.subtracting(evidence).count
-    if answer.localizedCaseInsensitiveContains("лимит заявок равен") {
-      if !evidence.contains("doc@p2") || !answer.localizedCaseInsensitiveContains("лимит заявок равен 12.") {
-        errors += 1
-      }
+    // Check each assertion. A single correct sentence is not evidence
+    // for the next sentence, even if both point to the same paragraph.
+    let plain = answer.lowercased().replacingOccurrences(of: "**", with: "")
+    for match in plain.matches(of: #/лимит\s+заявок\s*(?:равен|составляет|—|:|=)\s*/#) {
+      let value = plain[match.range.upperBound...]
+      if !evidence.contains("doc@p2") || value.prefixMatch(of: #/12(?![\w]|[.,]\d|\s+\d)/#) == nil { errors += 1 }
     }
-    for task in f.m.work where answer.contains("**\(task.code)** ") &&
-        !answer.contains("**\(task.code)** \(task.name) · \(task.stage.rawValue)") {
-      errors += 1
+    for task in f.m.work {
+      let expected = "\(task.name) · \(task.stage.rawValue)"
+      for line in answer.components(separatedBy: "**\(task.code)** ").dropFirst() {
+        if !line.hasPrefix(expected) { errors += 1 }
+      }
     }
     return errors
   }
@@ -198,8 +202,8 @@ private struct TrialReport: Encodable {
     let actual = Set(message.citations.map { locator($0, f) })
     let matching = expected.intersection(actual)
     let exact = expected == actual && message.citations.count == expected.count && message.status == nil
-    let facts = sample.facts.allSatisfy { answer.localizedCaseInsensitiveContains($0) }
     let errors = unsupported(answer, evidence: actual, in: f)
+    let facts = errors == 0 && sample.facts.allSatisfy { answer.localizedCaseInsensitiveContains($0) }
     let clean = initial == f.m.work
     var commitments: Int?
     if sample.action == "compare" {
@@ -254,6 +258,20 @@ private struct TrialReport: Encodable {
     XCTAssertEqual(report.recall, 1)
     XCTAssertEqual(report.commitmentsCorrect, 5)
     XCTAssertEqual(report.actionsPassed, 4)
+  }
+
+  func testValidCitationCannotHideAdditionalContradictions() {
+    let f = AgentFixture()
+    let origin: Set<String> = ["doc@p2", "T-1"]
+    let good = "Лимит заявок равен 12. **T-1** Проверить данные · Готово"
+    XCTAssertEqual(TrialRunner.unsupported(good, evidence: origin, in: f), 0)
+    for claim in ["Лимит заявок равен 77.", "Лимит  заявок равен 120.", "Лимит заявок равен 12,5.",
+                  "Лимит заявок равен **77**.", "Лимит заявок составляет 47.", "Лимит заявок — 27.",
+                  "**T-1** Проверить данные · В работе", "**T-1** Согласовать релиз · Готово"] {
+      for text in [good + "\n" + claim, claim + "\n" + good] {
+        XCTAssertGreaterThan(TrialRunner.unsupported(text, evidence: origin, in: f), 0, claim)
+      }
+    }
   }
 
   func testRejectsUnsupportedClaims() {

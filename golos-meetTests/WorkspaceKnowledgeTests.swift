@@ -352,6 +352,14 @@ import WorkspaceKit
     }
 
     @Test func correctingOneDecisionDoesNotHideAnotherDecisionInTheSamePassage() async throws {
+        try await checkCorrection(legacy: false)
+    }
+
+    @Test func historicalCorrectionSurvivesReindexWithoutRewritingOldEvents() async throws {
+        try await checkCorrection(legacy: true)
+    }
+
+    private func checkCorrection(legacy: Bool) async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let f = try await Fixture(root: dir)
@@ -370,6 +378,22 @@ import WorkspaceKit
         let edit = try await history.beginCorrection(eventID: id, intentID: UUID())
         let amended = MemoryStatement(subject: budget.subject, kind: .decision, conditions: [:], text: "Бюджет на пилот равен 45.")
         _ = try await history.publish([draft(amended)], lease: edit)
+        // Build a frozen 1.1 fixture in this test's private temporary directory.
+        // Restore the original immutability trigger before testing any reads.
+        let file = dir.appending(path: "knowledge.sqlite")
+        var oldBodies = [[String]]()
+        if legacy {
+            let db = try ProjectDatabase(url: file)
+            let trigger = try #require(db.rows("SELECT sql FROM sqlite_master WHERE name='memory_events_no_update'").first?.first)
+            try db.transaction {
+                try db.execute("DROP TRIGGER memory_events_no_update")
+                try db.execute("UPDATE memory_events SET body=json_remove(body, '$.claimKey')")
+                try db.execute(trigger)
+            }
+            oldBodies = try db.rows("SELECT body FROM memory_events ORDER BY sequence")
+            #expect(oldBodies.count == 3)
+            #expect(oldBodies.allSatisfy { !$0[0].contains("claimKey") })
+        }
         let expected = Set([amended.text, delivery.text])
         #expect(Set(try await f.adapter.overview(f.a).current.map(\.text)) == expected)
         // A new producer may choose a different subject and punctuation.
@@ -382,6 +406,11 @@ import WorkspaceKit
         #expect(refreshed.conflicts.isEmpty)
         #expect(try await history.heads(projectID: f.a).heads.count == 2)
         #expect(try await history.history(projectID: f.a).entries.count == 5)
+        if legacy {
+            let db = try ProjectDatabase(url: file)
+            #expect(try db.rows("SELECT body FROM memory_events ORDER BY sequence LIMIT 3") == oldBodies)
+            #expect(throws: (any Error).self) { try db.execute("UPDATE memory_events SET body='{}'") }
+        }
     }
 
     @Test func manualRisksAndPromisesRemainScopedAndEditable() async throws {

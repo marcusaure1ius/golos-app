@@ -237,7 +237,9 @@ nonisolated enum MemorySQL {
               SELECT 1 FROM json_each(m.body,'$.parentEventIDs') parent
               JOIN memory_events p ON p.id=parent.value
               WHERE json_extract(p.body,'$.statement.text')=json_extract(e.body,'$.statement.text')
-                 OR json_extract(p.body,'$.claimKey')=json_extract(e.body,'$.claimKey')
+                 OR COALESCE(json_extract(p.body,'$.claimKey')=json_extract(e.body,'$.claimKey'),
+                             golos_same_claim(json_extract(p.body,'$.statement.text'),
+                                              json_extract(e.body,'$.statement.text')))
           ))
     ))
     """

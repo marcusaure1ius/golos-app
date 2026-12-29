@@ -88,6 +88,23 @@ nonisolated final class ProjectDatabase: @unchecked Sendable {
             if let db { sqlite3_close(db) }
             throw error
         }
+        // Old immutable memory entries predate claim keys. Supply a lazy
+        // comparison for mixed-version pairs instead of rewriting history.
+        let registered = sqlite3_create_function_v2(db, "golos_same_claim", 2,
+            SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY, nil, { context, count, values in
+                guard count == 2, let values, let left = sqlite3_value_text(values[0]),
+                      let right = sqlite3_value_text(values[1]) else {
+                    sqlite3_result_int(context, 0)
+                    return
+                }
+                let lhs = String(decoding: UnsafeBufferPointer(start: left, count: Int(sqlite3_value_bytes(values[0]))), as: UTF8.self)
+                let rhs = String(decoding: UnsafeBufferPointer(start: right, count: Int(sqlite3_value_bytes(values[1]))), as: UTF8.self)
+                sqlite3_result_int(context, MemoryEncoding.normalizedClaim(lhs) == MemoryEncoding.normalizedClaim(rhs) ? 1 : 0)
+            }, nil, nil, nil)
+        guard registered == SQLITE_OK else {
+            sqlite3_close(db)
+            throw ProjectStoreError.database("Memory comparison unavailable")
+        }
         handle = db
         #if DEBUG
         capturedLifecycleObserver?(.opened(connection, url))

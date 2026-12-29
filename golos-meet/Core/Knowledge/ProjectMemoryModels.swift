@@ -185,8 +185,10 @@ nonisolated enum MemoryEncoding {
     /// Preserve punctuation/case-insensitive identity if a newer extractor
     /// invents a different subject label for a previously withdrawn quote.
     static func claim(_ statement: MemoryStatement) -> String {
-        let tokens = statement.text.lowercased().split { $0.isWhitespace || $0.isPunctuation }
-        return hash(tokens.joined(separator: " "))
+        hash(normalizedClaim(statement.text))
+    }
+    static func normalizedClaim(_ text: String) -> String {
+        text.lowercased().split { $0.isWhitespace || $0.isPunctuation }.joined(separator: " ")
     }
     static func slot(_ statement: MemoryStatement) throws -> String {
         struct Identity: Encodable { let subject: String; let kind: MemoryFactKind; let conditions: [String: String] }
