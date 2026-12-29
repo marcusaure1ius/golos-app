@@ -495,14 +495,20 @@ struct Snapshot: Codable {
     needsRecovery = false
   }
 
-  private func inheritPreferences(from old: Model) {
+  private func inheritPreferences(from old: Model, preservingScope: Bool = false) {
     m.appearance = old.appearance
     m.showTasks = old.showTasks
-    m.scope = old.defaultScope
+    if !preservingScope { m.scope = old.defaultScope }
     m.length = old.length
     m.side = old.side
   }
-  func move(_ index: Int) {
+  func startProjectBrief(in project: Model) {
+    guard let index = projects.firstIndex(where: { $0 === project }) else { return }
+    move(index, preservingScope: true)
+    project.startProjectBrief()
+  }
+
+  func move(_ index: Int, preservingScope: Bool = false) {
     guard projects.indices.contains(index) else { return }
     let old = m
     old.material = nil
@@ -510,7 +516,7 @@ struct Snapshot: Codable {
     old.search = false
     active = index
     m.material = nil
-    if m !== old { inheritPreferences(from: old) }
+    if m !== old { inheritPreferences(from: old, preservingScope: preservingScope) }
     m.expanded = false
     m.inbox = false
     m.project = true

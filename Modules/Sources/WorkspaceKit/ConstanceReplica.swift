@@ -21,6 +21,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     var expected: ConstanceCard?
     var phase = Phase.queued
     var approvedAt = Date()
+    var receipt: UUID?
     var grantStamp: Data?
   }
 
@@ -29,6 +30,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   struct Review: Identifiable, Equatable, Sendable {
     let config: ConstanceConfig
     let id: Int
+    let code: String
     let local: ConstanceFields?
     let record: Record?
     let links: [Attachment]
@@ -51,6 +53,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
   var columns: [ConstanceColumn] = []
   var records = [Int:Record]()
   var ignored = Set<Int>()
+  var unassigned: [ConstanceCard]?
   var refreshed: Date?
   var queued: Int { records.values.filter { $0.intent != nil }.count }
 
@@ -73,7 +76,7 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
     else if record?.conflicted == true || peer != record?.base { reason = .conflict }
     else if current == nil { reason = .localRemoval }
     else { reason = .modified }
-    return .init(config: config, id: id, local: current, record: record, links: task?.links ?? [], peer: peer, reason: reason)
+    return .init(config: config, id: id, code: task?.code ?? "T-\(id)", local: current, record: record, links: task?.links ?? [], peer: peer, reason: reason)
   }
 
   func reviews(for work: [Work]) throws -> [Review] {
@@ -170,8 +173,22 @@ struct ConstanceReplica: Equatable, Codable, Sendable {
       next[id] = item
     }
 
+    // A second client may hold the original queued snapshot after a
+    // successful POST. If a new remote row lost its marker, neither retrying
+    // the POST nor guessing from its title is safe. Ask before associating it.
+    let anonymous = board.tasks.filter { !associated.contains($0.id) && $0.metadata.marker == nil }
+    unassigned = nil
+    if !anonymous.isEmpty {
+      for (id, row) in next {
+        guard let intent = row.intent, intent.expected == nil, intent.wanted != nil,
+              intent.receipt == nil, row.remote == nil else { continue }
+        next[id]?.intent?.phase = .creating
+        unassigned = anonymous
+      }
+    }
     var number = max(high, work.map(\.id).max() ?? 0, records.keys.max() ?? 0)
     for remote in board.tasks where !associated.contains(remote.id) {
+      if unassigned != nil && remote.metadata.marker == nil { continue }
       guard number < Int.max else { throw ConstanceProblem.invalid }
       number += 1
       let value = try remote.value(config.mapping)

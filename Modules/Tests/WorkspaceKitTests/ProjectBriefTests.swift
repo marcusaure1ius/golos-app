@@ -5,6 +5,31 @@ import XCTest
 /// Go through a real turn. The server-facing fixture contains a second owner's
 /// valid-looking evidence, deliberately using the same title and paragraph id.
 @MainActor final class ProjectBriefTests: XCTestCase {
+  func testInactiveProjectMenuKeepsItsAdvertisedMeetingAfterSelection() async throws {
+    let l = Library()
+    defer { l.pending?.cancel() }
+    let f = AgentFixture()
+    let active = Model.empty(name: "Первый")
+    active.scope = "Весь проект"
+    l.projects = [active, f.m]
+    l.active = 0
+    f.m.host = l
+    f.m.scope = "Только задачи"
+    f.m.scopeMeeting = f.m.meetings[1].id
+    f.m.scope = "Только встреча"
+    XCTAssertEqual(f.m.briefMenuTitle, "Сводка по встрече")
+    l.startProjectBrief(in: f.m)
+    let id = try XCTUnwrap(f.m.threads[f.m.current].messages.last?.id)
+    await f.m.answerTasks[id]?.value
+    XCTAssertTrue(l.m === f.m)
+    XCTAssertEqual(f.m.defaultScope, "Только задачи")
+    XCTAssertEqual(f.m.scopeMeeting, f.m.meetings[1].id)
+    XCTAssertEqual(f.m.scope, "Только встреча")
+    XCTAssertEqual(Set(f.message.citations.compactMap(\.meetingID)), [f.m.meetings[1].id])
+    XCTAssertFalse(f.message.citations.isEmpty)
+    XCTAssertTrue(f.message.citations.allSatisfy { $0.meetingID != nil })
+  }
+
   func testMenuBriefNeverWidensTheChosenScopeOrMutatesFollowingQuestions() async throws {
     let f = AgentFixture()
     f.m.scope = "Только задачи"

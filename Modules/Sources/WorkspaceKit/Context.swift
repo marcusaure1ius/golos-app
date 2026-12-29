@@ -98,11 +98,21 @@ extension Model {
   }
   func eraseTask(_ id: Int) {
     guard let idx = work.firstIndex(where: { $0.id == id }) else { return }
-    high = max(high, id)
-    open(.tasks)
-    close(.task)
-    cancelPart()
+    removeTaskData(id, at: idx)
+    finishTaskRemoval(at: idx)
+  }
+  func finishTaskRemoval(at idx: Int) {
+    if selected > idx { selected -= 1; return }
+    guard selected == idx else { return }
     selected = 0
+    cancelPart()
+    if tabs.contains(.task) {
+      if pane == .task { open(.tasks) }
+      close(.task)
+    }
+  }
+  func removeTaskData(_ id: Int, at idx: Int) {
+    high = max(high, id)
     work.remove(at: idx)
     let mine: (Attachment) -> Bool = { $0.taskID == id && ($0.ownerID == nil || $0.ownerID == self.uid) }
     for i in threads.indices { threads[i].attachments.removeAll(where: mine) }

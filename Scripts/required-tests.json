@@ -404,6 +404,10 @@
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testReceiptSurvivesMarkerRemovalBetweenCreateAndTheFirstRead",
+        "testSecondClientCannotReplayAnUnmarkedCreateOverAnEditedRemote",
+        "testPersistenceFailureDoesNotClearTheAPIKeyOrTheOpenEditor",
+        "testDisconnectRestoresKeyWhenFileRevisionHasChanged",
         "testRemoteRemovalCannotEraseLocalSubtasksAndDraftLinksWithoutSpecificConsent",
         "testChangedColumnsWrongProjectAndUntrustedInputCannotReachWrite",
         "testDeniedKeychainExpiryStalePreviewAndDisconnectDuringReadAreSafe",
@@ -441,6 +445,7 @@
         "testWithdrawnPassagesAndForeignMemoryCannotBeUsedEvenIfTheTextStillMatches"
       ],
       "WorkspaceKitTests.ProjectBriefTests": [
+        "testInactiveProjectMenuKeepsItsAdvertisedMeetingAfterSelection",
         "testMenuBriefNeverWidensTheChosenScopeOrMutatesFollowingQuestions",
         "testExplicitParagraphOutranksProjectFactsAndNeverRestoresWithdrawnText",
         "testLongContextIsBoundedAndCitationsComeFromCurrentUserSelection",

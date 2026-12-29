@@ -195,6 +195,110 @@ import XCTest
     }
   }
 
+  func testReceiptSurvivesMarkerRemovalBetweenCreateAndTheFirstRead() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    m.work.append(.init(id: 2, name: "Компас"))
+    try m.approveBoardChange(review(m, 2))
+    board.onWrite = { board.rows[1].description = "Комментарий с другого устройства" }
+    defer { board.onWrite = nil }
+    try await m.syncBoard(using: board)
+    try await m.syncBoard(using: board)
+    XCTAssertEqual(board.actions, ["create"])
+    XCTAssertEqual(m.work.map(\.id), [1, 2])
+    XCTAssertEqual(m.constance?.records[2]?.remoteID, board.rows[1].id)
+    XCTAssertEqual(try review(m, 2).reason, .conflict)
+  }
+
+  func testSecondClientCannotReplayAnUnmarkedCreateOverAnEditedRemote() async throws {
+    let board = TestBoard()
+    let a = try board.connected()
+    a.work.append(.init(id: 2, name: "Компас"))
+    try a.approveBoardChange(review(a, 2))
+    let saved = try JSONEncoder().encode(ProjectData(a))
+    let b = try JSONDecoder().decode(ProjectData.self, from: saved).restore()
+    try await a.syncBoard(using: board)
+    board.rows[1].description = "Внешняя правка"
+    for _ in 0..<2 {
+      await failure(.uncertain) { try await b.syncBoard(using: board) }
+    }
+    XCTAssertEqual(board.actions, ["create"])
+    XCTAssertEqual(board.rows.count, 2)
+    XCTAssertEqual(b.work.map(\.id), [1, 2])
+    XCTAssertEqual(try review(b, 2).reason, .unknown)
+    XCTAssertEqual(board.rows[1].description, "Внешняя правка")
+    let old = try XCTUnwrap(b.constance?.unassigned?.first)
+    let preview = try review(b, 2)
+    board.rows[1].title = "Другое имя"
+    await failure(.uncertain) { try await b.syncBoard(using: board) }
+    XCTAssertThrowsError(try b.linkBoardCard(old, to: preview))
+    let current = try XCTUnwrap(b.constance?.unassigned?.first)
+    try b.linkBoardCard(current, to: review(b, 2))
+    XCTAssertThrowsError(try b.linkBoardCard(current, to: preview))
+    let conflict = try review(b, 2)
+    XCTAssertEqual(conflict.reason, .conflict)
+    XCTAssertEqual(conflict.local?.title, "Компас")
+    XCTAssertEqual(conflict.peer?.title, "Другое имя")
+    try b.resolveBoardChange(conflict, keepingLocal: false)
+    try await b.syncBoard(using: board)
+    XCTAssertEqual(b.work.map(\.name), ["Смета", "Другое имя"])
+    XCTAssertEqual(board.actions, ["create"])
+  }
+
+  func testDisconnectRestoresKeyWhenFileRevisionHasChanged() throws {
+    let tmp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let board = TestBoard()
+    let host = Library(location: tmp.appending(path: "workspace.json"), knowledge: board.knowledge)
+    defer { host.pending?.cancel() }
+    let m = try board.connected()
+    host.projects = [m]
+    host.wire(m)
+    XCTAssertTrue(host.persist())
+    let stored = board.keys
+    XCTAssertEqual(stored.count, 1)
+    try Data("Одновременная правка".utf8).write(to: XCTUnwrap(host.url), options: .atomic)
+    XCTAssertTrue(m.canSync)
+    XCTAssertThrowsError(try m.disconnectBoard())
+    XCTAssertEqual(board.keys, stored)
+    XCTAssertTrue(host.blocked)
+    XCTAssertNotNil(m.constance)
+  }
+
+  func testPersistenceFailureDoesNotClearTheAPIKeyOrTheOpenEditor() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let board = TestBoard()
+    let host = Library(location: tmp.appending(path: "workspace.json"), knowledge: board.knowledge)
+    defer { host.pending?.cancel() }
+    let m = try board.connected()
+    host.projects = [m]
+    host.wire(m)
+    m.work.append(.init(id: 2, name: "Компас"))
+    board.rows.removeAll()
+    try await m.syncBoard(using: board)
+    m.open(.task)
+    m.selected = 1
+    m.draftPart = "Сверить вывод"
+    m.addingPart = true
+    m.links = [Attachment(m.work[0])]
+    let before = m.taskDraft
+    let stored = board.keys
+    let item = try review(m, 1)
+    let approval = try m.previewBoardRemoval(item)
+    let file = try XCTUnwrap(host.url)
+    try Data("Другая версия".utf8).write(to: file, options: .atomic)
+    XCTAssertThrowsError(try m.resolveBoardChange(item, keepingLocal: false, confirming: approval))
+    XCTAssertEqual(m.selected, 1)
+    XCTAssertTrue(m.addingPart)
+    XCTAssertEqual(m.draftPart, "Сверить вывод")
+    XCTAssertEqual(m.taskDraft.links, before.links)
+    XCTAssertEqual(m.work.map(\.id), [1, 2])
+    XCTAssertThrowsError(try m.disconnectBoard())
+    XCTAssertEqual(board.keys, stored)
+    XCTAssertNotNil(m.constance)
+  }
+
   func testRevertingLocalEditWhileSendingDoesNotAcceptPartOfTheRemoteEdit() async throws {
     let board = TestBoard()
     let m = try board.connected()

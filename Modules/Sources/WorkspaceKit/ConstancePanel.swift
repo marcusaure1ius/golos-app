@@ -232,7 +232,7 @@ struct ConstancePanel: View {
     VStack(alignment: .leading, spacing: 6) {
       Text((config.endpoint.url.host ?? "") + " · " + String(config.environment.id.uuidString.suffix(6))).fontWeight(.medium)
       if let date = replica.refreshed {
-        Text("Сверка " + date.formatted(date: .abbreviated, time: .shortened) + " · в очереди \(replica.queued)").foregroundStyle(UI.muted)
+        Text("Сверка " + date.formatted(date: .abbreviated, time: .shortened) + (replica.queued > 0 ? " · к отправке \(replica.queued)" : "")).foregroundStyle(UI.muted)
       }
       Text(replica.columns.compactMap { c in config.mapping.inbound[c.id].map { c.title + " → " + $0.rawValue } }
         .joined(separator: "  ·  ")).foregroundStyle(UI.muted)
@@ -286,7 +286,7 @@ struct ConstancePanel: View {
             HStack(spacing: 10) {
               VStack(alignment: .leading, spacing: 3) {
                 Text(row.local?.title ?? row.peer?.title ?? row.record?.intent?.wanted?.title ?? "Задача").lineLimit(1)
-                Text(row.reason.rawValue).font(.system(size: 12.5)).foregroundStyle(UI.muted)
+                Text(row.code + " · " + row.reason.rawValue).font(.system(size: 12.5)).foregroundStyle(UI.muted)
               }
               Spacer()
               Glyph("chevron.right", 13).foregroundStyle(UI.muted)
@@ -331,7 +331,7 @@ struct ConstanceReviewView: View {
     VStack(alignment: .leading, spacing: 12) {
       Rule()
       HStack {
-        Text(item.reason.rawValue).font(.system(size: 15, weight: .medium))
+        Text(item.code + " · " + item.reason.rawValue).font(.system(size: 15, weight: .medium))
         Spacer()
         Button("К списку", action: close).buttonStyle(Pill())
       }
@@ -339,13 +339,25 @@ struct ConstanceReviewView: View {
       value("Constance", item.peer)
       if queued {
         if item.record?.intent?.phase == .creating {
-          Text("Нет подтверждения. Нажми «Сверить» или оставь задачу на Mac. Если карточка появится позже, Голос узнает её по идентификатору.").foregroundStyle(UI.muted)
+          Text("Чтобы не создать дубль, Голос остановил отправку. Нажми «Сверить» или оставь задачу на Mac.").foregroundStyle(UI.muted)
+          if item.record?.intent?.receipt == nil, let cards = m.constance?.unassigned, !cards.isEmpty {
+            Text("На доске появились карточки без идентификатора Голоса. Выбери совпадение, чтобы сравнить правки. Связь сохранится только на этом Mac.").foregroundStyle(UI.muted)
+            ForEach(cards) { card in
+              if let fields = try? card.value(item.config.mapping) {
+                value("Constance · " + String(card.id.uuidString.prefix(8)), fields)
+                Button("Связать с этой карточкой") {
+                  do { try m.linkBoardCard(card, to: item); close() }
+                  catch { m.syncError = error.localizedDescription }
+                }.buttonStyle(Pill()).disabled(m.synchronizing)
+              }
+            }
+          }
           Button("Оставить на Mac") { resolve(true) }.buttonStyle(Pill())
         } else {
           Button("Снять с отправки") { resolve(false) }.buttonStyle(Pill())
         }
       } else if let removal {
-        Text("Удалить задачу «\(removal.task.name)» на этом Mac?").fontWeight(.semibold)
+        Text("Удалить задачу \(removal.task.code) «\(removal.task.name)» на этом Mac?").fontWeight(.semibold)
         Text("Подзадачи тоже будут удалены (\(removal.task.parts.count)). Из других задач и черновиков исчезнут ссылки на эту карточку (\(removal.affected)). Отменить удаление нельзя.")
           .foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
         HStack {

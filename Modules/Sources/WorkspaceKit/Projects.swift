@@ -78,8 +78,7 @@ struct ProjectRow: View {
                 p.browse(.preferences(.automations))
               }
               OptionRow("list.bullet", p.briefMenuTitle) {
-                library.move(index)
-                p.startProjectBrief()
+                library.startProjectBrief(in: p)
               }
             }
             OptionRow("pencil", "Переименовать проект") {

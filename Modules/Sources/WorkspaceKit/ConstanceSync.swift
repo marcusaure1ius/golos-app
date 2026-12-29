@@ -31,7 +31,7 @@ extension Model {
 
   private func saveBoard(_ operation: () throws -> Void) throws {
     guard canSync else { throw ConstanceProblem.changed }
-    let before = constance, cards = work, last = high, retired = priorBoards
+    let before = constance, cards = work, last = high, retired = priorBoards, inbox = host?.inboxSettings
     do {
       try operation()
       guard host?.persist() != false else { throw ConstanceProblem.saving }
@@ -40,6 +40,7 @@ extension Model {
       work = cards
       high = last
       priorBoards = retired
+      if let inbox { host?.inboxSettings = inbox }
       throw error
     }
   }
@@ -80,7 +81,10 @@ extension Model {
   }
 
   func disconnectBoard() throws {
-    guard var replica = constance, replica.config.project == uid else { throw ConstanceProblem.changed }
+    guard canSync, var replica = constance, replica.config.project == uid else { throw ConstanceProblem.changed }
+    guard let vault = knowledge?.constance else { throw ConstanceProblem.keychain }
+    let prior: Data?
+    do { prior = try vault.read(replica.config.account) } catch { throw ConstanceProblem.keychain }
     syncGeneration = UUID()
     try forgetConstanceKey(replica.config)
     replica.active = false
@@ -89,10 +93,15 @@ extension Model {
       // Revoke every ordinary pending approval on disconnect.
       if replica.records[id]?.intent?.phase != .creating { replica.records[id]?.intent = nil }
     }
-    try saveBoard {
-      priorBoards.removeAll { $0.config.account == replica.config.account }
-      priorBoards.append(replica)
-      constance = nil
+    do {
+      try saveBoard {
+        priorBoards.removeAll { $0.config.account == replica.config.account }
+        priorBoards.append(replica)
+        constance = nil
+      }
+    } catch {
+      do { try vault.write(prior, replica.config.account) } catch { throw ConstanceProblem.keychain }
+      throw error
     }
     syncError = nil
     syncMessage = nil
@@ -124,6 +133,29 @@ extension Model {
     try checkBoardGrant(grant, id: review.id)
     try replica.approve(review, work: work)
     replica.records[review.id]?.intent?.grantStamp = grant?.stamp
+    try saveBoard { constance = replica }
+  }
+
+  /// Match an ambiguous response locally, preserving both sides for review.
+  /// Compare both previews with the latest local snapshot before linking.
+  func linkBoardCard(_ card: ConstanceCard, to item: ConstanceReplica.Review) throws {
+    guard !synchronizing, var replica = constance, replica.config.project == uid,
+          try replica.review(item.id, work: work) == item,
+          var record = item.record, record.intent?.phase == .creating, record.intent?.receipt == nil,
+          record.remote == nil, replica.unassigned?.contains(card) == true,
+          !replica.records.values.contains(where: { $0.remoteID == card.id })
+    else { throw ConstanceProblem.changed }
+    let remote = try card.value(replica.config.mapping)
+    record.remoteID = card.id
+    record.remote = card
+    record.intent = nil
+    if remote == item.local {
+      record.conflicted = nil
+      record.base = remote
+    } else { record.conflicted = true }
+    replica.unassigned?.removeAll { $0.id == card.id }
+    replica.ignored.remove(item.id)
+    replica.records[item.id] = record
     try saveBoard { constance = replica }
   }
 
@@ -185,9 +217,11 @@ extension Model {
     } else {
       guard let removal, try previewBoardRemoval(item) == removal else { throw ConstanceProblem.changed }
       replica.records[item.id] = nil
-      let oldThreads = threads, oldLinks = links
-      do { try saveBoard { eraseTask(item.id); constance = replica } }
-      catch { threads = oldThreads; links = oldLinks; throw error }
+      guard let index = work.firstIndex(where: { $0.id == item.id }) else { throw ConstanceProblem.changed }
+      let oldThreads = threads, draft = taskDraft
+      do { try saveBoard { removeTaskData(item.id, at: index); constance = replica } }
+      catch { threads = oldThreads; taskDraft = draft; throw error }
+      finishTaskRemoval(at: index)
     }
   }
 
@@ -263,6 +297,15 @@ extension Model {
             guard let column = config.mapping.outbound[value.stage] else { throw ConstanceProblem.mapping }
             let created = try await api.create(value, column: column, marker: intent.id)
             guard created.metadata.marker == intent.id, created.columnId == column else { throw ConstanceProblem.uncertain }
+            // The description can change on another device before our GET.
+            // Persist the server ID while keeping the intent until verified.
+            var receipt = try current()
+            guard receipt.records[id]?.intent?.id == intent.id,
+                  !receipt.records.contains(where: { $0.key != id && $0.value.remoteID == created.id })
+            else { throw ConstanceProblem.uncertain }
+            receipt.records[id]?.remoteID = created.id
+            receipt.records[id]?.intent?.receipt = created.id
+            try saveBoard { constance = receipt }
           case (.editing, let peer?, let value?):
             let edited = try await api.edit(peer.id, value: value, marker: peer.metadata.marker)
             guard edited.id == peer.id else { throw ConstanceProblem.uncertain }
