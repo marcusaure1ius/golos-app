@@ -32,6 +32,13 @@ struct Attachment: Codable, Hashable {
     if let url { return .file(url) }
     return .sample(kind)
   }
+  /// Selection of an entire source admits any of its passages. A pinned
+  /// excerpt never grants access to adjacent paragraphs of the same file.
+  func includesPassage(_ source: Attachment) -> Bool {
+    identity == source.identity && (segmentKey == nil || segmentKey == source.segmentKey)
+      && (recordingDigest == nil || recordingDigest == source.recordingDigest)
+      && (localRevision == nil || localRevision == source.localRevision)
+  }
   var segmentKey: String?
   // Optional for compatibility with old chats. A timestamp alone is not
   // enough to bind a new manual note after the transcript was regenerated.

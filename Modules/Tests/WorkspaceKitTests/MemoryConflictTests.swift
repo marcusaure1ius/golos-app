@@ -20,7 +20,11 @@ import XCTest
       guard owner == id, sources.isSubset(of: allowed) else { throw AgentFailure.restricted }
       return .init(revision: "r2", owners: [.init(id: id, name: "Проект", policy: .ask)])
     }, route: { ModelRoute(model: "test") }, plan: { _,_,_ in throw AgentFailure.restricted })
-    f.m.knowledge = WorkspaceKnowledge(read: original.read, lookup: original.lookup, extract: original.extract,
+    f.m.knowledge = WorkspaceKnowledge(read: { owner, doc in
+      guard owner == id, pair.contains(doc) else { throw AgentFailure.restricted }
+      return [.init(id: "a", location: "Стр. 1", text: doc == pair[0] ? "Лимит заявок равен 12." : "Лимит заявок равен 23."),
+              .init(id: "b", location: "Стр. 2", text: "Приложение")]
+    }, lookup: original.lookup, extract: original.extract,
       generation: original.generation, agent: access, memory: WorkspaceMemory { _ in
         .init(current: facts)
       }, enqueue: original.enqueue)
@@ -31,6 +35,16 @@ import XCTest
       XCTAssertTrue(f.message.answer.contains("?"), f.message.answer)
       XCTAssertEqual(Set(f.message.citations.compactMap(\.document)), Set(pair))
     }
+    let otherParts = pair.map { Attachment($0, passage: .init(id: "b", location: "Стр. 2", text: "Приложение")) }
+    try await f.send("Обзор проекта", selected: otherParts, cloud: false)
+    XCTAssertNil(f.message.status)
+    XCTAssertTrue(f.message.answer.contains("Приложение"))
+    XCTAssertEqual(Set(f.message.citations.compactMap(\.document)), Set(pair))
+    XCTAssertFalse(f.message.answer.contains("Лимит заявок"), f.message.answer)
+    XCTAssertTrue(f.message.citations.allSatisfy { $0.segmentKey != "a" })
+    try await f.send("Обзор проекта", selected: pair.map { Attachment($0) }, cloud: false)
+    XCTAssertTrue(f.message.answer.contains("расхождение"))
+    XCTAssertEqual(Set(f.message.citations.compactMap(\.document)), Set(pair))
     f.m.availableDocuments = [peer]
     try await f.send("Покажи решения из памяти проекта", cloud: false)
     XCTAssertTrue(f.message.citations.isEmpty)

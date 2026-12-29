@@ -85,7 +85,10 @@ struct MeetingCommitment: Sendable {
     func stripDeadline() {
       for length in stride(from: min(4, original.count - i - 2), through: 1, by: -1) {
         let tail = tokens.suffix(length).joined(separator: " ")
-        guard let date = TaskDeadline.date(tail, now: line.date) else { continue }
+        // "релиз 2.1" and "бюджет 2.05" are not dates. An explicit
+        // preposition ("к 02.02") or full date remains unambiguous.
+        guard !TaskDeadline.bareDecimal(tail),
+              let date = TaskDeadline.date(tail, now: line.date) else { continue }
         due = TaskDeadline.string(date)
         original.removeLast(length)
         tokens.removeLast(length)

@@ -32,7 +32,7 @@ struct TaskDraft: Codable {
             let range = text.range(of: when, options: .regularExpression) else { return }
       let field = String(text[range]).trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
       // A bare version or decimal (e.g. 2.1) is not a deadline.
-      guard field.range(of: #"^\d{1,2}\.\d{1,2}$"#, options: .regularExpression) == nil else { return }
+      guard !TaskDeadline.bareDecimal(field) else { return }
       let spec = field
         .replacingOccurrences(of: #"(?i)^(срок|дедлайн)\s*[:—-]?\s+"#, with: "", options: .regularExpression)
       if let date = TaskDeadline.date(spec, now: now), !String(text[..<range.lowerBound]).clean.isEmpty {

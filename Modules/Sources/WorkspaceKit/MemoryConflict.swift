@@ -54,12 +54,12 @@ extension Model {
   /// Never present one side of an unresolved conflict as authoritative when
   /// only the other side has gone stale. Recompute on the next verified read.
   func conflictAnswer(_ snapshot: WorkspaceMemory.Snapshot, for query: LocalQuestion,
-                      selected: Set<Attachment.Identity> = []) -> LocalAnswer? {
+                      selected: [Attachment] = []) -> LocalAnswer? {
     var body = [String](), refs = [Attachment]()
     for pair in snapshot.conflicts {
       guard query.requestsBrief || query.wantsFact(pair.first) || query.wantsFact(pair.second) else { continue }
       guard let a = verifiedLinks(for: pair.first), let b = verifiedLinks(for: pair.second),
-            (a + b).allSatisfy({ selected.isEmpty || selected.contains($0.identity) }),
+            (a + b).allSatisfy({ ref in selected.isEmpty || selected.contains { $0.includesPassage(ref) } }),
             Set(refs + a + b).count <= 8 else { continue }
       func claim(_ fact: WorkspaceMemory.Fact, _ links: [Attachment]) -> String {
         var marks = ""

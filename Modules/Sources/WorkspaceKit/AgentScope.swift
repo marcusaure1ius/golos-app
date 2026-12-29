@@ -124,7 +124,7 @@ struct AgentScope {
           model.host?.membershipRevision == membership, model.host?.m === model || model.host == nil,
           model.position(of: turn.id)?.0 == model.current, model.responding == turn.id,
           model.canCite(turn.targets + links), links.allSatisfy({ ref in
-            (ref.ownerID == nil || ref.ownerID == project) && (targets.isEmpty || targets.contains(ref.identity))
+            (ref.ownerID == nil || ref.ownerID == project) && (targets.isEmpty || turn.targets.contains { $0.includesPassage(ref) })
           }) else { throw AgentFailure.stale }
   }
 }

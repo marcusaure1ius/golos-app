@@ -2,6 +2,31 @@ import XCTest
 @testable import WorkspaceKit
 
 @MainActor final class CommitmentRegressionTests: XCTestCase {
+  func testReleaseNumbersRemainSeparateFromEachOtherAndFromExplicitDeadlines() async throws {
+    let f = AgentFixture()
+    let moment = try XCTUnwrap(TaskDeadline.date("2028-01-10"))
+    f.m.meetings = [Minutes(name: "Версии", text: """
+    00:01 Оля — Подготовлю релиз 2.1.
+    00:02 Оля — Подготовлю релиз 2.2.
+    00:03 Оля — Обновлю схему 3.4 к 02.02.
+    00:04 Оля — Согласую бюджет 2.05.
+    """, date: moment)]
+    try await f.send(AgentFixture.compare, cloud: false)
+    let drafts = try XCTUnwrap(f.review?.edits.map(\.draft), f.message.answer)
+    XCTAssertEqual(Set(drafts.map(\.title)), ["Подготовить релиз 2.1", "Подготовить релиз 2.2",
+      "Обновить схему 3.4", "Согласовать бюджет 2.05"])
+    XCTAssertEqual(drafts.filter { $0.due != TaskDeadline.none }.map(\.title), ["Обновить схему 3.4"])
+    XCTAssertEqual(drafts.first(where: { $0.title == "Обновить схему 3.4" })?.due,
+                   TaskDeadline.string(try XCTUnwrap(TaskDeadline.date("2028-02-02"))))
+    let rows = try await f.m.analyzeProject()
+    let promises = rows.rows.compactMap { row -> String? in
+      guard case .missing(let title, _, _) = row.kind else { return nil }
+      return title
+    }
+    XCTAssertEqual(Set(promises), ["Подготовить релиз 2.1", "Подготовить релиз 2.2",
+      "Обновить схему 3.4", "Согласовать бюджет 2.05"])
+  }
+
   func testNegationHomonymsCompletedAndThirdMentionOfCancelledWork() async throws {
     let f = AgentFixture()
     f.m.meetings = [Minutes(name: "Решения", text: """

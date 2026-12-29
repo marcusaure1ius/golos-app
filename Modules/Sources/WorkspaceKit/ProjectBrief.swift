@@ -82,7 +82,7 @@ extension AgentRun {
     let snapshot = try await (needsMemory && scope.linked ? model.knowledge?.memory : nil)?.read(scope.project)
     try check()
     memoryRevision = snapshot?.revision
-    if let snapshot, let conflict = model.conflictAnswer(snapshot, for: turn.query, selected: scope.targets) {
+    if let snapshot, let conflict = model.conflictAnswer(snapshot, for: turn.query, selected: turn.targets) {
       // The conflict text already has stable, verified indices. Start with
       // those references before adding the remaining context.
       brief.include(conflict)
@@ -141,15 +141,26 @@ extension AgentRun {
       return
     }
     if let id = link.meetingID, let meeting = model.meetings.first(where: { $0.id == id }) {
-      guard let line = AgentLine.manual(meeting).first else { throw LocalReadError.noText }
+      let rows = AgentLine.manual(meeting)
+      guard let line = rows.first(where: { link.includesPassage($0.source) }) else {
+        if link.segmentKey != nil { throw AgentFailure.stale }
+        throw LocalReadError.noText
+      }
       manualTexts[id] = meeting.text
       brief.row("Встреча", meeting.name + " — " + line.quote, [line.source])
       return
     }
     if let doc = model.docs.first(where: { link.refers(to: $0) }) {
       var ref = Attachment(doc)
-      ref.segmentKey = "text#0"
-      let fragment = LocalAnswerEngine.paragraphs(doc.text).first ?? ""
+      let paragraphs = LocalAnswerEngine.paragraphs(doc.text)
+      if let key = link.segmentKey {
+        guard let index = paragraphs.indices.first(where: { "text#\($0)" == key }) else { throw AgentFailure.stale }
+        ref.segmentKey = key
+        brief.row("Документ", ref.name + " — " + paragraphs[index], [ref])
+        return
+      }
+      ref.segmentKey = paragraphs.isEmpty ? nil : "text#0"
+      let fragment = paragraphs.first ?? ""
       brief.row("Документ", ref.name + (fragment.isEmpty ? "" : " — " + fragment), [ref])
       return
     }
@@ -158,8 +169,7 @@ extension AgentRun {
       // correction can supersede that passage, never an inferred summary.
       for fact in memory.current where fact.manual {
         guard let links = model.verifiedLinks(for: fact),
-              links.allSatisfy({ $0.identity == link.identity &&
-                (link.segmentKey == nil || $0.segmentKey == link.segmentKey) }) else { continue }
+              links.allSatisfy({ link.includesPassage($0) }) else { continue }
         brief.row(fact.kind.label, link.name + " — " + fact.presentation, links)
         return
       }
@@ -186,8 +196,7 @@ extension AgentRun {
         try check()
         if let line = read.lines.first(where: { line in
           let source = Attachment(entry, line: line, revision: read.revision)
-          return (link.segmentKey == nil || link.segmentKey == source.segmentKey) &&
-            !withdrawn.contains { $0.covers(source) }
+          return link.includesPassage(source) && !withdrawn.contains { $0.covers(source) }
         }) {
           let ref = Attachment(entry, line: line, revision: read.revision)
           let part = AgentLine(text: line.text, date: entry.date, source: ref, speaker: line.speaker)

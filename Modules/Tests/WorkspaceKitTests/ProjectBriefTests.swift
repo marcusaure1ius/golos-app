@@ -118,6 +118,75 @@ import XCTest
     XCTAssertEqual(f.calls, 2)
   }
 
+  func testFollowUpCannotExpandAPinnedUtteranceToTheWholeTranscript() async throws {
+    let f = AgentFixture()
+    let pin = try XCTUnwrap(AgentLine.manual(f.m.meetings[1]).last?.source)
+    try await f.send("Найди «Обновлю баннер»", selected: [pin], cloud: false)
+    XCTAssertTrue(f.message.answer.contains("Обновлю баннер"), f.message.answer)
+    try await f.send("А кто проверит данные?", cloud: false)
+    XCTAssertEqual(f.message.selectedSources?.map(\.segmentKey), ["text#1"])
+    XCTAssertFalse(f.message.answer.contains("Проверю данные"))
+    XCTAssertFalse(f.message.answer.contains("Юля"))
+    XCTAssertFalse(f.message.citations.contains { $0.segmentKey == "text#0" })
+  }
+
+  func testPinnedChunksCannotAnswerFromADifferentPassageOfTheSameSource() async throws {
+    let f = AgentFixture()
+    let line = try XCTUnwrap(AgentLine.manual(f.m.meetings[1]).last?.source)
+    let doc = LocalDoc(url: URL(fileURLWithPath: "/test/регламент.md"),
+                       text: "Стоимость билета 3500 рублей.\nПлощадка открывается в восемь.",
+                       status: "В индексе", managed: true)
+    f.m.docs = [doc]
+    var part = Attachment(doc)
+    part.segmentKey = "text#1"
+    let page = Attachment(f.doc, passage: .init(id: "p3", location: "Стр. 3", text: "Приложение"))
+    for (source, forbidden) in [(line, "Проверю данные"), (part, "Стоимость билета"), (page, "Лимит заявок")] {
+      try await f.send("Найди «\(forbidden)»", selected: [source], cloud: false)
+      XCTAssertFalse(f.message.citations.contains { $0.segmentKey != source.segmentKey }, f.message.answer)
+      XCTAssertTrue(f.message.citations.isEmpty, f.message.answer)
+      XCTAssertFalse(f.message.answer.contains(forbidden), f.message.answer)
+      let run = try await f.run("Найди «\(forbidden)»", selected: [source])
+      if source.kind == .meeting { try await run.readTranscripts() } else { try await run.readDocuments() }
+      f.m.stopReply(run.turn.id)
+      XCTAssertTrue(run.references.isEmpty, run.sections.joined(separator: "\n"))
+    }
+    try await f.send("Найди «Площадка открывается»", selected: [part], cloud: false)
+    // Local search keeps an exact attachment on the user's message. The
+    // response must quote the selected text without duplicating the chip.
+    XCTAssertEqual(f.message.files, [part])
+    XCTAssertEqual(f.message.answer, "> Площадка открывается в восемь.")
+    XCTAssertTrue(f.message.citations.isEmpty)
+    let run = try await f.run("Найди «Площадка открывается»", selected: [part])
+    try await run.readDocuments()
+    XCTAssertEqual(run.references, [part])
+    XCTAssertTrue(run.sections.joined().contains("Площадка открывается в восемь."))
+  }
+
+  func testBriefHonorsOnlyThePinnedTranscriptLineAndLocalFileParagraph() async throws {
+    let f = AgentFixture()
+    let line = try XCTUnwrap(AgentLine.manual(f.m.meetings[1]).last?.source)
+    let doc = LocalDoc(url: URL(fileURLWithPath: "/test/сроки.md"),
+                       text: "Стоимость билета 3500 рублей.\nПлощадка открывается в восемь.",
+                       status: "В индексе", managed: true)
+    f.m.docs = [doc]
+    var part = Attachment(doc)
+    part.segmentKey = "text#1"
+    try await f.send("Дай сводку по проекту", selected: [line, part], cloud: false)
+    XCTAssertNil(f.message.status)
+    XCTAssertEqual(f.message.citations.map(\.segmentKey), ["text#1", "text#1"])
+    XCTAssertEqual(f.message.citations.first?.stamp, "03:09")
+    XCTAssertEqual(f.message.citations.last?.localRevision, doc.revision)
+    XCTAssertTrue(f.message.answer.contains("Обновлю баннер"))
+    XCTAssertTrue(f.message.answer.contains("Площадка открывается в восемь"))
+    XCTAssertFalse(f.message.answer.contains("Проверю данные"))
+    XCTAssertFalse(f.message.answer.contains("3500"))
+    part.segmentKey = "text#10"
+    try await f.send("Дай сводку по проекту", selected: [part], cloud: false)
+    XCTAssertTrue(f.message.citations.isEmpty)
+    XCTAssertFalse(f.message.answer.contains("3500"))
+    XCTAssertFalse(f.message.answer.contains("Площадка открывается"))
+  }
+
   func testExplicitParagraphOutranksProjectFactsAndNeverRestoresWithdrawnText() async throws {
     let f = AgentFixture()
     f.connect(corrected: true)

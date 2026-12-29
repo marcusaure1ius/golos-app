@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1] / "Modules"
 DEFECTS = [
     ("Library", "    url = location\n    #if UITEST", "    url = location ?? WorkspaceStorage.defaultFile\n    #if UITEST",
      "WorkspaceDurabilityTests.testImplicitWorkspaceNeverLoadsOrSavesAnyProfile"),
+    ("ProjectBrief", "rows.first(where: { link.includesPassage($0.source) })", "rows.first",
+     "ProjectBriefTests.testBriefHonorsOnlyThePinnedTranscriptLineAndLocalFileParagraph"),
     ("ProjectBrief", "next.count <= 12", "next.count <= 13",
      "ProjectBriefTests.testTwelveSourceBoundaryIsAtomicForACitationPairAndInitialConflict"),
     ("ConstanceMCP", '"create_task", args', '"create_task_bad", args',
@@ -39,6 +41,8 @@ DEFECTS = [
      "ConstanceSyncTests.testQuotedCardRequiresAllSourceOwnersOnPreviewAndAgainBeforeEveryWrite"),
     ("ConstanceReplica", "if let marker, let ack = byMarker[marker]", "if marker == nil, let marker, let ack = byMarker[marker]",
      "ConstanceSyncTests.testOfflineApprovalAndLostCreateSurviveDiskRestartExactlyOnce"),
+    ("MeetingComparison", "!TaskDeadline.bareDecimal(tail)", "true",
+     "CommitmentRegressionTests.testReleaseNumbersRemainSeparateFromEachOtherAndFromExplicitDeadlines"),
     ("MeetingComparison", "outcome == .proposed && !truncated", "outcome == .proposed",
      "CommitmentRegressionTests.testLastLineCanCancelAnEarlierCommitmentEvenBeyondTheReadingLimit"),
     ("InsightActions", "inboxSettings.snoozed?[id] = date", "inboxSettings.snoozed?[id] = nil",

@@ -159,9 +159,20 @@ extension Model {
     let candidates = (previous.citations.isEmpty ? previous.files : previous.citations)
       .filter { $0.ownerID == nil || $0.ownerID == uid }
     var seen = Set<Attachment.Identity>()
-    return Array(candidates.filter { ref in
+    return candidates.filter { ref in
       (ref.url == nil || docs.contains(where: { ref.refers(to: $0) })) && seen.insert(ref.identity).inserted
-    }.prefix(4))
+    }.prefix(4).map { ref in
+      // A citation points at the answer to the *previous* question. Keep
+      // the selected scope instead, including a genuinely pinned passage.
+      if let selected = (previous.selectedSources ?? previous.files).first(where: { $0.identity == ref.identity }) {
+        return selected
+      }
+      if let doc = ref.document { return Attachment(doc) }
+      if let id = ref.recordingID, let call = recordings.first(where: { $0.id == id }) { return Attachment(call) }
+      if let id = ref.meetingID, let call = meetings.first(where: { $0.id == id }) { return Attachment(call) }
+      if let file = docs.first(where: { ref.refers(to: $0) }) { return Attachment(file) }
+      return ref
+    }
   }
 
   func position(of id: UUID) -> (Int, Int)? {

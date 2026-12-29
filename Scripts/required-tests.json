@@ -425,6 +425,7 @@
         "testOneProjectSurvivesMultipleStoresRenameArchiveRestoreAndRestart"
       ],
       "WorkspaceKitTests.CommitmentRegressionTests": [
+        "testReleaseNumbersRemainSeparateFromEachOtherAndFromExplicitDeadlines",
         "testBrokenPunctuationRequiresReviewButAnIntactLongInstructionRetainsBothSpeakers",
         "testInflectedCancellationsAndCompletedPredicatesBlockInboxAndChat",
         "testDatedClosureMatchesTaskBeforeOrAfterPredicateAndPreservesOtherWork",
@@ -490,6 +491,9 @@
         "testWithdrawnPassagesAndForeignMemoryCannotBeUsedEvenIfTheTextStillMatches"
       ],
       "WorkspaceKitTests.ProjectBriefTests": [
+        "testFollowUpCannotExpandAPinnedUtteranceToTheWholeTranscript",
+        "testPinnedChunksCannotAnswerFromADifferentPassageOfTheSameSource",
+        "testBriefHonorsOnlyThePinnedTranscriptLineAndLocalFileParagraph",
         "testInactiveProjectMenuKeepsItsAdvertisedMeetingAfterSelection",
         "testMenuBriefNeverWidensTheChosenScopeOrMutatesFollowingQuestions",
         "testExplicitParagraphOutranksProjectFactsAndNeverRestoresWithdrawnText",

@@ -155,14 +155,17 @@ extension AgentRun {
       if let id = meeting.link.recordingID, let record = model.recordings.first(where: { $0.id == id }) {
         let snapshot = try await model.readTranscript(record)
         guard !snapshot.lines.isEmpty else { throw AgentFailure.stale }
-        if snapshot.lines.count > 3000 { truncated = true }
-        batch = snapshot.lines.prefix(3000).map { line in
+        let selected = meeting.link.segmentKey == nil ? snapshot.lines : snapshot.lines.filter {
+          meeting.link.includesPassage(Attachment(record, line: $0, revision: snapshot.revision))
+        }
+        if selected.count > 3000 { truncated = true }
+        batch = selected.prefix(3000).map { line in
           AgentLine(text: line.text, date: meeting.date,
                     source: Attachment(record, line: line, revision: snapshot.revision), speaker: line.speaker)
         }
       } else if let id = meeting.link.meetingID, let manual = model.meetings.first(where: { $0.id == id }) {
         manualTexts[id] = manual.text
-        let rows = AgentLine.manual(manual)
+        let rows = AgentLine.manual(manual).filter { meeting.link.includesPassage($0.source) }
         if rows.count > 3000 { truncated = true }
         batch = Array(rows.prefix(3000))
       } else { throw AgentFailure.stale }
@@ -211,7 +214,8 @@ extension AgentRun {
         }
       } else { throw AgentFailure.stale }
       guard model.canCite([ref]) else { throw AgentFailure.stale }
-      try await appendPassages(rows)
+      let passages = turn.selected ? rows.filter { row in refs.contains { $0.includesPassage(row.link) } } : rows
+      try await appendPassages(passages)
     }
   }
 

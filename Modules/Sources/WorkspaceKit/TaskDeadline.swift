@@ -38,6 +38,10 @@ enum TaskDeadline {
     text.replacingOccurrences(of: #"\b(\d{4})-(\d{2})-(\d{2})\b"#, with: "$3.$2.$1", options: .regularExpression)
   }
 
+  static func bareDecimal(_ value: String) -> Bool {
+    value.wholeMatch(of: #/\d{1,2}\.\d{1,2}/#) != nil
+  }
+
   static func date(_ input: String, now: Date = Date()) -> Date? {
     let normalized = localDates(in: LocalQuestion.normalize(input))
     if normalized.isEmpty || normalized == "без срока" { return nil }

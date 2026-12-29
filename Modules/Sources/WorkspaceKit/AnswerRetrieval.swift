@@ -13,7 +13,8 @@ extension LocalAnswerEngine {
         link.segmentKey = "text#\(index)"
         return Evidence(link: link, title: item.name, text: body, selected: selected)
       }
-      choices += rank(query, items: blocks, limit: selected || query.summary ? 4 : 2)
+      let passages = selected ? blocks.filter { row in targets.contains { $0.includesPassage(row.link) } } : blocks
+      choices += rank(query, items: passages, limit: selected || query.summary ? 4 : 2)
     }
     for doc in docs {
       if Task.isCancelled { break }
@@ -24,7 +25,8 @@ extension LocalAnswerEngine {
         link.segmentKey = "text#\(index)"
         return Evidence(link: link, title: doc.url.lastPathComponent, text: body, selected: selected)
       }
-      choices += rank(query, items: blocks, limit: selected || query.summary ? 4 : 2)
+      let passages = selected ? blocks.filter { row in targets.contains { $0.includesPassage(row.link) } } : blocks
+      choices += rank(query, items: passages, limit: selected || query.summary ? 4 : 2)
     }
     return choices
   }
@@ -65,7 +67,7 @@ extension Model {
         try Task.checkCancellation()
         do {
           let parts = try await evidence(from: source)
-          candidates.append(contentsOf: parts)
+          candidates.append(contentsOf: parts.filter { source.includesPassage($0.link) })
         } catch is CancellationError { throw CancellationError() }
         catch {
           let message = (error as? LocalizedError)?.errorDescription ?? "Не удалось прочитать источник."
