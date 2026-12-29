@@ -23,17 +23,24 @@ import Foundation
         let bay = try await store.createProject(name: "Берег")
         if seed == "workspace-agent" {
             try await store.setCloudPolicy(.askEveryTime, for: atlas.id)
-            let calls = [
-                ("Старт", "Юля проверит данные.", "Мария обновит баннер."),
-                ("Дизайн", "Алексей подготовит макет к пятнице.", "Возможно, Лиза отправит смету?"),
-                ("Релиз", "Задачу обновить баннер отменили.", "Юля согласует релиз.")
+            let calls: [(String, String, String, [ActionPoint])] = [
+                ("Старт", "Юля проверит данные.", "Мария обновит баннер.", [
+                    .init(id: UUID(), text: "Проверить данные", owner: "Юля"),
+                    .init(id: UUID(), text: "Обновить баннер", owner: "Мария")
+                ]),
+                ("Дизайн", "Алексей подготовит макет к пятнице.", "Возможно, Лиза отправит смету?", [
+                    .init(id: UUID(), text: "Подготовить макет", owner: "Алексей")
+                ]),
+                ("Релиз", "Задачу обновить баннер отменили.", "Юля согласует релиз.", [
+                    .init(id: UUID(), text: "Согласовать релиз", owner: "Юля")
+                ])
             ]
             for (index, call) in calls.enumerated() {
                 try await recording(store: store, id: "agent-flow-\(index)", project: atlas.id, title: call.0,
-                                    point: call.1, text: call.1, offset: Double(86_400 * (index + 1)), segments: [
+                                    text: call.1 + " " + call.2, offset: Double(86_400 * (index + 1)), segments: [
                                         .init(start: 31, end: 36, speaker: .participants, text: call.1),
                                         .init(start: 85, end: 89, speaker: .participants, text: call.2)
-                                    ])
+                                    ], actions: call.3)
             }
         }
         if seed == "workspace-long" {
@@ -68,8 +75,8 @@ import Foundation
     }
 
     private static func recording(store: ProjectStore, id: String, project: UUID, title: String,
-                                  point: String, text: String, offset: TimeInterval,
-                                  segments: [TranscriptSegment]? = nil) async throws {
+                                  point: String? = nil, text: String, offset: TimeInterval,
+                                  segments: [TranscriptSegment]? = nil, actions: [ActionPoint]? = nil) async throws {
         let dir = AppPaths.meetingDir(id)
         let manager = FileManager.default
         let start = Date(timeIntervalSince1970: 1_782_900_000 + offset)
@@ -95,7 +102,7 @@ import Foundation
         ])
         try JSONEncoder().encode(transcript).write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
         try MeetingInsights(meetingId: id, llmModel: "test", generatedAt: start, title: title,
-                            summary: text, actionPoints: [ActionPoint(id: UUID(), text: point, owner: "Мария")],
+                            summary: text, actionPoints: actions ?? point.map { [ActionPoint(id: UUID(), text: $0, owner: "Мария")] } ?? [],
                             schemaVersion: 1).write(to: dir.appendingPathComponent("insights.json"))
         try await store.assignMeeting(id, to: [project])
     }

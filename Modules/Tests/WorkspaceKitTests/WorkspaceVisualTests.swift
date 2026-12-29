@@ -13,14 +13,16 @@ struct WorkspaceVisualTests {
     case agentConsent, agentReview, agentSaved, agentStopped
     case agentBrief, boardConnect, boardConflict, boardDecision, boardTasks, suggestions, notificationOptions
     case rules, ruleHistory, ruleResult
+    case boardHeld, boardPending, inboxCompact, ruleCompact, ruleCompleted, ruleMissing
 
     var size: CGSize {
       switch self {
       case .boardDecision: CGSize(width: 672, height: 510)
+      case .boardHeld: CGSize(width: 680, height: 835)
       case .quick: CGSize(width: 366, height: 106)
       case .conversation: CGSize(width: 366, height: 650)
       case .board, .newTask, .narrow, .appearance, .agentConsent, .agentStopped,
-           .boardConnect, .rules, .notificationOptions: CGSize(width: 960, height: 635)
+           .boardConnect, .rules, .notificationOptions, .inboxCompact, .ruleCompact, .ruleMissing, .boardPending: CGSize(width: 960, height: 635)
       default: CGSize(width: 1360, height: 812)
       }
     }
@@ -76,7 +78,8 @@ struct WorkspaceVisualTests {
       agent.stepJSON = AgentFixture.comparisonPlan
       agent.route = ModelRoute(endpoint: try ModelEndpoint("http://127.0.0.1:8080/v1"), model: "local-model")
     }
-    if [.rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict, .boardDecision, .boardTasks].contains(scene) {
+    if [.boardHeld, .boardPending, .inboxCompact, .ruleCompact, .ruleCompleted, .ruleMissing,
+        .rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict, .boardDecision, .boardTasks].contains(scene) {
       let project = Model.empty(name: "Запуск сервиса")
       project.work = [.init(id: 1, name: "Обновить прототип", stage: .doing),
                       .init(id: 2, name: "Утвердить состав группы", stage: .done)]
@@ -112,6 +115,26 @@ struct WorkspaceVisualTests {
       #expect(model.replyMode == .local)
       #expect(fixture.message.citations.contains { $0.taskID != nil })
     case .notificationOptions: model.browse(.preferences(.notifications))
+    case .boardHeld, .boardPending:
+      model.work = []
+      try model.connectBoard(board.config(model), board: board.snapshot, key: "test-only")
+      model.work.append(.init(id: 2, name: "Договор с подрядчиком", who: "Юля", note: "Проверить срок", prefix: "T"))
+      let original = try #require(try model.constance?.review(2, work: model.work))
+      try model.approveBoardChange(original)
+      let cardID = try #require(UUID(uuidString: "091983ac-70ed-416a-808d-ecbf5db22e09"))
+      board.rows.append(.init(id: cardID, columnId: board.columns[0].id, title: "Договор для согласования",
+                              description: "Приложить новую версию", updatedAt: "2"))
+      try await model.syncBoard(using: board, sendApproved: false)
+      let held = try #require(try model.constance?.review(2, work: model.work))
+      #expect(held.record?.intent?.heldBeforePost == true)
+      if scene == .boardHeld { decision = held }
+      else {
+        model.work.append(.init(id: 3, name: "Проверить приложение", prefix: "T"))
+        try model.approveBoardChange(try #require(try model.constance?.review(3, work: model.work)))
+        #expect(model.constance?.activity.count == 2)
+        model.open(.tasks)
+        model.side = false
+      }
     case .boardConnect, .boardConflict, .boardDecision, .boardTasks:
       if scene != .boardConnect {
         model.work = []
@@ -126,10 +149,25 @@ struct WorkspaceVisualTests {
       }
       if scene == .boardTasks { model.open(.tasks) }
       else { model.openConstance() }
-    case .rules, .ruleHistory, .ruleResult, .suggestions:
+    case .inboxCompact:
+      let now = Date(timeIntervalSince1970: 1_797_800_000)
+      let title = "Условия запуска сервиса в нескольких подразделениях и лимиты на приём заявок"
+      model.meetings = [.init(name: title, text: "01:18 Юля — Решили: лимит заявок равен 21.", date: now)]
+      model.docs = [.init(url: URL(fileURLWithPath: "/virtual/Условия запуска сервиса.txt"),
+                          text: "Условия\nЛимит заявок равен 12.", status: "Готово")]
+      await model.refreshInsights(at: now, force: true)
+      #expect(model.insights?.rows.first?.evidence.count == 2)
+      model.side = false
+      model.open(.task)
+      model.inbox = true
+    case .rules, .ruleHistory, .ruleResult, .suggestions, .ruleCompact, .ruleCompleted, .ruleMissing:
       let now = Date(timeIntervalSince1970: 1_797_800_000)
       model.meetings = [.init(name: "Подготовка к запуску",
         text: "01:15 Лев — Подготовлю смету.\n01:32 Мария — Согласую протокол.", date: now)]
+      if scene == .ruleCompact {
+        model.meetings[0].name += " сервиса в нескольких подразделениях и проверка готовности к приёмке"
+        model.meetings[0].text += " по приёмке и согласованию условий запуска для всех подразделений."
+      }
       if scene == .suggestions {
         await model.refreshInsights(at: now, force: true)
         #expect(model.insights?.rows.count == 2)
@@ -142,7 +180,22 @@ struct WorkspaceVisualTests {
           try await model.runAutomationNow(.meeting, now: now)
           let run = try #require(model.automation.runs.first)
           #expect(run.report?.missing == 2)
-          model.selectedRun = scene == .ruleResult ? run.id : nil
+          model.selectedRun = scene == .ruleHistory ? nil : run.id
+          if [.ruleCompact, .ruleCompleted, .ruleMissing].contains(scene) {
+            model.runOrigin = model.uid
+          }
+          if scene == .ruleMissing { model.meetings = [] }
+          if scene == .ruleCompleted {
+            let offers = try await model.reviewRun(run.id)
+            let first = try #require(offers.first)
+            try await library.confirmInsight(first, runID: run.id)
+            try model.finishReview(run.id)
+            let receipts = model.automation.runs[0].receipts
+            model.automation.runs[0].receipts = receipts.map {
+              .init(choice: $0.choice, created: $0.created, approved: $0.approved, date: now.addingTimeInterval(90))
+            }
+            #expect(model.automation.runs[0].state == .done)
+          }
         }
       }
     case .agentConsent, .agentReview, .agentSaved, .agentStopped:
