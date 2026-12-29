@@ -42,6 +42,7 @@ jobs:
             -skip-testing:golos-meetTests/MeetingAssignmentRuntimeTests \
             -skip-testing:golos-meetTests/MeetingAssignmentTests" 2>&1 | tee "$RUNNER_TEMP/tests.log"
           python3 Scripts/verify-tests.py ci-host "$RUNNER_TEMP/tests.log"
+          grep -Fxq 'UI_MEMORY checked=50 themes=2 editorRestored=true' "$RUNNER_TEMP/tests.log"
       - name: Compile the UI scenarios
         run: |
           xcodebuild build-for-testing -scheme golos-meet -destination 'platform=macOS' \
@@ -64,5 +65,7 @@ jobs:
             .build/check-local.*/workspace/*.png
             .build/check-local.*/pills/*.png
             .build/check-local.*/compact/*.png
+            .build/memory.*/*.png
+            .build/memory.*/*manifest.json
           if-no-files-found: error
           retention-days: 14

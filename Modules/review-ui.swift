@@ -3,6 +3,7 @@
 import Foundation
 import CoreGraphics
 import ImageIO
+import CryptoKit
 
 struct Scenario {
     let id: String, label: String, width: Int, height: Int
@@ -192,6 +193,60 @@ func verifyComposer(_ folder: URL) throws {
     print("UI_COMPOSER checked=4 visibleLines=6")
 }
 
+// A host run produces these in addition to the package gallery. Keep this
+// list independent of the capture code. Check paired states within one run:
+// the dates in real memory entries make a moving cross-day baseline unsafe.
+func verifyMemory(_ root: URL) throws {
+    struct Record: Decodable {
+        let file: String
+        let sha256: String
+        let fake_calls: Int
+    }
+    let main = ["loading": 1200, "overview": 1200, "queue": 1200, "provenance": 1200,
+                "checked-source": 1200, "history": 1200, "manual-unchanged": 820,
+                "manual-editor": 820, "manual-return": 820, "manual-preview": 1400,
+                "manual-receipt": 900, "manual-date-preview": 920, "manual-replaced": 980,
+                "manual-retract": 920, "cancelled": 1200, "exact-context": 2400,
+                "owner-denied": 1200, "empty": 1200]
+    let jobs = ["partial-consent", "working", "network-error", "insufficient",
+                "cancelled-job", "waiting-index", "limited"]
+    var names = Set<String>()
+    for (manifest, width, sizes) in [
+        ("render-manifest.json", 540, main),
+        ("queue-render-manifest.json", 420, Dictionary(uniqueKeysWithValues: jobs.map { ($0, 1200) }))
+    ] {
+        let entries = try JSONDecoder().decode([Record].self, from: Data(contentsOf: root.appendingPathComponent(manifest)))
+        guard entries.count == sizes.count * 2 else { throw CheckError("Неполный список снимков в \(manifest)") }
+        for (id, height) in sizes.sorted(by: { $0.key < $1.key }) {
+            let scene = Scenario(id, id, width, height)
+            var light: Frame?
+            for theme in ["light", "dark"] {
+                let name = "\(id)-\(theme).png"
+                let file = root.appendingPathComponent(name)
+                guard names.insert(name).inserted, let record = entries.first(where: { $0.file == name }),
+                      (width == 540 ? record.fake_calls == 1 : (1...5).contains(record.fake_calls)) else {
+                    throw CheckError("Отсутствует \(name) или изменилось число обращений к тестовой модели")
+                }
+                let frame = try Frame(file, scene)
+                let digest = SHA256.hash(data: try Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined()
+                guard record.sha256 == digest else { throw CheckError("Изменился снимок \(name)") }
+                if let light {
+                    guard frame.changes(from: light).significant else { throw CheckError("Темы совпали в \(name)") }
+                } else { light = frame }
+                if id == "manual-return" || id == "manual-unchanged" {
+                    let editor = try Frame(root.appendingPathComponent("manual-editor-\(theme).png"), scene)
+                    let changed = frame.changes(from: editor).significant
+                    if id == "manual-return" && changed { throw CheckError("Возврат изменил видимый черновик в \(name)") }
+                    if id == "manual-unchanged" && !changed { throw CheckError("Не различаются исходный текст и правка в \(name)") }
+                }
+            }
+        }
+    }
+    let files = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".png") }
+    guard Set(files) == names else { throw CheckError("Набор снимков памяти не совпадает с заявленным") }
+    print("UI_MEMORY checked=\(names.count) themes=2 editorRestored=true")
+}
+
 func review(_ folder: URL, reference: URL?) throws {
     let manager = FileManager.default
     let compact = folder.appendingPathComponent("compact", isDirectory: true)
@@ -319,7 +374,11 @@ do {
     try verifyComparator()
     let args = CommandLine.arguments
     guard args.count == 2 || args.count == 3 else { throw CheckError("Укажи каталог прогона и при необходимости каталог эталонов.") }
-    try review(URL(fileURLWithPath: args[1]), reference: args.count == 3 ? URL(fileURLWithPath: args[2]) : nil)
+    if args.count == 3, args[1] == "--memory" {
+        try verifyMemory(URL(fileURLWithPath: args[2]))
+    } else {
+        try review(URL(fileURLWithPath: args[1]), reference: args.count == 3 ? URL(fileURLWithPath: args[2]) : nil)
+    }
 } catch {
     print("UI_REVIEW error — \(error)")
     exit(1)

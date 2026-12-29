@@ -31,7 +31,12 @@ build:
 	xcodebuild build -scheme golos-meet -destination 'platform=macOS' -derivedDataPath "$(DERIVED_DATA)" CODE_SIGNING_ALLOWED=NO
 
 test:
-	xcodebuild test $(XCODE_PACKAGE_FLAGS) -scheme golos-meet -destination 'platform=macOS' -derivedDataPath "$(DERIVED_DATA)" -only-testing:golos-meetTests -skip-testing:golos-meetTests/PipelineE2ETests CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual
+	@mkdir -p .build
+	@set -eu; output=$$(mktemp -d "$$PWD/.build/memory.XXXXXX"); \
+	  TEST_RUNNER_GOLOS_MEET_RENDER_MEMORY_PANEL="$$output" \
+	  xcodebuild test $(XCODE_PACKAGE_FLAGS) -scheme golos-meet -destination 'platform=macOS' -derivedDataPath "$(DERIVED_DATA)" -only-testing:golos-meetTests -skip-testing:golos-meetTests/PipelineE2ETests CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual; \
+	  xcrun swiftc -O Modules/review-ui.swift -o "$$output/review-ui"; \
+	  python3 Scripts/verify-memory-ui.py "$$output/review-ui" "$$output"
 
 check: test
 	bash Scripts/check-agent.sh --all

@@ -260,6 +260,8 @@ import Testing
         f.model.back(); f.model.dismissDetails(); try await f.settle()
         try capture("history",tab:"История")
         f.model.edit(event, retract: false)
+        #expect(f.model.editForm?.valid == false)
+        try capture("manual-unchanged", height: 820)
         f.model.editForm?.text = "Срок уточнён вручную"
         f.model.editForm?.earliest = f.base.day("2026-12-05")
         f.model.editForm?.latest = f.base.day("2026-12-05")
@@ -316,9 +318,17 @@ import Testing
         #expect(f.model.request != nil)
         try capture("exact-context",height:2400)
         f.model.cancelAction(); try await f.settle()
+        let shared = try await f.base.project("Совместная проверка", policy: .askEveryTime)
+        let local = try await f.base.project("Только на Mac", policy: .localOnly)
+        let restricted = try await f.base.document("Совместная приёмка 2026-12-11", owners: [shared, local])
+        await f.worker.changed(); await f.worker.waitUntilIdle()
+        try await f.open(shared)
+        #expect(try await f.job(restricted.uuidString).state == .denied)
+        #expect(f.model.request == nil)
+        try capture("owner-denied", tab: "Очередь")
         try await f.open(empty); try capture("empty")
         try JSONSerialization.data(withJSONObject:manifest,options:[.prettyPrinted,.sortedKeys]).write(to:root.appendingPathComponent("render-manifest.json"))
-        #expect(manifest.count == 32 && f.base.spy.calls == 1)
+        #expect(manifest.count == 36 && f.base.spy.calls == 1)
         await f.cleanup()
     }
 

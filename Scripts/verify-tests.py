@@ -38,7 +38,9 @@ def verified(profile, raw):
         missing = set(manifest["swiftRequired"]) - swift
         require(not missing, "Нет успешной проверки " + ", ".join(sorted(missing)))
         require(re.findall(r"(?m)^GOLOS_TEST_HOME_GUARD_OK exit=(-?\d+)$", log) == ["0"], "Нет подтверждения проверки изоляции.")
-        require(len(passed) >= 247 and len(swift) >= 128, "Сократился набор тестов модулей.")
+        # Independent floors also catch accidental deletions from the
+        # manifest. Extra tests in another suite cannot replace a missing name.
+        require(len(passed) >= 309 and len(swift) >= 129, "Сократился набор тестов модулей.")
         count = len(passed) + len(swift)
     else:
         require("** TEST SUCCEEDED **" in log, "Нет подтверждения завершения Xcode.")
@@ -81,7 +83,13 @@ def main():
     is_module = args.profile == "modules"
     target = ("testThreeMeetingsEditCancelPersistAndRepeat" if is_module
               else "memoryAnswerValidatesCurrentHeadsRevisionsAndOwnershipBeforeReturningEvidence")
-    for broken in ["✔ Test run with 1 test in 1 suite passed after 0.01 seconds.\n** TEST SUCCEEDED **",
+    controls = [
+        log.replace("WorkspaceKitTests.DocumentHighlightTests", "WorkspaceKitTests.UnrelatedTests"),
+        log.replace("aSingleCompleteInstallationIsUsedWithoutCopyingOrMixing", "differentPassingTest")
+    ] if is_module else [
+        log.replace("unchangedEditCannotCreateAnotherVersionOrManualPriority", "unrelatedCheck")
+    ]
+    for broken in controls + ["✔ Test run with 1 test in 1 suite passed after 0.01 seconds.\n** TEST SUCCEEDED **",
                    log.replace(target, "unexpectedReplacement"),
                    log + "\nerror: Exited with unexpected signal code 6\n",
                    log + "\n➜ Test newlyDisabled() skipped.\n** TEST SUCCEEDED **" if is_module else

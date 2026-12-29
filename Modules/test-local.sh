@@ -104,6 +104,7 @@ for folder in agent-chat documents memory pills; do
   count=$(find "$out/$folder" -name '*.png' -type f -size +0 -print | wc -l)
   [[ "$count" -gt 0 ]] || { echo "Нет рендеров в $folder" >&2; exit 1; }
 done
+python3 Scripts/verify-memory-ui.py "$out/review-ui" "$out/memory"
 if [[ "$mode" == models ]]; then
   grep -q 'Test packagedDictation.*passed' "$out/modules.log"
   grep -q 'Test whisperRecognisesBothSyntheticTracksLocally.*passed' "$out/tests.log"
