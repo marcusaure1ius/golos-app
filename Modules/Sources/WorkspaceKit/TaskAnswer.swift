@@ -77,7 +77,10 @@ struct TaskFilter {
     text.replacingOccurrences(of: "‑", with: "-").replacingOccurrences(of: "–", with: "-")
       .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" }).map(String.init).filter {
         let split = $0.split(separator: "-", omittingEmptySubsequences: false)
-        return split.count == 2 && ["ml","t","т"].contains(split[0]) && Int(split[1]) != nil
+        // IDs are matched as strings. Even an oversized number is an
+        // explicit restriction, never a request to use the attached card.
+        return split.count == 2 && ["ml","t","т"].contains(split[0]) && !split[1].isEmpty &&
+          split[1].allSatisfy { $0.isASCII && $0.isNumber }
       }.map { $0.replacingOccurrences(of: "т-", with: "t-") }
   }
 

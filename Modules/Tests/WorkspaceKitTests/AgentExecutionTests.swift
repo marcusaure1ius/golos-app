@@ -91,6 +91,8 @@ import XCTest
       ("Покажи те из открытых задач, которые связаны с последней встречей.", "open"),
       ("Что из задач с последней встречи уже удалось завершить?", "done"),
       ("Какие задачи с последней встречи ещё не успели выполнить?", "open"),
+      ("Покажи открытые задачи с самой новой встречи", "open"),
+      ("Какие завершённые задачи со свежей встречи?", "done"),
       ("Перечисли завершённые задачи, которые привязаны к последней встрече", "done")
     ] {
       let plan = AgentPlan.local(LocalQuestion(text))
@@ -102,8 +104,10 @@ import XCTest
       XCTAssertNil(AgentPlan.local(LocalQuestion(text)), text)
     }
     for text in ["Задачи с последней встречи у Антона", "Какие задачи проекта обсуждали на последней встрече?",
+                 "Мои задачи со свежей встречи", "Задачи с самой новой встречи за вчера",
                  "Покажи те из моих задач, которые связаны с последней встречей",
                  "Что из задач с последней встречи нужно закрыть?"] {
+      XCTAssertTrue(LocalQuestion(text).latestMeeting, "Встреча ошибочно стала предметом поиска")
       let input = AgentPlanInput(question: text, model: "synthetic",
                                  allowed: [.listMeetings, .readTranscript, .listTasks, .projectContext], attached: false)
       XCTAssertFalse(input.options.contains { $0.steps.contains { $0.tool == .listTasks } },

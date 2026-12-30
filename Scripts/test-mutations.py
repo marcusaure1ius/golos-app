@@ -97,9 +97,21 @@ DEFECTS = [
     ("ProjectAgent", 'filter.hasPrefix("не") || ', "",
      "AgentExecutionTests.testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards",
      "Утеряна связь с последней встречей"),
-    ("AgentPlanning", "if query.latestMeeting {", "if false {",
+    ("AgentPlanning", "if AgentScope.requestedMeetingCount(query) != nil {", "if false {",
      "AgentExecutionTests.testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards",
      "Планировщику разрешили показать все карточки вместо части"),
+    ("QuestionSources", "transcript || recent ||", "transcript ||",
+     "AgentExecutionTests.testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards",
+     "Встреча ошибочно стала предметом поиска"),
+    ("TaskAnswer", "split[1].allSatisfy { $0.isASCII && $0.isNumber }", "Int(split[1]) != nil",
+     "AgentFlowTests.testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
+     "Посторонний номер задачи не должен выбирать вложенную карточку"),
+    ("AgentScope", '"не завел", "не заведен"', '"не зав", "не заведен"',
+     "AgentFlowTests.testRecentMeetingTaskListsCannotProposeNewWork",
+     "Вопрос о статусе запустил создание поручений"),
+    ("AgentReading", "latest.contains { task.linked", "latest.prefix(1).contains { task.linked",
+     "AgentFlowTests.testRecentMeetingTaskListsCannotProposeNewWork",
+     "Нарушены границы выбранных встреч"),
     ("AgentChanges", "AgentScope.marksDone(turn.query) || ", "",
      "AgentFlowTests.testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
      "Для явного завершения задачи не создан черновик"),
@@ -239,7 +251,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 38 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 42 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"

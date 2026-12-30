@@ -18,6 +18,16 @@ import XCTest
                     "Отметь в тексте, что задача T-2 выполнена", "Отметь T-2 выполненной?"] {
       XCTAssertFalse(AgentScope.requestsUpdate(LocalQuestion(request)), request)
     }
+    // Explicit identifiers remain restrictive even if they don't fit
+    // in a machine integer. The attachment is not a fallback target.
+    for code in ["T-1", "T-99999999999999999999999", "Т‑99999999999999999999999"] {
+      let f = AgentFixture()
+      let before = f.m.work
+      f.stepJSON = #"{"plan":"list_tasks.all+update_task"}"#
+      try await f.send("Отметь задачу \(code) как выполненную.", selected: [Attachment(f.m.work[1])])
+      XCTAssertEqual(f.m.work, before)
+      XCTAssertNil(f.review, "Посторонний номер задачи не должен выбирать вложенную карточку")
+    }
   }
 
   func testReviewRequiresTheSameRecentMeetingWindow() async throws {
@@ -130,6 +140,41 @@ import XCTest
     let restored = Library(location: url)
     XCTAssertEqual(restored.m.work, before)
     XCTAssertEqual(restored.m.threads[0].draft, "Текст во втором окне")
+  }
+
+  func testRecentMeetingTaskListsCannotProposeNewWork() async throws {
+    let f = AgentFixture()
+    let meetings = f.m.meetings.map(Attachment.init)
+    f.m.work[0].links = [meetings[3]]  // finished
+    f.m.work[1].links = [meetings[2]]  // open, second most recent
+    f.m.work.append(Work(id: 3, name: "Старая задача", stage: .planned, prefix: "T"))
+    f.m.work[2].links = [meetings[1]]
+    let two = "Какие задачи с последних двух встреч ещё не завершены?"
+    let three = "Покажи открытые задачи по трём последним встречам"
+    for (question, count, ids) in [(two, 2, [2]), (three, 3, [2, 3])] {
+      let code = "list_meetings.\(count)+list_tasks.open"
+      let request = AgentPlanInput(question: question, model: "test", allowed: [
+        .listMeetings, .listTasks, .readTranscript, .compareTasks, .projectContext
+      ], attached: false)
+      XCTAssertEqual(request.options.map(\.code), [code], "Вопрос о статусе запустил создание поручений")
+      f.stepJSON = #"{"plan":"\#(code)"}"#
+      try await f.send(question)
+      XCTAssertNil(f.review)
+      XCTAssertEqual(f.message.citations.compactMap(\.taskID), ids, "Нарушены границы выбранных встреч")
+      let turn = Turn(id: UUID(), query: LocalQuestion(question), files: [], targets: [], scope: "Весь проект")
+      let local = try XCTUnwrap(f.m.localAgentAnswer(turn))
+      XCTAssertEqual(local.sources.compactMap(\.taskID), ids)
+      XCTAssertEqual(local.sources.filter { $0.kind == .meeting }.count, count)
+    }
+    f.stepJSON = #"{"plan":"list_meetings.2+read_transcript+list_tasks.all+compare_tasks"}"#
+    try await f.send(two)
+    XCTAssertEqual(f.message.status, .failed)
+    XCTAssertNil(f.review)
+    f.m.meetings[1].date = f.m.meetings[2].date
+    let turn = Turn(id: UUID(), query: LocalQuestion(two), files: [], targets: [], scope: "Весь проект")
+    let ambiguous = try XCTUnwrap(f.m.localAgentAnswer(turn))
+    XCTAssertTrue(ambiguous.sources.isEmpty)
+    XCTAssertTrue(ambiguous.text.contains("Несколько встреч"))
   }
 
   func testLinkedTasksAreNotExpandedToAllTasksByAPlanner() async throws {

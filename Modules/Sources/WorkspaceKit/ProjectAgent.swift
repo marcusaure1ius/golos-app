@@ -17,13 +17,17 @@ enum AgentTool: String, Codable, CaseIterable, Sendable {
 
 enum AgentPlan {
   enum Status { case open, completed, all }
-  case linkedTasksForLatestMeeting(Status)
+  case linkedTasksForLatestMeeting(Status, count: Int = 1)
+
+  var meetingCount: Int {
+    switch self { case .linkedTasksForLatestMeeting(_, let count): count }
+  }
 
   var taskStep: AgentStep {
     switch self {
-    case .linkedTasksForLatestMeeting(.all): .init(.listTasks, "all")
-    case .linkedTasksForLatestMeeting(.open): .init(.listTasks, "open")
-    case .linkedTasksForLatestMeeting(.completed): .init(.listTasks, "done")
+    case .linkedTasksForLatestMeeting(.all, _): .init(.listTasks, "all")
+    case .linkedTasksForLatestMeeting(.open, _): .init(.listTasks, "open")
+    case .linkedTasksForLatestMeeting(.completed, _): .init(.listTasks, "done")
     }
   }
 
@@ -35,20 +39,25 @@ enum AgentPlan {
     let pattern = #/
       ^(?:(?:покажи|найди|перечисли|какие|выведи)\s)?(?:(?:те\s|что\s)?из\s)?
       (?:(все|всех|открыты[ех]|(?:не)?(?:завершенны|закрыты|выполненны)[ех])\s)?
-      задачи?(?:,?\sкоторые)?\s(?:связаны\sс\sпоследней\sвстречей|привязаны\sк\sпоследней\sвстрече|
-      по\sпоследней\sвстрече|с\sпоследней\sвстречи)
+      задачи?(?:,?\sкоторые)?\s(?:
+      (?:связаны\sсо?|привязаны\sк|по|со?)\s(?:последней|самой\sновой|свежей)\sвстреч(?:ей|е|и)|
+      (?:связаны\sс|привязаны\sк|по|с)\s
+      ((?:последн(?:их|им|ими)\s(?:двух|двум|двумя|трех|трем|тремя|[23])|
+      (?:двух|двум|двумя|трех|трем|тремя|[23])\sпоследн(?:их|им|ими))\sвстреч(?:ам|ами)?))
       (?:\s(?:(?:еще|уже)\s)?(открыты|(?:не\s)?(?:закрыты|завершены|выполнены|
       закрыли|завершили|выполнили|(?:успели|удалось)\s(?:закрыть|завершить|выполнить))))?$
       /#
     guard let match = question.wholeMatch(of: pattern) else { return nil }
     let before = match.1
-    let after = match.2
+    let after = match.3
     guard before == nil || after == nil else { return nil }
+    let count = match.2 == nil ? 1 : AgentScope.requestedMeetingCount(query)
+    guard let count, match.2 == nil || count > 1 else { return nil }
     guard let filter = before ?? after, filter != "все", filter != "всех" else {
-      return .linkedTasksForLatestMeeting(.all)
+      return .linkedTasksForLatestMeeting(.all, count: count)
     }
     let open = filter.hasPrefix("не") || filter.hasPrefix("открыт")
-    return .linkedTasksForLatestMeeting(open ? .open : .completed)
+    return .linkedTasksForLatestMeeting(open ? .open : .completed, count: count)
   }
 }
 
@@ -66,13 +75,13 @@ enum AgentPlan {
     remaining = stepLimit
   }
 
-  private mutating func perform<T>(_ tool: AgentTool, read: (Model) -> T) throws -> T {
+  private mutating func perform<T>(_ tool: AgentTool, read: (Model) throws -> T) throws -> T {
     try Task.checkCancellation()
     guard model.uid == project else { throw Failure.scope }
     guard remaining > 0 else { throw Failure.stepLimit }
     remaining -= 1
     trace.append(tool)
-    let value = read(model)
+    let value = try read(model)
     try Task.checkCancellation()
     guard model.uid == project else { throw Failure.scope }
     return value
@@ -83,32 +92,30 @@ enum AgentPlan {
       throw Failure.scope
     }
     switch plan {
-    case .linkedTasksForLatestMeeting(let status):
-      let (meetings, availability) = try perform(.listMeetings) { model in
-        let available = model.meetings.map { ($0.date, Attachment($0)) } +
-          model.recordingSource.list(model.uid).map { ($0.date, Attachment($0)) }
-        return (available, model.recordingSource.availability(model.uid))
-      }
-      guard case .scanned(let unavailable) = availability else {
-        return LocalAnswer(text: "Список встреч ещё загружается. Повтори вопрос чуть позже.")
-      }
-      let newest = meetings.map(\.0).max()
-      if let unavailable, unavailable >= (newest ?? .distantPast) {
-        return LocalAnswer(text: "Последняя запись пока недоступна для чата. Проверь её в разделе «Встречи».")
-      }
-      guard let latest = newest else {
-        return LocalAnswer(text: "В проекте пока нет встреч.")
-      }
-      let candidates = meetings.filter { $0.0 == latest }
-      guard candidates.count == 1, let meeting = candidates.first?.1 else {
+    case .linkedTasksForLatestMeeting(let status, let count):
+      guard (1...3).contains(count) else { throw Failure.scope }
+      let meetings: [Attachment]
+      do {
+        meetings = try perform(.listMeetings) { model in
+          try AgentMeeting.Window(in: model, count: count).rows.map(\.link)
+        }
+      } catch AgentFailure.unavailable {
+        if case .loading = model.recordingSource.availability(project) {
+          return LocalAnswer(text: "Список встреч ещё загружается. Повтори вопрос чуть позже.")
+        }
+        return LocalAnswer(text: "Запись пока недоступна для чата. Проверь её в разделе «Встречи».")
+      } catch AgentFailure.stale {
         return LocalAnswer(text: "Несколько встреч начались одновременно. Уточни нужную встречу в разделе «Встречи».")
       }
+      guard !meetings.isEmpty else { return LocalAnswer(text: "В проекте пока нет встреч.") }
+      let note = meetings.count < count ? "Доступно встреч · \(meetings.count) из \(count)." : nil
+      let names = meetings.map { "«\(AgentRun.literal($0.name))»" }.joined(separator: ", ")
       let owner = project
       let tasks = try perform(.listTasks) { model in
         model.work.filter { task in
           if status == .open && task.stage == .done { return false }
           if status == .completed && task.stage != .done { return false }
-          return task.linked(to: meeting, project: owner)
+          return meetings.contains { task.linked(to: $0, project: owner) }
         }
       }
       let label: String, heading: String
@@ -118,12 +125,13 @@ enum AgentPlan {
       case .all: (label, heading) = ("задач", "Задачи")
       }
       guard !tasks.isEmpty else {
-        return LocalAnswer(text: "К встрече «\(meeting.name)» не привязано \(label).", sources: [meeting])
+        let intro = meetings.count == 1 ? "К встрече" : "К встречам"
+        return LocalAnswer(text: "\(intro) \(names) не привязано \(label).", sources: meetings, note: note)
       }
-      let rows = tasks.map { "- **\($0.code)** \($0.name) · \($0.stage.rawValue)" }
-      let title = "\(heading) со ссылкой на встречу «\(meeting.name)» (\(rows.count))"
+      let rows = tasks.map { "- **\($0.code)** \(AgentRun.literal($0.name)) · \($0.stage.rawValue)" }
+      let title = "\(heading) со ссылкой на \(meetings.count == 1 ? "встречу" : "встречи") \(names) (\(rows.count))"
       return LocalAnswer(text: title + "\n\n" + rows.joined(separator: "\n"),
-                         sources: [meeting] + tasks.map(Attachment.init))
+                         sources: meetings + tasks.map(Attachment.init), note: note)
     }
   }
 }

@@ -35,8 +35,8 @@ struct AgentScope {
     let q = question.normalized
     guard question.literal == nil, q.contains("встреч"),
           LocalQuestion.has(q, ["задач", "поручен", "договоренност", "обещан", "план"]),
-          LocalQuestion.has(q, ["свер", "сравн", "сопостав", "не зав", "пропу", "забыл", "забыли",
-                                "предложи", "план", "поручен", "договоренност"]) else { return nil }
+          LocalQuestion.has(q, ["свер", "сравн", "сопостав", "не завел", "не заведен", "не заводил", "пропу", "забыл",
+                                "предложи", "составь план", "поручен", "договоренност"]) else { return nil }
     if let count = requestedMeetingCount(question),
        count > 1 || LocalQuestion.has(q, ["свер", "сравн", "сопостав", "забыли", "предложи план"]) { return count }
     return nil

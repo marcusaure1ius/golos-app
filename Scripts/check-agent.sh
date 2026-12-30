@@ -39,6 +39,7 @@ required = {
         "testWorkspaceConflictRollsBackAllProposedChanges",
         "testLinkedTasksAreNotExpandedToAllTasksByAPlanner",
         "testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
+        "testRecentMeetingTaskListsCannotProposeNewWork",
         "testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview",
         "testSelectedDocumentIsolationPreviewAndStaleVersion",
         "testMemorySourceApprovalAndRevalidation",

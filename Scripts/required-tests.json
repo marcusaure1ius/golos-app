@@ -532,6 +532,7 @@
         "testMemoryFromChangingFolderExplainsHowToPinWithoutSilentlySaving",
         "testMemorySourceApprovalAndRevalidation",
         "testMissingNoteAndAmbiguousAssignments",
+        "testRecentMeetingTaskListsCannotProposeNewWork",
         "testSelectedDocumentIsolationPreviewAndStaleVersion",
         "testReviewRequiresTheSameRecentMeetingWindow",
         "testThreeMeetingsEditCancelPersistAndRepeat",

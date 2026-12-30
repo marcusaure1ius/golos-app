@@ -39,7 +39,8 @@ struct QuestionSources: Sendable {
       let previous = i > 0 ? tokens[i - 1] : ""
       let transcript = word == "встречи" && previous == "этой" && i >= 2 &&
         ["расшифровке", "расшифровки", "протоколе", "протокола", "записи"].contains(tokens[i - 2])
-      let marked = transcript || Self.signals.contains(previous) ||
+      let recent = previous == "свежей" || (previous == "новой" && i >= 2 && tokens[i - 2] == "самой")
+      let marked = transcript || recent || Self.signals.contains(previous) ||
         ["последн", "прикрепленн", "приложенн", "выбранн", "загруженн"].contains(where: previous.hasPrefix)
       if i > 0 && !marked && !summary && i != namedToken && Self.objects.contains(word) {
         subjects.insert(word)

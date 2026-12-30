@@ -148,7 +148,8 @@ struct AgentPlanInput: Sendable {
       return result
     }
     if let linked = AgentPlan.local(query) {
-      add("Задачи со ссылкой на последнюю встречу", .init(.listMeetings, "1"), linked.taskStep)
+      let meaning = linked.meetingCount == 1 ? "Задачи со ссылкой на последнюю встречу" : "Задачи со ссылкой на последние встречи"
+      add(meaning, .init(.listMeetings, String(linked.meetingCount)), linked.taskStep)
       return result
     }
     add("Предложить создать новую задачу", .init(.createTask))
@@ -217,7 +218,7 @@ struct AgentPlanInput: Sendable {
     // Explicit links and comparisons already returned above. When a
     // narrower meeting filter isn't supported, a list of project tasks
     // cannot satisfy it. A transcript question can still be answered.
-    if query.latestMeeting {
+    if AgentScope.requestedMeetingCount(query) != nil {
       result.removeAll { $0.steps.contains { $0.tool == .listTasks } }
     }
     return result

@@ -103,11 +103,14 @@ extension AgentRun {
     let codes = TaskFilter.codes(in: turn.query.normalized)
     var selected = model.work.filter { !turn.selected || scope.targets.contains(.task($0.id, nil)) }
     if let linked = AgentPlan.local(turn.query) {
-      guard !turn.selected, turn.scope == "Весь проект", status == linked.taskStep.argument else {
+      guard !turn.selected, turn.scope == "Весь проект", status == linked.taskStep.argument,
+            recent?.count == linked.meetingCount else {
         throw AgentFailure.restricted
       }
-      guard let meeting = latest.first else { return }
-      selected = selected.filter { $0.linked(to: meeting.link, project: scope.project) }
+      guard !latest.isEmpty else { return }
+      selected = selected.filter { task in
+        latest.contains { task.linked(to: $0.link, project: scope.project) }
+      }
     }
     validatedTasks = model.work
     tasks = selected.filter { task in
