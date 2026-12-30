@@ -620,6 +620,8 @@
         "testRejectStaleMalformedAndUnexpectedRepliesEvenWithValidPayload"
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
+        "testResolvingOneOfTwoConflictsNeverLeavesAnOldBadge",
+        "testConfirmationMatchesActualConstanceWritesAndKeepsMoveContentLocal",
         "testRestoringALateMarkerCannotClaimAnAlreadyImportedRemoteIDTwice",
         "testDeletingAnExcludedUnknownTaskUnblocksImportsAndKeepsItsLateReceipt",
         "testTwoLostRepliesCanExplicitlyExcludeOneUnrelatedCardAfterFreshReview",

@@ -18,6 +18,15 @@ ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
 # Defect, test, and the expected XCTest diagnostic for that specific contract.
 DEFECTS = [
+    ("ConstanceSync", "try await syncBoard(using: service ?? boardAPI(), sendApproved: sendApproved)",
+     'try await syncBoard(using: service ?? boardAPI(), sendApproved: sendApproved)\n'
+     '      let remaining = try constance?.reviews(for: work).filter { $0.reason != .new }.count ?? 0\n'
+     '      syncMessage = remaining == 0 ? "Сверка завершена" : "Требуют внимания · \\(remaining)"',
+     "ConstanceSyncTests.testResolvingOneOfTwoConflictsNeverLeavesAnOldBadge",
+     "Сохранился старый счётчик после выбора версии Constance"),
+    ("ConstanceTypes", "return self == moved ? .move : .editAndMove", "return self != moved ? .move : .editAndMove",
+     "ConstanceSyncTests.testConfirmationMatchesActualConstanceWritesAndKeepsMoveContentLocal",
+     "Перенос показан как отправка содержимого"),
     ("MeetingComparison", 'else if verb.hasSuffix("т"), name(at: i - 1) {',
      'else if i > 0, original[i - 1].first?.isUppercase == true {',
      "ProactiveInboxTests.testCollectiveDecisionKeepsTheTaskUnassignedFromInboxThroughReopen",
@@ -206,7 +215,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 28 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 30 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"

@@ -338,7 +338,7 @@ struct ConstancePanel: View {
         }
       } else if replica.unassigned?.isEmpty == false && local.isEmpty {
         Text("На доске остались новые карточки. Нажми «Сверить», чтобы получить их.").foregroundStyle(UI.muted)
-      } else if local.isEmpty && m.syncError == nil { Text("Все задачи сверены").foregroundStyle(UI.muted) }
+      } else if local.isEmpty && m.syncError == nil && !m.synchronizing { Text("Все задачи сверены").foregroundStyle(UI.muted) }
     } else { Text("Не удалось проверить изменения. Проверь срок и название задачи.").foregroundStyle(UI.danger) }
     Text("«Сверить» получает задачи и повторяет только подтверждённые отправки. Новый ключ можно указать здесь. Чтобы сменить доску или колонки, отключи её и подключи заново.")
       .foregroundStyle(UI.muted).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -354,6 +354,27 @@ struct ConstancePanel: View {
       disconnecting = false
     }.buttonStyle(Pill()).disabled(m.synchronizing)
     Button("Отключить") { credentials = false; disconnecting = true }.buttonStyle(Pill()).disabled(m.synchronizing)
+  }
+}
+
+extension ConstanceReplica.Review {
+  var outgoingPreview: (message: String, description: String?)? {
+    guard let local else { return nil }
+    let board = "На доске «\(config.environment.name)»"
+    let message: String
+    switch local.write(to: peer) {
+    case .move:
+      return ("\(board) изменится только статус карточки. Новый статус — «\(local.stage.rawValue)».", nil)
+    case .create:
+      message = "\(board) появится новая карточка с названием, статусом, сроком и описанием. Голос добавит в описание метку для защиты от дублей."
+    case .edit:
+      message = "\(board) Голос обновит название, срок и описание карточки."
+    case .editAndMove:
+      message = "\(board) Голос обновит название, срок, описание и статус карточки."
+    }
+    let description = local.description(marker: record?.remote?.metadata.marker)
+    let assignee = local.assignee == ConstanceFields.unassigned ? "" : " Исполнитель указан в описании."
+    return (message + assignee, description.isEmpty ? nil : description)
   }
 }
 
@@ -445,13 +466,12 @@ struct ConstanceReviewView: View {
           }.buttonStyle(Pill(danger: true)).accessibilityIdentifier("constance.delete.confirm")
         }
       } else if showOutgoing {
-        if let fields = item.local {
-          let marker = item.record?.remote?.metadata.marker
-          Text("На доску «\(item.config.environment.name)» попадут название, статус, срок и описание. Исполнитель записывается в описании. Новая карточка получит идентификатор для защиты от дублей.").foregroundStyle(UI.muted)
+        if let preview = item.outgoingPreview {
+          Text(preview.message).foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
           if let grant {
             Text("Материалы проектов · " + grant.owners.joined(separator: ", ")).foregroundStyle(UI.muted)
           }
-          Text(fields.description(marker: marker)).textSelection(.enabled)
+          if let description = preview.description { Text(description).textSelection(.enabled) }
           if item.reason == .conflict { Text("Правка заменит версию на доске.").foregroundStyle(UI.danger) }
         } else {
           Text("Карточка и её подзадачи будут удалены из Constance. Это действие нельзя отменить.").foregroundStyle(UI.danger)

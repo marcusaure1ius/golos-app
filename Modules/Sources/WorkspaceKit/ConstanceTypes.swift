@@ -158,6 +158,17 @@ struct ConstanceFields: Equatable, Codable, Sendable {
   }
   var localDate: String { plannedDate.flatMap { TaskDeadline.date($0) }.map(TaskDeadline.string) ?? TaskDeadline.none }
 
+  /// Updating the fields and moving the card are separate MCP operations.
+  /// Use the same comparison for the confirmation and the first write.
+  enum Write { case create, move, edit, editAndMove }
+  func write(to peer: Self?) -> Write {
+    guard let peer else { return .create }
+    guard stage != peer.stage else { return .edit }
+    var moved = peer
+    moved.stage = stage
+    return self == moved ? .move : .editAndMove
+  }
+
   func description(marker: UUID?) -> String {
     var tags = [String]()
     if assignee != Self.unassigned { tags.append("Исполнитель (Голос) · " + assignee) }

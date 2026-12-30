@@ -104,6 +104,81 @@ import XCTest
     catch { XCTAssertEqual(error as? ConstanceProblem, problem) }
   }
 
+  func testResolvingOneOfTwoConflictsNeverLeavesAnOldBadge() async throws {
+    let board = TestBoard()
+    board.rows.append(ConstanceCard(id: UUID(), columnId: board.columns[0].id, title: "Маршрут",
+                                     description: "", plannedDate: nil, updatedAt: "1"))
+    let m = try board.connected()
+    for i in 0..<2 {
+      m.work[i].stage = .doing
+      board.rows[i].title += " с правками"
+      board.rows[i].updatedAt = "2"
+    }
+    await m.syncNow(using: board)
+    XCTAssertNil(m.syncError)
+    let conflicts = try XCTUnwrap(m.constance).reviews(for: m.work)
+    XCTAssertEqual(conflicts.map(\.reason), [.conflict, .conflict])
+    for (index, row) in conflicts.enumerated() {
+      try m.resolveBoardChange(row, keepingLocal: false)
+      let remaining = try XCTUnwrap(m.constance).reviews(for: m.work)
+      XCTAssertEqual(remaining.map(\.id), conflicts.dropFirst(index + 1).map(\.id))
+      XCTAssertNil(m.syncMessage, "Сохранился старый счётчик после выбора версии Constance")
+    }
+    XCTAssertEqual(Set(m.work.map(\.name)), Set(board.rows.map(\.title)))
+    XCTAssertEqual(m.work.map(\.stage), [.planned, .planned])
+    XCTAssertTrue(board.actions.isEmpty)
+  }
+
+  func testConfirmationMatchesActualConstanceWritesAndKeepsMoveContentLocal() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    m.work[0].stage = .doing
+    let move = try review(m, 1)
+    let onlyStatus = try XCTUnwrap(move.outgoingPreview)
+    XCTAssertTrue(onlyStatus.message.contains("только статус"), "Перенос показан как отправка содержимого")
+    XCTAssertTrue(onlyStatus.message.contains("В работе"))
+    XCTAssertNil(onlyStatus.description)
+    XCTAssertTrue(board.actions.isEmpty)
+    try m.approveBoardChange(move)
+    await m.syncNow(using: board)
+    XCTAssertEqual(board.actions, ["move"])
+    XCTAssertEqual(board.rows.first?.description, "Исходная")
+
+    m.work[0].note = "Уточнить время"
+    m.work[0].who = "Мария"
+    let edit = try review(m, 1)
+    let fields = try XCTUnwrap(edit.outgoingPreview)
+    XCTAssertFalse(fields.message.contains("новая карточка"))
+    XCTAssertFalse(fields.message.contains("статус"))
+    XCTAssertEqual(fields.description, "Уточнить время\n\nИсполнитель (Голос) · Мария")
+    try m.approveBoardChange(edit)
+    await m.syncNow(using: board)
+    XCTAssertEqual(board.actions, ["move", "edit"])
+    XCTAssertEqual(board.rows.first?.description, fields.description)
+
+    m.work[0].stage = .done
+    m.work[0].name = "Передать смету"
+    let both = try review(m, 1)
+    let combined = try XCTUnwrap(both.outgoingPreview)
+    XCTAssertTrue(combined.message.contains("статус"))
+    XCTAssertEqual(combined.description, fields.description)
+    try m.approveBoardChange(both)
+    await m.syncNow(using: board)
+    XCTAssertEqual(board.actions, ["move", "edit", "edit", "move"])
+
+    m.work.append(Work(id: 2, name: "Отправить договор", prefix: "T"))
+    m.high = 2
+    let create = try review(m, 2)
+    let preview = try XCTUnwrap(create.outgoingPreview)
+    XCTAssertTrue(preview.message.contains("новая карточка"))
+    XCTAssertTrue(preview.message.contains("Орбита"))
+    try m.approveBoardChange(create)
+    await m.syncNow(using: board)
+    XCTAssertEqual(board.actions, ["move", "edit", "edit", "move", "create"])
+    XCTAssertNotNil(board.rows.last?.metadata.marker)
+    XCTAssertNil(m.syncError)
+  }
+
   func testImportByIdentityPreservesLinksAndSubtasksAndNeverSends() async throws {
     let board = TestBoard()
     let m = try board.connected()

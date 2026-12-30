@@ -384,9 +384,8 @@ extension Model {
           guard let to = config.mapping.outbound[value.stage],
                 board.columns.contains(where: { $0.id == to }) else { throw ConstanceProblem.mapping }
           if let peer = intent.expected {
-            var test = value
-            test.stage = try peer.value(config.mapping).stage
-            phase = try test != peer.value(config.mapping) ? .editing : .moving
+            let currentFields = try peer.value(config.mapping)
+            phase = value.write(to: currentFields) == .move ? .moving : .editing
           } else { phase = .creating }
         } else { phase = .deleting }
         record.intent?.phase = phase
@@ -436,15 +435,15 @@ extension Model {
     if waiting { throw ConstanceProblem.uncertain }
   }
 
-  func syncNow(sendApproved: Bool = true) async {
+  func syncNow(sendApproved: Bool = true, using service: (any ConstanceAPI)? = nil) async {
     guard !synchronizing else { return }
     lastBoardAttempt = .now
     syncError = nil
     syncMessage = nil
     do {
-      try await syncBoard(using: boardAPI(), sendApproved: sendApproved)
-      let remaining = try constance?.reviews(for: work).filter { $0.reason != .new }.count ?? 0
-      syncMessage = remaining == 0 ? "Сверка завершена" : "Требуют внимания · \(remaining)"
+      // The panel already renders the live review list and its empty state.
+      // A saved count becomes stale as soon as a user resolves a row locally.
+      try await syncBoard(using: service ?? boardAPI(), sendApproved: sendApproved)
     } catch is CancellationError { return }
       catch {
         if let problem = error as? ConstanceProblem, [.permission, .keychain, .mapping].contains(problem) {
