@@ -262,7 +262,8 @@ extension AgentRun {
       sections.append("**Цитаты из первоисточников**\n\n" + quotes.joined(separator: "\n\n"))
       return
     }
-    let query = argument.isEmpty ? turn.query : LocalQuestion("Найди «\(argument)»", short: turn.query.short)
+    let phrase = argument.isEmpty ? turn.query.taskMention : argument
+    let query = phrase.map { LocalQuestion("Найди «\($0)»", short: turn.query.short) } ?? turn.query
     let selected = turn.targets.filter { $0.kind != .task }
     guard !turn.selected || !selected.isEmpty else { throw AgentFailure.restricted }
     let request = Turn(id: turn.id, query: query, files: [], targets: selected, scope: turn.scope)

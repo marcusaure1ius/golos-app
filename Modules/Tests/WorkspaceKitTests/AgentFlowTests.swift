@@ -191,6 +191,11 @@ import XCTest
     XCTAssertEqual(f.message.agentTools, [.listMeetings, .listTasks])
     let turn = Turn(id: UUID(), query: LocalQuestion(question), files: [], targets: [], scope: "Весь проект")
     XCTAssertEqual(f.m.localAgentAnswer(turn)?.sources.compactMap(\.taskID), [2])
+    f.m.work[1].who = "Юля"
+    let empty = try XCTUnwrap(f.m.localAgentAnswer(turn))
+    XCTAssertTrue(empty.text.contains("тебе") || empty.text.contains("твоих"), "Пустой ответ потерял фильтр исполнителя")
+    XCTAssertTrue(empty.sources.compactMap(\.taskID).isEmpty)
+    f.m.work[1].who = "Я"
     XCTAssertNil(f.review)
     f.stepJSON = #"{"plan":"list_meetings.2+read_transcript+list_tasks.all+compare_tasks"}"#
     try await f.send(question)
@@ -203,6 +208,22 @@ import XCTest
     XCTAssertEqual(card.options.map(\.code), ["list_tasks.all"], "Поиск номера карточки разрешил запрос к постороннему источнику")
     let quote = AgentPlanInput(question: "Где сказано «T-404»?", model: "test", allowed: tools, attached: false)
     XCTAssertNoThrow(try quote.decode(#"{"plan":"search_sources"}"#))
+    for text in ["Найди упоминания T-404 в материалах проекта", "Где в материалах упоминается задача T-404?",
+                 "Поищи в источниках упоминание карточки T-404"] {
+      let mentions = AgentPlanInput(question: text, model: "test", allowed: tools, attached: false)
+      XCTAssertEqual(mentions.options.map(\.code), ["search_sources"], "Вместо упоминаний в материалах предложено открыть задачу")
+      XCTAssertThrowsError(try mentions.decode(#"{"plan":"list_tasks.all"}"#))
+    }
+    f.m.docs = [
+      LocalDoc(url: URL(fileURLWithPath: "/test/Сверка.txt"), text: "Проверку передали в T-404.", status: "В индексе"),
+      LocalDoc(url: URL(fileURLWithPath: "/test/Соседняя.txt"), text: "Проверку перенесли в T-4041.", status: "В индексе")
+    ]
+    f.stepJSON = #"{"plan":"search_sources"}"#
+    try await f.send("Найди упоминания T-404 в материалах проекта")
+    XCTAssertTrue(f.message.answer.contains("Проверку передали"), "Поиск упоминаний потерял точный номер")
+    XCTAssertFalse(f.message.answer.contains("T-4041"))
+    XCTAssertEqual(f.message.citations.map(\.identity), [Attachment(f.m.docs[0]).identity])
+    XCTAssertNil(LocalQuestion("Найди упоминания T-404 в материалах проекта за февраль").taskMention)
     let meeting = AgentPlanInput(question: "Что обсуждали по T-404 на последней встрече?", model: "test",
                                  allowed: tools, attached: false)
     XCTAssertNoThrow(try meeting.decode(#"{"plan":"list_meetings.1+read_transcript"}"#))

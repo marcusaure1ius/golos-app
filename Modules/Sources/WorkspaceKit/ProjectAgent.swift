@@ -116,7 +116,7 @@ enum AgentPlan {
       throw Failure.scope
     }
     switch plan {
-    case .linkedTasksForLatestMeeting(let status, let count, _):
+    case .linkedTasksForLatestMeeting(let status, let count, let mine):
       guard (1...3).contains(count) else { throw Failure.scope }
       let meetings: [Attachment]
       do {
@@ -145,11 +145,15 @@ enum AgentPlan {
       case .all: (label, heading) = ("задач", "Задачи")
       }
       guard !tasks.isEmpty else {
+        if mine {
+          return LocalAnswer(text: "Среди задач со ссылкой на \(names) нет твоих \(label).", sources: meetings, note: note)
+        }
         let intro = meetings.count == 1 ? "К встрече" : "К встречам"
         return LocalAnswer(text: "\(intro) \(names) не привязано \(label).", sources: meetings, note: note)
       }
       let rows = tasks.map { "- **\($0.code)** \(AgentRun.literal($0.name)) · \($0.stage.rawValue)" }
-      let title = "\(heading) со ссылкой на \(meetings.count == 1 ? "встречу" : "встречи") \(names) (\(rows.count))"
+      let caption = mine ? "Твои " + heading.lowercased() : heading
+      let title = "\(caption) со ссылкой на \(meetings.count == 1 ? "встречу" : "встречи") \(names) (\(rows.count))"
       return LocalAnswer(text: title + "\n\n" + rows.joined(separator: "\n"),
                          sources: meetings + tasks.map(Attachment.init), note: note)
     }

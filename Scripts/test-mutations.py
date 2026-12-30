@@ -121,6 +121,15 @@ DEFECTS = [
     ("AgentPlanning", "if hasCode, query.literal == nil,", "if !hasCode, query.literal == nil,",
      "AgentFlowTests.testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
      "Поиск номера карточки разрешил запрос к постороннему источнику"),
+    ("AgentPlanning", "if hasCode && query.taskMention != nil {", "if false {",
+     "AgentFlowTests.testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
+     "Вместо упоминаний в материалах предложено открыть задачу"),
+    ("AgentReading", "argument.isEmpty ? turn.query.taskMention : argument", "argument.isEmpty ? nil : argument",
+     "AgentFlowTests.testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
+     "Поиск упоминаний потерял точный номер"),
+    ("ProjectAgent", "if mine {", "if false {",
+     "AgentFlowTests.testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
+     "Пустой ответ потерял фильтр исполнителя"),
     ("AgentChanges", "AgentScope.marksDone(turn.query) || ", "",
      "AgentFlowTests.testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
      "Для явного завершения задачи не создан черновик"),
@@ -260,7 +269,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 45 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 48 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"

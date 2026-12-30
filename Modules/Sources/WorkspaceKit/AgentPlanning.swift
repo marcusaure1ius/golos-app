@@ -108,6 +108,31 @@ struct AgentStep: Equatable, Sendable {
   }
 }
 
+extension LocalQuestion {
+  // A reference to a card in project materials is a literal search. Only
+  // isolate its code if the rest of the request contains no other qualifier.
+  var taskMention: String? {
+    guard literal == nil, normalized.count <= 240 else { return nil }
+    let mention = #/
+      (?:(?:покажи|назови|найди|поищи|где)\s)?(?:в\s(?:материалах|источниках)(?:\sпроекта)?\s)?
+      (?:упоминани[ея]|упоминается|упоминалась|упомянута|встречается)\s
+      (?:(?:задач[аиу]|карточк[аиу])\s)?((?:[тt]|ml)[‑–-][0-9]+)
+      (?:\sв\s(?:материалах|источниках)(?:\sпроекта)?)?[?.!]?
+      /#
+    return normalized.wholeMatch(of: mention).map { String($0.1) }
+  }
+
+  var directCardRequest: Bool {
+    guard normalized.count <= 240 else { return false }
+    let card = #/
+      (?:пожалуйста,?\s)?(?:(?:(?:найди\sи\s)?покажи|открой|найди|выведи)(?:\sмне)?\s|
+      что\s(?:у\sнас\s)?(?:по|с)\s)?
+      (?:(?:карточк[ауе](?:\sзадачи)?|задач(?:у|е|а|ей))\s)?(?:[тt]|ml)[‑–-][0-9]+[?.!]?
+      /#
+    return normalized.wholeMatch(of: card) != nil
+  }
+}
+
 struct AgentPlanInput: Sendable {
   let question: String
   let model: String
@@ -174,8 +199,11 @@ struct AgentPlanInput: Sendable {
     // silently replaced with a different search. Keep document, memory,
     // transcript and quoted-text questions on their own routes.
     let hasCode = !TaskFilter.codes(in: query.withoutLiteral).isEmpty
-    if hasCode, query.literal == nil, !query.refersToDocument, !query.refersToMeeting,
-       !query.asksProjectMemory, !query.withoutLiteral.contains("источник"), allowed.contains(.listTasks) {
+    if hasCode && query.taskMention != nil {
+      add("Найти упоминания номера задачи в материалах", sources)
+      return result
+    }
+    if hasCode, query.literal == nil, query.directCardRequest, allowed.contains(.listTasks) {
       add("Показать задачи по номеру", tasks)
       return result
     }
