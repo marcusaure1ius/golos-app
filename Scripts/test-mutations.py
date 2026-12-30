@@ -176,6 +176,12 @@ DEFECTS = [
     ("AutomationEngine", "book.rules[i].mode = mode", "book.rules[i].mode = .active",
      "AutomationFlowTests.testPreviewStalePauseResumeDuplicateDeliveryDisableAndProjectBoundary",
      "Во время паузы встреча не должна запускать сценарий"),
+    # The first meeting happens to be the right one in 72 of 288 cases.
+    # Changing its ID alone preserves both the displayed name and timecode.
+    ("AgentChanges", "task.stage = edit.stage",
+     "task.stage = edit.stage\n        if task.links?.isEmpty == false { task.links?[0].meetingID = model.meetings.first?.id }",
+     "AgentEvidenceTests.testSameTitleAndTimecodePreserveTheActualMeeting",
+     "Сохранённая задача ссылается на другую одноимённую встречу · 216"),
 ]
 
 
@@ -275,7 +281,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 50 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 51 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"

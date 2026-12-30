@@ -12,7 +12,7 @@ export GOLOS_PROJECT_ALTERNATE_REPORT="$PWD/.build/agent-alternate.json"
 : > "$GOLOS_PROJECT_ALTERNATE_REPORT"
 args=()
 case "${1:-}" in
-  "") args=(--filter 'Agent(Quality|Execution|Benchmark|Protocol|Flow)Tests') ;;
+  "") args=(--filter 'Agent(Quality|Execution|Benchmark|Protocol|Flow|Evidence)Tests') ;;
   --all) ;;
   *) exit 2 ;;
 esac
@@ -24,6 +24,7 @@ from pathlib import Path
 p = Path(os.environ["GOLOS_AGENT_EVAL_REPORT"])
 log = p.with_name("agent-tests.log").read_text(errors="replace")
 required = {
+    "AgentEvidenceTests": ["testSameTitleAndTimecodePreserveTheActualMeeting"],
     "AgentExecutionTests": [
         "testExecutionBudgetAndOrder", "testNoReadAfterProjectChangeOrNarrowingScope",
         "testCancellationBeforeFirstTool", "testOtherIntentsStayOnTheirExistingRoutes",

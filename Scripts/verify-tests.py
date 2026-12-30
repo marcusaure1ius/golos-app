@@ -46,6 +46,17 @@ def verify_argument_cases(log):
                 name + " · неполные или повторные варианты проверки.")
 
 
+def verify_meeting_evidence(log):
+    # Verify the grid independently of the Swift loop bounds. A repeated
+    # easy case cannot stand in for an order, a missing card or a route.
+    expected = {f"{topic}/{missing}/{order}/{route}"
+                for topic in range(12) for missing in range(3)
+                for order in range(4) for route in ("local", "scripted")}
+    rows = re.findall(r"(?m)^AGENT_EVIDENCE (.+)$", log)
+    require(len(rows) == 1 and sorted(rows[0].split()) == sorted(expected),
+            "Не подтверждены все 288 вариантов проверки источника задачи.")
+
+
 def verified(profile, raw):
     manifest = REQUIRED["modules" if profile == "modules" else "host"]
     log = re.sub(r"\x1b\[[0-9;]*m", "", raw).replace("\u200b", "")
@@ -71,7 +82,8 @@ def verified(profile, raw):
         require(re.findall(r"(?m)^GOLOS_TEST_HOME_GUARD_OK exit=(-?\d+)$", log) == ["0"], "Нет подтверждения проверки изоляции.")
         # Independent floors also catch accidental deletions from the
         # manifest. Extra tests in another suite cannot replace a missing name.
-        require(len(passed) >= 326 and len(swift) >= 129, "Сократился набор тестов модулей.")
+        require(len(passed) >= 327 and len(swift) >= 129, "Сократился набор тестов модулей.")
+        verify_meeting_evidence(log)
         count = len(passed) + len(swift)
     else:
         require("** TEST SUCCEEDED **" in log, "Нет подтверждения завершения Xcode.")
@@ -116,6 +128,9 @@ def main():
     target = ("testThreeMeetingsEditCancelPersistAndRepeat" if is_module
               else "memoryAnswerValidatesCurrentHeadsRevisionsAndOwnershipBeforeReturningEvidence")
     controls = [
+        log.replace("AGENT_EVIDENCE ", "UNRELATED_MATRIX "),
+        log.replace("11/2/3/scripted", "11/2/3/local"),
+        log.replace("0/0/0/local ", "", 1),
         log.replace("WorkspaceKitTests.DocumentHighlightTests", "WorkspaceKitTests.UnrelatedTests"),
         log.replace("aSingleCompleteInstallationIsUsedWithoutCopyingOrMixing", "differentPassingTest")
     ] if is_module else [
