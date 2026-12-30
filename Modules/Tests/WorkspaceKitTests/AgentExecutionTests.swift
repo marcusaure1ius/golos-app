@@ -93,6 +93,8 @@ import XCTest
       ("Какие задачи с последней встречи ещё не успели выполнить?", "open"),
       ("Покажи открытые задачи с самой новой встречи", "open"),
       ("Какие завершённые задачи со свежей встречи?", "done"),
+      ("Покажи связанные с последней встречей задачи, которые ещё открыты.", "open"),
+      ("Перечисли привязанные к двум последним встречам задачи", "all"),
       ("Перечисли завершённые задачи, которые привязаны к последней встрече", "done")
     ] {
       let plan = AgentPlan.local(LocalQuestion(text))
@@ -109,7 +111,7 @@ import XCTest
                  "Что из задач с последней встречи нужно закрыть?"] {
       XCTAssertTrue(LocalQuestion(text).latestMeeting, "Встреча ошибочно стала предметом поиска")
       let input = AgentPlanInput(question: text, model: "synthetic",
-                                 allowed: [.listMeetings, .readTranscript, .listTasks, .projectContext], attached: false)
+                                 allowed: [.listMeetings, .readTranscript, .listTasks, .projectContext, .compareTasks], attached: false)
       XCTAssertFalse(input.options.contains { $0.steps.contains { $0.tool == .listTasks } },
                      "Планировщику разрешили показать все карточки вместо части")
       XCTAssertThrowsError(try input.decode(#"{"plan":"list_tasks.open"}"#))
@@ -146,5 +148,11 @@ import XCTest
     let request = LocalQuestion("Выясни по расшифровке этой встречи, кто взялся подготовить макет.")
     XCTAssertEqual(request.terms, LocalQuestion("Кто подготовит макет?").terms, "Описание выбранного источника стало предметом поиска")
     XCTAssertTrue(LocalQuestion("Кто перенёс встречи?").terms.contains(LocalQuestion.root("встречи")))
+    XCTAssertTrue(LocalQuestion("Посмотри в памяти проекта, что решили по поводу лимита.")
+      .fitsMemoryTopic("Лимит заявок равен 12."))
+    XCTAssertEqual(LocalQuestion("Кто взялся подготовить макет? Проверь по расшифровке этой встречи.").terms,
+                   LocalQuestion("Кто подготовит макет?").terms)
+    XCTAssertTrue(LocalQuestion("Что означает «Проверь по расшифровке»?").terms.contains(LocalQuestion.root("проверь")))
+    XCTAssertTrue(LocalQuestion("Найди слово проверь").terms.contains(LocalQuestion.root("проверь")))
   }
 }

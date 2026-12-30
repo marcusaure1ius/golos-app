@@ -108,9 +108,8 @@ extension AgentRun {
         throw AgentFailure.restricted
       }
       guard !latest.isEmpty else { return }
-      selected = selected.filter { task in
-        latest.contains { task.linked(to: $0.link, project: scope.project) }
-      }
+      let meetings = latest.map(\.link)
+      selected = selected.filter { linked.includes($0, meetings: meetings, project: scope.project) }
     }
     validatedTasks = model.work
     tasks = selected.filter { task in

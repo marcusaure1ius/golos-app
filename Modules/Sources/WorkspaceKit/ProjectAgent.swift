@@ -17,47 +17,71 @@ enum AgentTool: String, Codable, CaseIterable, Sendable {
 
 enum AgentPlan {
   enum Status { case open, completed, all }
-  case linkedTasksForLatestMeeting(Status, count: Int = 1)
+  case linkedTasksForLatestMeeting(Status, count: Int = 1, mine: Bool = false)
 
   var meetingCount: Int {
-    switch self { case .linkedTasksForLatestMeeting(_, let count): count }
+    switch self { case .linkedTasksForLatestMeeting(_, let count, _): count }
   }
 
   var taskStep: AgentStep {
     switch self {
-    case .linkedTasksForLatestMeeting(.all, _): .init(.listTasks, "all")
-    case .linkedTasksForLatestMeeting(.open, _): .init(.listTasks, "open")
-    case .linkedTasksForLatestMeeting(.completed, _): .init(.listTasks, "done")
+    case .linkedTasksForLatestMeeting(.all, _, _): .init(.listTasks, "all")
+    case .linkedTasksForLatestMeeting(.open, _, _): .init(.listTasks, "open")
+    case .linkedTasksForLatestMeeting(.completed, _, _): .init(.listTasks, "done")
     }
   }
 
-  /// Keep the first local route narrow. In particular, "обсуждали" requires reading
-  /// the transcript, whereas "связаны" asks for explicit links on task cards.
+  /// Both routes must apply the same ownership, status and membership checks.
+  func includes(_ task: Work, meetings: [Attachment], project: UUID) -> Bool {
+    switch self {
+    case .linkedTasksForLatestMeeting(let status, _, let mine):
+      if mine && task.who != "Я" { return false }
+      if status == .open && task.stage == .done { return false }
+      if status == .completed && task.stage != .done { return false }
+      return meetings.contains { task.linked(to: $0, project: project) }
+    }
+  }
+
+  /// Recognize the window, the link and the filters separately. An
+  /// unconsumed qualifier (date, person, subject) disqualifies this route.
   static func local(_ query: LocalQuestion) -> Self? {
     guard query.literal == nil, query.normalized.count <= 240 else { return nil }
     let question = query.normalized.trimmingCharacters(in: CharacterSet(charactersIn: "?.!"))
-    let pattern = #/
-      ^(?:(?:покажи|найди|перечисли|какие|выведи)\s)?(?:(?:те\s|что\s)?из\s)?
-      (?:(все|всех|открыты[ех]|(?:не)?(?:завершенны|закрыты|выполненны)[ех])\s)?
-      задачи?(?:,?\sкоторые)?\s(?:
-      (?:связаны\sсо?|привязаны\sк|по|со?)\s(?:последней|самой\sновой|свежей)\sвстреч(?:ей|е|и)|
-      (?:связаны\sс|привязаны\sк|по|с)\s
+    let window = #/
+      \b(?:(?:последней|самой\sновой|свежей)\sвстреч(?:ей|е|и)|
       ((?:последн(?:их|им|ими)\s(?:двух|двум|двумя|трех|трем|тремя|[23])|
-      (?:двух|двум|двумя|трех|трем|тремя|[23])\sпоследн(?:их|им|ими))\sвстреч(?:ам|ами)?))
-      (?:\s(?:(?:еще|уже)\s)?(открыты|(?:не\s)?(?:закрыты|завершены|выполнены|
-      закрыли|завершили|выполнили|(?:успели|удалось)\s(?:закрыть|завершить|выполнить))))?$
+      (?:двух|двум|двумя|трех|трем|тремя|[23])\sпоследн(?:их|им|ими))\sвстреч(?:ам|ами)?))\b
       /#
-    guard let match = question.wholeMatch(of: pattern) else { return nil }
-    let before = match.1
-    let after = match.3
-    guard before == nil || after == nil else { return nil }
-    let count = match.2 == nil ? 1 : AgentScope.requestedMeetingCount(query)
-    guard let count, match.2 == nil || count > 1 else { return nil }
-    guard let filter = before ?? after, filter != "все", filter != "всех" else {
-      return .linkedTasksForLatestMeeting(.all, count: count)
+    guard let span = question.firstMatch(of: window) else { return nil }
+    let count = span.1 == nil ? 1 : AgentScope.requestedMeetingCount(query)
+    guard let count, span.1 == nil || count > 1 else { return nil }
+
+    // “Задачи, связанные с …” and “Связанные с … задачи” are the same
+    // request. “Обсуждали” requires reading the transcript instead.
+    let prefix = #/
+      (?:(?:покажи|найди|перечисли|какие|выведи)\s)?(?:(?:те\s|что\s)?из\s)?
+      (?:(все|всех|открыты[ех]|(?:не)?(?:завершенны|закрыты|выполненны)[ех])\s)?
+      (?:задачи?(?:,?\sкоторые)?(?:,?\s(?:связаны|привязаны|связанные|привязанные))?\s(?:со?|по|к)|
+      ((?:связанные\sсо?|привязанные\sк)))\s
+      /#
+    guard let head = question[..<span.range.lowerBound].wholeMatch(of: prefix) else { return nil }
+    var rest = question[span.range.upperBound...]
+    if head.2 != nil {
+      guard let subject = rest.prefixMatch(of: #/\sзадачи(?:,?\sкоторые)?/#) else { return nil }
+      rest = rest[subject.range.upperBound...]
+    }
+    let suffix = #/
+      (?:\s(?:(?:еще|уже)\s)?(открыты|(?:не\s)?(?:закрыты|завершены|выполнены|
+      закрыли|завершили|выполнили|(?:успели|удалось)\s(?:закрыть|завершить|выполнить))))?
+      (?:\s((?:поручены|назначены)\sмне|на\sмне))?
+      /#
+    guard let tail = rest.wholeMatch(of: suffix), head.1 == nil || tail.1 == nil else { return nil }
+    let mine = tail.2 != nil
+    guard let filter = head.1 ?? tail.1, filter != "все", filter != "всех" else {
+      return .linkedTasksForLatestMeeting(.all, count: count, mine: mine)
     }
     let open = filter.hasPrefix("не") || filter.hasPrefix("открыт")
-    return .linkedTasksForLatestMeeting(open ? .open : .completed, count: count)
+    return .linkedTasksForLatestMeeting(open ? .open : .completed, count: count, mine: mine)
   }
 }
 
@@ -92,7 +116,7 @@ enum AgentPlan {
       throw Failure.scope
     }
     switch plan {
-    case .linkedTasksForLatestMeeting(let status, let count):
+    case .linkedTasksForLatestMeeting(let status, let count, _):
       guard (1...3).contains(count) else { throw Failure.scope }
       let meetings: [Attachment]
       do {
@@ -112,11 +136,7 @@ enum AgentPlan {
       let names = meetings.map { "«\(AgentRun.literal($0.name))»" }.joined(separator: ", ")
       let owner = project
       let tasks = try perform(.listTasks) { model in
-        model.work.filter { task in
-          if status == .open && task.stage == .done { return false }
-          if status == .completed && task.stage != .done { return false }
-          return meetings.contains { task.linked(to: $0, project: owner) }
-        }
+        model.work.filter { plan.includes($0, meetings: meetings, project: owner) }
       }
       let label: String, heading: String
       switch status {

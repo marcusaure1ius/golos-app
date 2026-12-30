@@ -75,6 +75,11 @@ struct LocalQuestion: Sendable {
     let tokens = Self.words(quoted ?? normalized)
     for (i, token) in tokens.enumerated() {
       if quoted == nil && instructionSource && token == "инструкции" { continue }
+      // Treat a request to look in a source as framing, without discarding
+      // the same word in a quote or a search for the verb itself.
+      if quoted == nil, ["проверь", "проверьте", "посмотри", "посмотрите"].contains(token),
+         i + 2 < tokens.count, ["в", "по"].contains(tokens[i + 1]),
+         roles.scopes.contains(tokens[i + 2]) || tokens[i + 2] == "памяти" { continue }
       // Only disregard an auxiliary in a question about an action. A
       // literal quote, or the verb used on its own, remains searchable.
       if quoted == nil, i > 0, tokens[i - 1] == "кто", ["взялся", "взялась", "взялись"].contains(token),

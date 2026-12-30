@@ -109,9 +109,18 @@ DEFECTS = [
     ("AgentScope", '"не завел", "не заведен"', '"не зав", "не заведен"',
      "AgentFlowTests.testRecentMeetingTaskListsCannotProposeNewWork",
      "Вопрос о статусе запустил создание поручений"),
-    ("AgentReading", "latest.contains { task.linked", "latest.prefix(1).contains { task.linked",
+    ("ProjectAgent", "meetings.contains { task.linked", "meetings.prefix(1).contains { task.linked",
      "AgentFlowTests.testRecentMeetingTaskListsCannotProposeNewWork",
      "Нарушены границы выбранных встреч"),
+    ("AgentScope", '"предложи план", "составь план"', '"предложи план", "составь план", "поручен"',
+     "AgentFlowTests.testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
+     "Запрос своих задач позволил запустить сверку"),
+    ("ProjectAgent", 'if mine && task.who != "Я" { return false }', "",
+     "AgentFlowTests.testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
+     "Список моих задач потерял исполнителя"),
+    ("AgentPlanning", "if hasCode, query.literal == nil,", "if !hasCode, query.literal == nil,",
+     "AgentFlowTests.testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
+     "Поиск номера карточки разрешил запрос к постороннему источнику"),
     ("AgentChanges", "AgentScope.marksDone(turn.query) || ", "",
      "AgentFlowTests.testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
      "Для явного завершения задачи не создан черновик"),
@@ -251,7 +260,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 42 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 45 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"

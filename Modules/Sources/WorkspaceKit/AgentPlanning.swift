@@ -170,6 +170,15 @@ struct AgentPlanInput: Sendable {
       add("Сопоставить память и первоисточники", .init(.searchMemory), sources)
       return result
     }
+    // If the user explicitly names a card, a failed lookup must not be
+    // silently replaced with a different search. Keep document, memory,
+    // transcript and quoted-text questions on their own routes.
+    let hasCode = !TaskFilter.codes(in: query.withoutLiteral).isEmpty
+    if hasCode, query.literal == nil, !query.refersToDocument, !query.refersToMeeting,
+       !query.asksProjectMemory, !query.withoutLiteral.contains("источник"), allowed.contains(.listTasks) {
+      add("Показать задачи по номеру", tasks)
+      return result
+    }
     add("Найти факт в памяти проекта", .init(.searchMemory))
     // For current project decisions, the source search reconciles superseded
     // facts. Reading a historical quote directly would bypass corrections.
@@ -187,7 +196,6 @@ struct AgentPlanInput: Sendable {
       add("Найти фразу или цитату в материалах", sources)
     }
     let filter = TaskFilter(question: query, now: .now)
-    let hasCode = !TaskFilter.codes(in: query.withoutLiteral).isEmpty
     if !hasCode && !filter.all && !filter.completed {
       add("Показать открытые задачи", .init(.listTasks, "open"))
     }

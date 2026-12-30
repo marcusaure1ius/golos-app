@@ -524,6 +524,7 @@
         "testUnavailableRecordingCannotSilentlyFallBackToOlderMeeting"
       ],
       "WorkspaceKitTests.AgentFlowTests": [
+        "testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
         "testCorrectionsOverrideHistoricalQuotesAndDeletedSourceInvalidatesNote",
         "testDeadlineReleasesChatBeforeUncooperativeReaderOrPlannerReturns",
         "testExplicitComparisonDistinguishesManualFactFromOriginalEvidence",

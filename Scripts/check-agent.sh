@@ -40,6 +40,7 @@ required = {
         "testLinkedTasksAreNotExpandedToAllTasksByAPlanner",
         "testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
         "testRecentMeetingTaskListsCannotProposeNewWork",
+        "testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools",
         "testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview",
         "testSelectedDocumentIsolationPreviewAndStaleVersion",
         "testMemorySourceApprovalAndRevalidation",

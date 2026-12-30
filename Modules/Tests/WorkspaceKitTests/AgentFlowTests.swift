@@ -177,6 +177,38 @@ import XCTest
     XCTAssertTrue(ambiguous.text.contains("Несколько встреч"))
   }
 
+  func testAssigneeAndTaskIdentifierCannotTurnIntoOtherTools() async throws {
+    let f = AgentFixture()
+    let question = "Какие задачи с последних двух встреч поручены мне?"
+    f.m.work[0].links = [Attachment(f.m.meetings[3])]
+    f.m.work[1].links = [Attachment(f.m.meetings[2]), Attachment(f.m.meetings[3])]
+    f.m.work[1].who = "Я"
+    f.m.work.append(Work(id: 3, name: "Задача без связи", stage: .planned, who: "Я", prefix: "T"))
+    let before = f.m.work
+    f.stepJSON = #"{"plan":"list_meetings.2+list_tasks.all"}"#
+    try await f.send(question)
+    XCTAssertEqual(f.message.citations.compactMap(\.taskID), [2], "Список моих задач потерял исполнителя")
+    XCTAssertEqual(f.message.agentTools, [.listMeetings, .listTasks])
+    let turn = Turn(id: UUID(), query: LocalQuestion(question), files: [], targets: [], scope: "Весь проект")
+    XCTAssertEqual(f.m.localAgentAnswer(turn)?.sources.compactMap(\.taskID), [2])
+    XCTAssertNil(f.review)
+    f.stepJSON = #"{"plan":"list_meetings.2+read_transcript+list_tasks.all+compare_tasks"}"#
+    try await f.send(question)
+    XCTAssertEqual(f.message.status, .failed, "Запрос своих задач позволил запустить сверку")
+    XCTAssertNil(f.review)
+    XCTAssertEqual(f.m.work, before)
+
+    let tools: Set<AgentTool> = [.listMeetings, .listTasks, .readTranscript, .searchMemory, .searchSources]
+    let card = AgentPlanInput(question: "Что у нас по задаче T-404?", model: "test", allowed: tools, attached: false)
+    XCTAssertEqual(card.options.map(\.code), ["list_tasks.all"], "Поиск номера карточки разрешил запрос к постороннему источнику")
+    let quote = AgentPlanInput(question: "Где сказано «T-404»?", model: "test", allowed: tools, attached: false)
+    XCTAssertNoThrow(try quote.decode(#"{"plan":"search_sources"}"#))
+    let meeting = AgentPlanInput(question: "Что обсуждали по T-404 на последней встрече?", model: "test",
+                                 allowed: tools, attached: false)
+    XCTAssertNoThrow(try meeting.decode(#"{"plan":"list_meetings.1+read_transcript"}"#))
+    XCTAssertThrowsError(try meeting.decode(#"{"plan":"list_tasks.all"}"#))
+  }
+
   func testLinkedTasksAreNotExpandedToAllTasksByAPlanner() async throws {
     let f = AgentFixture()
     let question = "Какие открытые задачи связаны с последней встречей?"
