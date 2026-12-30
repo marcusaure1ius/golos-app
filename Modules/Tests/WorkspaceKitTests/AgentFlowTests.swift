@@ -3,6 +3,23 @@ import XCTest
 @testable import WorkspaceKit
 
 @MainActor final class AgentFlowTests: XCTestCase {
+  func testMarkDoneRequiresUnambiguousPositiveRequestAndApproval() async throws {
+    for request in ["Отметь задачу T-2 как выполненную.", "Пометь Т‑2 завершённой", "Пожалуйста, отметь T-2 как готовую"] {
+      let f = AgentFixture()
+      let before = f.m.work
+      f.stepJSON = #"{"plan":"list_tasks.all+update_task"}"#
+      try await f.send(request)
+      XCTAssertEqual(f.m.work, before)
+      XCTAssertEqual(f.review?.edits.first?.stage, .done, "Для явного завершения задачи не создан черновик")
+      XCTAssertEqual(f.review?.edits.first?.before?.code, "T-2")
+    }
+    for request in ["Не отмечай задачу T-2 выполненной", "Отметь T-2 не выполненной", "Отметь T-2 и T-3 выполненными",
+                    "Что значит «отметь T-2 как выполненную»?", "Отметь задачу T-2 как выполненную, если всё готово",
+                    "Отметь в тексте, что задача T-2 выполнена", "Отметь T-2 выполненной?"] {
+      XCTAssertFalse(AgentScope.requestsUpdate(LocalQuestion(request)), request)
+    }
+  }
+
   func testReviewRequiresTheSameRecentMeetingWindow() async throws {
     for change in ["cancelled", "unavailable", "loading", "older", "tie"] {
       let f = AgentFixture()

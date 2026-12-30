@@ -75,6 +75,10 @@ struct LocalQuestion: Sendable {
     let tokens = Self.words(quoted ?? normalized)
     for (i, token) in tokens.enumerated() {
       if quoted == nil && instructionSource && token == "инструкции" { continue }
+      // Only disregard an auxiliary in a question about an action. A
+      // literal quote, or the verb used on its own, remains searchable.
+      if quoted == nil, i > 0, tokens[i - 1] == "кто", ["взялся", "взялась", "взялись"].contains(token),
+         i + 1 < tokens.count, tokens[i + 1].hasSuffix("ть") { continue }
       // Do not let an infinitive ("проверить") agree with a different
       // sentence solely because "проверит" has the same stem.
       if quoted == nil && detail == .assignment && token.hasSuffix("ть") { continue }
@@ -244,6 +248,7 @@ struct LocalQuestion: Sendable {
     кто-то чего это этот этой этом эти этих нашу наш наших нас мой мои мне есть была были будет для над под или
     еще как раз там тут про при вот это его нее все они них без очень можно мне тебе себе сам так надо ли эту
     чем том тот указан указана указано сказано говорится написано известно найти найди поиск ищи покажи выведи
+    поищи поищите выясни выясните
     назови назовите дай расскажи объясни сообщи уточни сделать сделай подготовь составь выпиши приведи укажи помоги подскажи пожалуйста можешь
     покажите найдите подскажите выдели фраза фразу слово слову текст слова теме тему названию насчет поводу
     проекта проект проекте проектом проекту источники источник источника источниках материал материалы материала материалах

@@ -59,6 +59,7 @@ jobs:
           path: |
             .build/agent-quality.json
             .build/agent-project.json
+            .build/agent-alternate.json
             .build/check-local.*/review.html
             .build/check-local.*/revision.txt
             .build/check-local.*/ui.log

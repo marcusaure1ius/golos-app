@@ -85,6 +85,24 @@ DEFECTS = [
     ("AgentScope", "guard !used, let access,", "guard let access,",
      "ProjectBriefTests.testPermitRejectsExtraMissingAndReplayedConsent",
      "Разрешение на отправку можно использовать только один раз"),
+    ("LocalAnswer", "поищи поищите", "поищите",
+     "AgentExecutionTests.testQuestionFramingPreservesLiteralAndTopic",
+     "В память отправили глагол поиска"),
+    ("QuestionSources", "let marked = transcript ||", "let marked =",
+     "AgentExecutionTests.testQuestionFramingPreservesLiteralAndTopic",
+     "Описание выбранного источника стало предметом поиска"),
+    ("TaskDraft", r"(?:с|под)\s+названием", r"под\s+названием",
+     "AgentExecutionTests.testNamedDraftDoesNotConsumeQuotedScopeOrDeadline",
+     "В заголовок задачи попала служебная фраза"),
+    ("ProjectAgent", 'filter.hasPrefix("не") || ', "",
+     "AgentExecutionTests.testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards",
+     "Утеряна связь с последней встречей"),
+    ("AgentPlanning", "if query.latestMeeting {", "if false {",
+     "AgentExecutionTests.testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards",
+     "Планировщику разрешили показать все карточки вместо части"),
+    ("AgentChanges", "AgentScope.marksDone(turn.query) || ", "",
+     "AgentFlowTests.testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
+     "Для явного завершения задачи не создан черновик"),
     ("AgentChanges", "try recent?.check(model)", "// Ignore newer cancellations",
      "AgentFlowTests.testReviewRequiresTheSameRecentMeetingWindow",
      "Изменился набор последних встреч, задачи должны остаться прежними"),
@@ -221,7 +239,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 32 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 38 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"

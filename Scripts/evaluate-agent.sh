@@ -9,9 +9,16 @@ case "${GOLOS_AGENT_TRIAL:-}" in
   *) echo "Выберите локальную модель или отдельно разрешённое испытание OpenRouter. См. Docs/Agent.md"; exit 2 ;;
 esac
 : "${GOLOS_TRIAL_MODEL:?Укажите идентификатор модели}"
+quality=()
+case "${GOLOS_ALTERNATE_TRIAL:-0}" in
+  0) ;;
+  1) [[ "$GOLOS_AGENT_TRIAL" == loopback ]] || exit 2
+     quality=(--alternate) ;;
+  *) echo "GOLOS_ALTERNATE_TRIAL принимает 0 или 1"; exit 2 ;;
+esac
 mkdir -p .build
 run=$(mktemp -d "$PWD/.build/agent-model.XXXXXXXX")
 export GOLOS_TRIAL_REPORT="$run/report.json"
 echo "Отчёт $GOLOS_TRIAL_REPORT"
 python3 Scripts/test-modules.py --package-path Modules --filter 'ModelTrialTests.testSyntheticProvider'
-python3 Scripts/agent-quality.py "$GOLOS_TRIAL_REPORT"
+python3 Scripts/agent-quality.py ${quality[@]+"${quality[@]}"} "$GOLOS_TRIAL_REPORT"

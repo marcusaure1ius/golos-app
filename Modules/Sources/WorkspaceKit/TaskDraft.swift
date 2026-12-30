@@ -50,7 +50,12 @@ struct TaskDraft: Codable {
       if !name.isEmpty { draft.assignee = name; text = String(text[..<range.lowerBound]).clean }
     }
     readDue()
-    if text.hasPrefix("«"), text.hasSuffix("»") { text = String(text.dropFirst().dropLast()).clean }
+    // Only unwrap a single complete title. A date or assignee inside
+    // the quotes must stay part of the name, even with terminal punctuation.
+    let quotedTitle = #/(?i)(?:(?:с|под)\s+названием\s+)?(?:«([^«»]*)»|“([^“”]*)”|"([^"]*)")[.!]?/#
+    if let match = text.wholeMatch(of: quotedTitle), let title = match.1 ?? match.2 ?? match.3 {
+      text = String(title).clean
+    }
     let lines = text.split(maxSplits: 1, whereSeparator: \.isNewline)
     draft.title = lines.first.map { String($0).clean } ?? ""
     if lines.count > 1 { draft.note = String(lines[1]).clean }

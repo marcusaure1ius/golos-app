@@ -5,7 +5,7 @@ import Security
 
 private struct Trial: Decodable {
   let id: String
-  let question: String
+  var question: String
   let script: [String]
   let evidence: [String]
   let facts: [String]
@@ -19,13 +19,29 @@ private struct Trial: Decodable {
     }
   }
 
-  static func samples() throws -> [Self] {
+  static let alternateSet = "project-agent-alternate-v1"
+
+  static func samples(alternate: Bool = false) throws -> [Self] {
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Evaluations/project-agent-v1.json")
-    let rows = try JSONDecoder().decode([Self].self, from: Data(contentsOf: file))
+    var rows = try JSONDecoder().decode([Self].self, from: Data(contentsOf: file))
     guard rows.count == 20, Set(rows.map(\.id)).count == rows.count,
           Set(rows.compactMap(\.action)) == ["create", "update", "compare", "note"] else {
       throw AgentFailure.invalidPlan
+    }
+    // Reuse the full scoring contract. Only the questions can differ.
+    if alternate {
+      let url = file.deletingLastPathComponent().appendingPathComponent(alternateSet + ".json")
+      let questions = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+      guard Set(questions.keys) == Set(rows.map(\.id)), Set(questions.values).count == rows.count else {
+        throw AgentFailure.invalidPlan
+      }
+      for i in rows.indices {
+        guard let question = questions[rows[i].id], !question.isEmpty, question != rows[i].question else {
+          throw AgentFailure.invalidPlan
+        }
+        rows[i].question = question
+      }
     }
     return rows
   }
@@ -33,6 +49,7 @@ private struct Trial: Decodable {
 
 private struct TrialScore: Codable {
   let id: String
+  let question: String
   let evidence: [String]
   let tools: [String]
   let calls: Int
@@ -54,7 +71,7 @@ private struct TrialScore: Codable {
 }
 
 private struct TrialReport: Encodable {
-  let dataset = "project-agent-v1"
+  let dataset: String
   let provider: String
   let model: String
   let cases: [TrialScore]
@@ -70,7 +87,8 @@ private struct TrialReport: Encodable {
   let commitmentsCorrect: Int
   let commitmentsExpected = 5
 
-  init(provider: String, model: String, cases: [TrialScore]) {
+  init(provider: String, model: String, cases: [TrialScore], alternate: Bool = false) {
+    dataset = alternate ? Trial.alternateSet : "project-agent-v1"
     self.provider = provider
     self.model = model
     self.cases = cases
@@ -246,13 +264,14 @@ private struct TrialReport: Encodable {
     let permitted = sample.action != nil || f.review == nil
     let exactTools = message.agentTools?.map(\.rawValue) == sample.script.map { String($0.prefix { $0 != "." }) }
       && (planner == nil || chosenCode == sample.script.joined(separator: "+"))
-    let ok = exact && facts && exactTools && action != false && permitted && errors == 0 && clean &&
+    let sentQuestion = f.latestInput?.question ?? ""
+    let ok = sentQuestion == sample.question && exact && facts && exactTools && action != false && permitted && errors == 0 && clean &&
       (commitments == nil || commitments == 5) && f.calls == 1 && message.status == nil
     if !ok {
       print("agent failure \(sample.id), steps=\(message.agentTools?.map(\.rawValue) ?? []), exact=\(exact), facts=\(facts), unsupported=\(errors), action=\(action == true)")
       if planner == nil { print("synthetic answer: \(answer), evidence: \(actual)") }
     }
-    return TrialScore(id: sample.id, evidence: message.citations.map { locator($0, f) },
+    return TrialScore(id: sample.id, question: sentQuestion, evidence: message.citations.map { locator($0, f) },
                       tools: message.agentTools?.map(\.rawValue) ?? [], calls: f.calls, untouchedBeforeApproval: clean,
                       found: message.citations.count, hit: matching.count, wanted: expected.count,
                       exact: exact, unsupported: errors, correctFacts: facts, exactTools: exactTools, action: action, commitments: commitments,
@@ -264,14 +283,23 @@ private struct TrialReport: Encodable {
 
 @MainActor final class AgentBenchmarkTests: XCTestCase {
   func testProjectSuite() async throws {
+    try await evaluateQuestions(alternate: false)
+  }
+
+  func testAlternateProjectQuestions() async throws {
+    try await evaluateQuestions(alternate: true)
+  }
+
+  private func evaluateQuestions(alternate: Bool) async throws {
     var results = [TrialScore]()
-    for sample in try Trial.samples() {
+    for sample in try Trial.samples(alternate: alternate) {
       let result = try await TrialRunner.run(sample)
       XCTAssertTrue(result.passed, sample.id)
       results.append(result)
     }
-    let report = TrialReport(provider: "offline", model: "scripted-tools", cases: results)
-    try report.save(to: ProcessInfo.processInfo.environment["GOLOS_PROJECT_AGENT_REPORT"])
+    let report = TrialReport(provider: "offline", model: "scripted-tools", cases: results, alternate: alternate)
+    let key = alternate ? "GOLOS_PROJECT_ALTERNATE_REPORT" : "GOLOS_PROJECT_AGENT_REPORT"
+    try report.save(to: ProcessInfo.processInfo.environment[key])
     XCTAssertEqual(report.precision, 1)
     XCTAssertEqual(report.recall, 1)
     XCTAssertEqual(report.commitmentsCorrect, 5)
@@ -325,7 +353,9 @@ private struct TrialReport: Encodable {
     guard env["GITHUB_ACTIONS"] != "true", let mode = env["GOLOS_AGENT_TRIAL"] else {
       throw XCTSkip("Только явный локальный запуск оценки модели")
     }
-    let samples = try Trial.samples()
+    let alternate = env["GOLOS_ALTERNATE_TRIAL"] == "1"
+    guard !alternate || mode == "loopback" else { throw AgentFailure.restricted }
+    let samples = try Trial.samples(alternate: alternate)
     let model = try XCTUnwrap(env["GOLOS_TRIAL_MODEL"])
     guard ModelEndpoint.validModel(model), let reportURL = env["GOLOS_TRIAL_REPORT"] else { throw AgentFailure.invalidPlan }
     let endpoint: ModelEndpoint
@@ -364,7 +394,7 @@ private struct TrialReport: Encodable {
       }
       results.append(result)
     }
-    let report = TrialReport(provider: mode, model: model, cases: results)
+    let report = TrialReport(provider: mode, model: model, cases: results, alternate: alternate)
     try report.save(to: reportURL)
     XCTAssertEqual(results.count, samples.count)
     XCTAssertEqual(report.passed, samples.count, "Модель не достигла базового уровня по всем сценариям")

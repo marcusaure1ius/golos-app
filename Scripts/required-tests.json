@@ -508,6 +508,7 @@
         "testSlowProgressExtendsOnlyIdleDeadline"
       ],
       "WorkspaceKitTests.AgentBenchmarkTests": [
+        "testAlternateProjectQuestions",
         "testProjectSuite",
         "testRejectsUnsupportedClaims",
         "testValidCitationCannotHideAdditionalContradictions"
@@ -515,8 +516,11 @@
       "WorkspaceKitTests.AgentExecutionTests": [
         "testCancellationBeforeFirstTool",
         "testExecutionBudgetAndOrder",
+        "testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards",
+        "testNamedDraftDoesNotConsumeQuotedScopeOrDeadline",
         "testNoReadAfterProjectChangeOrNarrowingScope",
         "testOtherIntentsStayOnTheirExistingRoutes",
+        "testQuestionFramingPreservesLiteralAndTopic",
         "testUnavailableRecordingCannotSilentlyFallBackToOlderMeeting"
       ],
       "WorkspaceKitTests.AgentFlowTests": [
@@ -524,6 +528,7 @@
         "testDeadlineReleasesChatBeforeUncooperativeReaderOrPlannerReturns",
         "testExplicitComparisonDistinguishesManualFactFromOriginalEvidence",
         "testLinkedTasksAreNotExpandedToAllTasksByAPlanner",
+        "testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
         "testMemoryFromChangingFolderExplainsHowToPinWithoutSilentlySaving",
         "testMemorySourceApprovalAndRevalidation",
         "testMissingNoteAndAmbiguousAssignments",

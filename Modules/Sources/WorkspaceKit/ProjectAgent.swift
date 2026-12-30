@@ -33,21 +33,22 @@ enum AgentPlan {
     guard query.literal == nil, query.normalized.count <= 240 else { return nil }
     let question = query.normalized.trimmingCharacters(in: CharacterSet(charactersIn: "?.!"))
     let pattern = #/
-      ^(?:(?:покажи|найди|перечисли|какие)\s)?
-      (?:(все|открытые|незавершенные|незакрытые|закрытые|завершенные)\s)?
-      задачи\s(?:связаны\sс\sпоследней\sвстречей|привязаны\sк\sпоследней\sвстрече|
+      ^(?:(?:покажи|найди|перечисли|какие|выведи)\s)?(?:(?:те\s|что\s)?из\s)?
+      (?:(все|всех|открыты[ех]|(?:не)?(?:завершенны|закрыты|выполненны)[ех])\s)?
+      задачи?(?:,?\sкоторые)?\s(?:связаны\sс\sпоследней\sвстречей|привязаны\sк\sпоследней\sвстрече|
       по\sпоследней\sвстрече|с\sпоследней\sвстречи)
-      (?:\s(?:(?:еще|уже)\s)?(открыты|не\sзакрыты|не\sзавершены|закрыты|завершены))?$
+      (?:\s(?:(?:еще|уже)\s)?(открыты|(?:не\s)?(?:закрыты|завершены|выполнены|
+      закрыли|завершили|выполнили|(?:успели|удалось)\s(?:закрыть|завершить|выполнить))))?$
       /#
     guard let match = question.wholeMatch(of: pattern) else { return nil }
     let before = match.1
     let after = match.2
     guard before == nil || after == nil else { return nil }
-    switch before ?? after {
-    case "закрытые", "завершенные", "закрыты", "завершены": return .linkedTasksForLatestMeeting(.completed)
-    case "все", nil: return .linkedTasksForLatestMeeting(.all)
-    default: return .linkedTasksForLatestMeeting(.open)
+    guard let filter = before ?? after, filter != "все", filter != "всех" else {
+      return .linkedTasksForLatestMeeting(.all)
     }
+    let open = filter.hasPrefix("не") || filter.hasPrefix("открыт")
+    return .linkedTasksForLatestMeeting(open ? .open : .completed)
   }
 }
 

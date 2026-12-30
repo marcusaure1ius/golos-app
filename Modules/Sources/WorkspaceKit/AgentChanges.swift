@@ -219,7 +219,9 @@ extension AgentRun {
       edit.draft.due = TaskDeadline.string(date)
     } else if q.contains("в работу") || q.contains("в работе") { edit.stage = .doing }
     else if q.contains("в план") || q.contains("открой заново") { edit.stage = .planned }
-    else if q.contains("закрой") || q.contains("заверши") || q.contains("готово") { edit.stage = .done }
+    else if AgentScope.marksDone(turn.query) || q.contains("закрой") || q.contains("заверши") || q.contains("готово") {
+      edit.stage = .done
+    }
     _ = cite(Attachment(task))
     changes = [edit]
     sections.append(edit.valid ? "Проверь изменения в **\(task.code)**." : "Уточни, что изменить в **\(task.code)**.")

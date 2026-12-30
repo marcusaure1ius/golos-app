@@ -3,11 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
-unset GOLOS_AGENT_TRIAL GOLOS_CONFIRM_PAID_TRIAL GOLOS_TRIAL_BASE GOLOS_TRIAL_MODEL GOLOS_TRIAL_USD GOLOS_TRIAL_REPORT
+unset GOLOS_AGENT_TRIAL GOLOS_CONFIRM_PAID_TRIAL GOLOS_TRIAL_BASE GOLOS_TRIAL_MODEL GOLOS_TRIAL_USD GOLOS_TRIAL_REPORT GOLOS_ALTERNATE_TRIAL
 export GOLOS_AGENT_EVAL_REPORT="$PWD/.build/agent-quality.json"
 export GOLOS_PROJECT_AGENT_REPORT="$PWD/.build/agent-project.json"
+export GOLOS_PROJECT_ALTERNATE_REPORT="$PWD/.build/agent-alternate.json"
 : > "$GOLOS_AGENT_EVAL_REPORT"
 : > "$GOLOS_PROJECT_AGENT_REPORT"
+: > "$GOLOS_PROJECT_ALTERNATE_REPORT"
 args=()
 case "${1:-}" in
   "") args=(--filter 'Agent(Quality|Execution|Benchmark|Protocol|Flow)Tests') ;;
@@ -26,6 +28,8 @@ required = {
         "testExecutionBudgetAndOrder", "testNoReadAfterProjectChangeOrNarrowingScope",
         "testCancellationBeforeFirstTool", "testOtherIntentsStayOnTheirExistingRoutes",
         "testUnavailableRecordingCannotSilentlyFallBackToOlderMeeting",
+        "testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards", "testNamedDraftDoesNotConsumeQuotedScopeOrDeadline",
+        "testQuestionFramingPreservesLiteralAndTopic",
     ],
     "AgentQualityTests": [
         "testLinkedTasksBenchmark", "testScoringRejectsUncitedClaimsAndWrongCitations",
@@ -34,6 +38,7 @@ required = {
         "testThreeMeetingsEditCancelPersistAndRepeat",
         "testWorkspaceConflictRollsBackAllProposedChanges",
         "testLinkedTasksAreNotExpandedToAllTasksByAPlanner",
+        "testMarkDoneRequiresUnambiguousPositiveRequestAndApproval",
         "testUpdatedPermissionsEditedCardsAndSelectionInvalidateReview",
         "testSelectedDocumentIsolationPreviewAndStaleVersion",
         "testMemorySourceApprovalAndRevalidation",
@@ -52,7 +57,7 @@ required = {
         "testPartialComparisonIsNeitherOfferedNorExecuted",
         "testAnExplicitMemoryRequestCannotSilentlyBecomeJustReading",
     ],
-    "AgentBenchmarkTests": ["testProjectSuite", "testRejectsUnsupportedClaims"],
+    "AgentBenchmarkTests": ["testProjectSuite", "testAlternateProjectQuestions", "testRejectsUnsupportedClaims"],
 }
 missing = [name for suite, names in required.items() for name in names
            if f"WorkspaceKitTests.{suite} {name}]' passed" not in log]
@@ -61,6 +66,7 @@ if missing:
 
 PY
 python3 Scripts/agent-quality.py --offline --links "$GOLOS_AGENT_EVAL_REPORT" "$GOLOS_PROJECT_AGENT_REPORT"
+python3 Scripts/agent-quality.py --offline --alternate "$GOLOS_PROJECT_ALTERNATE_REPORT"
 if [[ "${1:-}" == --all ]]; then
   python3 Scripts/verify-tests.py modules .build/agent-tests.log
   python3 Scripts/test_release.py -v

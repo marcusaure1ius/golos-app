@@ -118,6 +118,7 @@ def validate(report, baseline, samples, offline):
     rows = matching_rows(report, samples)
     failed = []
     for row, sample in zip(rows, samples):
+        require(row.get("question") == sample["question"], "Подменён вопрос " + sample["id"])
         if report.get("provider") == "openrouter":
             usage = row.get("usage", {})
             require(all(type(usage.get(k)) is int and usage[k] >= 0 for k in ("inputTokens", "outputTokens"))
@@ -159,6 +160,7 @@ def check_regressions(report, baseline, samples):
         ("wrong references", lambda rows: rows[0].update(hit=0, found=0, wanted=0)),
         ("fabricated facts", lambda rows: rows[0].update(unsupported=1)),
         ("wrong tool", lambda rows: rows[0].update(exactTools=False)),
+        ("substituted prompt", lambda rows: rows[0].update(question=rows[1]["question"])),
         ("invalid flag", lambda rows: rows[0].update(passed="false")),
         ("wrong timestamp", lambda rows: next(r for r in rows if r["timecodes"]).update(timecodes=0)),
         ("missing action", lambda rows: next(r for r in rows if r.get("action")).pop("action")),
@@ -198,6 +200,7 @@ def check_regressions(report, baseline, samples):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--alternate", action="store_true")
     parser.add_argument("reports", type=Path, nargs="+")
     parser.add_argument("--links", type=Path)
     args = parser.parse_args()
@@ -218,8 +221,23 @@ def main():
     require(hashlib.sha256(path.read_bytes()).hexdigest() == base["sha256"],
             "Состав или ожидаемые ответы набора изменились. Проверьте версию и базу сравнения.")
     samples = read(path)
+    if args.alternate:
+        path = DATA / "project-agent-alternate-v1.json"
+        require(hashlib.sha256(path.read_bytes()).hexdigest() ==
+                "a458d4e352f79cd6c43ebfc46e824ae1bf784699fa8c2874c54192daf74a7126",
+                "Изменился контрольный набор переформулировок.")
+        questions = read(path)
+        require(set(questions) == {item["id"] for item in samples}
+                and len(set(questions.values())) == len(samples)
+                and all(questions[item["id"]].strip() and questions[item["id"]] != item["question"] for item in samples),
+                "Набор переформулировок неполный или содержит повторы.")
+        samples = [{**item, "question": questions[item["id"]]} for item in samples]
+        # The original timing references are only for the original prompts.
+        base = {**base, "dataset": path.stem, "references": []}
     for path_report in args.reports:
         report = read(path_report)
+        if args.alternate and not args.offline:
+            require(report.get("provider") == "loopback", "Переформулировки проверяем только локально.")
         observed = validate(report, base, samples, args.offline)
         if args.offline:
             check_regressions(report, base, samples)

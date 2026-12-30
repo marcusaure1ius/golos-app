@@ -42,8 +42,17 @@ struct AgentScope {
     return nil
   }
 
+  static func marksDone(_ query: LocalQuestion) -> Bool {
+    let command = #/
+      (?:пожалуйста,?\s)?(?:отметь|пометь)(?:те)?\s(?:задачу\s)?(?:[тt]|ml)[‑–-][0-9]+
+      \s(?:как\s)?(?:выполненн|завершенн|закрыт|готов)(?:ую|ой)[.!]?
+      /#
+    return query.literal == nil && query.normalized.wholeMatch(of: command) != nil
+  }
+
   static func requestsUpdate(_ query: LocalQuestion) -> Bool {
-    query.normalized.range(of: #"^(?:пожалуйста,?\s+)?(?:закрой|заверши|переведи|измени|обнови|переименуй|перенеси|назначь|открой заново|верни в работу)\s+"#,
+    if marksDone(query) { return true }
+    return query.normalized.range(of: #"^(?:пожалуйста,?\s+)?(?:закрой|заверши|переведи|измени|обнови|переименуй|перенеси|назначь|открой заново|верни в работу)\s+"#,
                            options: .regularExpression) != nil &&
       (!TaskFilter.codes(in: query.normalized).isEmpty || query.normalized.contains("задач"))
   }

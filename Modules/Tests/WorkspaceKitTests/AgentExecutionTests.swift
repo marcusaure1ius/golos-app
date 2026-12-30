@@ -85,4 +85,62 @@ import XCTest
       XCTAssertNil(AgentPlan.local(LocalQuestion(text)), text)
     }
   }
+
+  func testLastMeetingDoesNotDropFiltersOrReadUnrelatedCards() {
+    for (text, status) in [
+      ("Покажи те из открытых задач, которые связаны с последней встречей.", "open"),
+      ("Что из задач с последней встречи уже удалось завершить?", "done"),
+      ("Какие задачи с последней встречи ещё не успели выполнить?", "open"),
+      ("Перечисли завершённые задачи, которые привязаны к последней встрече", "done")
+    ] {
+      let plan = AgentPlan.local(LocalQuestion(text))
+      XCTAssertEqual(plan?.taskStep, AgentStep(.listTasks, status), "Утеряна связь с последней встречей")
+    }
+    for text in ["Что из задач с последней встречи нужно закрыть?", "Покажи те из моих задач, которые связаны с последней встречей",
+                 "Открытые задачи по последней встрече уже закрыты?", "Какие задачи с последней встречи успели закрыть в июне?",
+                 "На последней встрече обсуждали открытые задачи", "Найди «задачи по последней встрече»"] {
+      XCTAssertNil(AgentPlan.local(LocalQuestion(text)), text)
+    }
+    for text in ["Задачи с последней встречи у Антона", "Какие задачи проекта обсуждали на последней встрече?",
+                 "Покажи те из моих задач, которые связаны с последней встречей",
+                 "Что из задач с последней встречи нужно закрыть?"] {
+      let input = AgentPlanInput(question: text, model: "synthetic",
+                                 allowed: [.listMeetings, .readTranscript, .listTasks, .projectContext], attached: false)
+      XCTAssertFalse(input.options.contains { $0.steps.contains { $0.tool == .listTasks } },
+                     "Планировщику разрешили показать все карточки вместо части")
+      XCTAssertThrowsError(try input.decode(#"{"plan":"list_tasks.open"}"#))
+      if text.contains("обсуждали") {
+        XCTAssertNoThrow(try input.decode(#"{"plan":"list_meetings.1+read_transcript"}"#))
+      }
+    }
+  }
+
+  func testNamedDraftDoesNotConsumeQuotedScopeOrDeadline() throws {
+    for (text, title) in [
+      ("Добавь задачу с названием «Проверить смету».", "Проверить смету"),
+      ("Заведи задачу под названием “Выпуск 2.1 завтра”", "Выпуск 2.1 завтра"),
+      ("Создай задачу с названием \"Валидация, исполнитель: Олег\".", "Валидация, исполнитель: Олег"),
+      ("Создай задачу с названием продукта на коробке", "с названием продукта на коробке"),
+      ("Создай задачу «Смета» и «Договор»", "«Смета» и «Договор»")
+    ] {
+      let draft = try XCTUnwrap(TaskDraft.command(text, now: .now))
+      XCTAssertEqual(draft.title, title, "В заголовок задачи попала служебная фраза")
+      XCTAssertEqual(draft.assignee, "Я")
+      XCTAssertEqual(draft.due, TaskDeadline.none)
+    }
+    let dated = try XCTUnwrap(TaskDraft.command("Создай задачу с названием «Смета за завтра» до 2028-02-29", now: .now))
+    XCTAssertEqual(dated.title, "Смета за завтра")
+    XCTAssertNotEqual(dated.due, TaskDeadline.none)
+  }
+
+  func testQuestionFramingPreservesLiteralAndTopic() {
+    let q = LocalQuestion("Поищи в памяти проекта, что решили насчёт лимита для пилота")
+    XCTAssertTrue(q.fitsMemoryTopic("Лимит для пилота равен 12."), "В память отправили глагол поиска")
+    XCTAssertFalse(q.fitsMemoryTopic("Лимит для внешнего запуска равен 11."))
+    XCTAssertFalse(LocalQuestion("Поищи в памяти «Поищи»").fitsMemoryTopic("Ответ отсутствует"))
+    XCTAssertTrue(LocalQuestion("Поищи в памяти «Поищи»").fitsMemoryTopic("Поищи здесь"))
+    let request = LocalQuestion("Выясни по расшифровке этой встречи, кто взялся подготовить макет.")
+    XCTAssertEqual(request.terms, LocalQuestion("Кто подготовит макет?").terms, "Описание выбранного источника стало предметом поиска")
+    XCTAssertTrue(LocalQuestion("Кто перенёс встречи?").terms.contains(LocalQuestion.root("встречи")))
+  }
 }

@@ -37,7 +37,9 @@ struct QuestionSources: Sendable {
       let audio = Self.audioWords.contains(word)
       guard audio || Self.fileWords.contains(word) else { continue }
       let previous = i > 0 ? tokens[i - 1] : ""
-      let marked = Self.signals.contains(previous) ||
+      let transcript = word == "встречи" && previous == "этой" && i >= 2 &&
+        ["расшифровке", "расшифровки", "протоколе", "протокола", "записи"].contains(tokens[i - 2])
+      let marked = transcript || Self.signals.contains(previous) ||
         ["последн", "прикрепленн", "приложенн", "выбранн", "загруженн"].contains(where: previous.hasPrefix)
       if i > 0 && !marked && !summary && i != namedToken && Self.objects.contains(word) {
         subjects.insert(word)

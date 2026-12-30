@@ -214,6 +214,12 @@ struct AgentPlanInput: Sendable {
         add("Дать обзор проекта с открытыми задачами", .init(.projectContext), .init(.listTasks, "open"))
       }
     }
+    // Explicit links and comparisons already returned above. When a
+    // narrower meeting filter isn't supported, a list of project tasks
+    // cannot satisfy it. A transcript question can still be answered.
+    if query.latestMeeting {
+      result.removeAll { $0.steps.contains { $0.tool == .listTasks } }
+    }
     return result
   }
 
