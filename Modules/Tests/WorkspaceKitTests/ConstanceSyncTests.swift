@@ -154,6 +154,7 @@ import XCTest
     m.work[0].note = "Уточнить время"
     m.work[0].who = "Мария"
     let edit = try review(m, 1)
+    XCTAssertEqual(edit.previewActionTitle, "Проверить отправку")
     let fields = try XCTUnwrap(edit.outgoingPreview)
     XCTAssertFalse(fields.message.contains("новая карточка"))
     XCTAssertFalse(fields.message.contains("статус"))
@@ -227,6 +228,13 @@ import XCTest
     await b.syncNow(using: board)
     let conflict = try review(b, 1)
     XCTAssertEqual(conflict.reason, .conflict)
+    XCTAssertEqual(conflict.previewActionTitle, "Проверить отправку из «Голоса»",
+                   "В конфликте не указана версия для отправки")
+    let checked = try await ConstanceReviewView.Confirmation(conflict, in: b)
+    XCTAssertEqual(checked.item, conflict)
+    XCTAssertEqual(board.actions, ["edit"])
+    XCTAssertNil(b.constance?.records[conflict.id]?.intent)
+    await failure(.changed) { _ = try await ConstanceReviewView.Confirmation(oldMove, in: b) }
     XCTAssertThrowsError(try b.approveBoardChange(oldMove))
     XCTAssertEqual(conflict.peer?.plannedDate, "2029-08-18")
     XCTAssertEqual(conflict.local?.plannedDate, original.plannedDate)

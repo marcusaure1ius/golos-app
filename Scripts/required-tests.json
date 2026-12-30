@@ -832,6 +832,7 @@
         "testQuotedAssignmentBelongsToTheReviewedTaskOnly",
         "testQuotedFieldsAreOptionalAndNeverOverwriteManualEdits",
         "testReviewEditsPersistAndReopeningCannotCreateADuplicate",
+        "testShortenedChatTitlesAlwaysSignalOmittedText",
         "testSubtaskProgressIncludesTheRequestedItemsAndKeepsItsProject",
         "testTaskAnswerDoesNotStripComparisonsOrLiteralMarkdownFromTheOriginalNote",
         "testTaskQuestionsTreatDatesAsConditionsInsteadOfLooseKeywords",

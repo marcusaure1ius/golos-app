@@ -187,6 +187,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
     private var configuration: AnyCancellable?
     private var stamp: String?
     private var sending: UUID?
+    private var previewJob: MemoryQueueJob?
     private var watchedSources: [MemorySourceReference] = []
     private var watchedIdentities: [String:String] = [:]
     private var active = false
@@ -257,9 +258,17 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
         generation = UUID(); operation?.cancel(); operation = nil; busy = false
         if let request { Task { [worker] in await worker.discardPreview(request.id) } }
         if let sending { Task { [worker] in await worker.cancelApproval(sending) } }
-        request = nil; sending = nil
+        request = nil; sending = nil; previewJob = nil
         inspected = nil; meetingStarts = [:]; inspectedState = nil; correction = nil; relatedEvents = []; retiredEvents = []; linksLimited = false; destination = nil
     }
+    // The durable snapshot can still say "needsConsent" while the approved
+    // request is in flight. Only override that specific batch in the panel.
+    func isSending(_ job: MemoryQueueJob) -> Bool {
+        guard busy, sending != nil, let previewJob, job.projectID == projectID else { return false }
+        return job.id == previewJob.id && job.sequence == previewJob.sequence &&
+            job.cycle == previewJob.cycle && job.generation == previewJob.generation
+    }
+
     func permissionOwners(for job: MemoryQueueJob) -> Set<UUID> {
         (sourceOwners[job.source] ?? []).union([job.projectID])
     }
@@ -453,6 +462,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
                 try current(id)
                 guard let prepared else { return }
                 stamp = try await store.memoryPanelStamp(); try current(id)
+                previewJob = job
                 request = prepared; watchedSources = prepared.consumedSources
                 watchedIdentities = Dictionary(prepared.consumedSources.map { (fileKey($0),$0.fileStamp) },uniquingKeysWith:{ a,_ in a }); busy = false
             } catch {
@@ -471,7 +481,7 @@ nonisolated struct MemoryCorrectionPreview: Identifiable, Sendable {
                 guard try await store.memoryPanelStamp() == stamp else { throw ProjectMemoryError.stale }
                 try current(id)
                 try await worker.approvePreview(pending.id); try current(id)
-                sending = nil; busy = false; reload()
+                sending = nil; previewJob = nil; busy = false; reload()
             } catch { await worker.discardPreview(pending.id); fail(error,id:id) }
         }
     }

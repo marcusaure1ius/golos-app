@@ -364,7 +364,8 @@ extension Conversation {
     let prefix = line.prefix(52)
     if let lastSpace = prefix.lastIndex(where: \.isWhitespace),
        prefix.distance(from: prefix.startIndex, to: lastSpace) >= 34 {
-      return String(prefix[..<lastSpace]).trimmingCharacters(in: CharacterSet(charactersIn: " ,;:—-"))
+      let words = String(prefix[..<lastSpace]).trimmingCharacters(in: CharacterSet(charactersIn: " ,;:—-…"))
+      if !words.isEmpty { return words + "…" }
     }
     return String(prefix).trimmingCharacters(in: .whitespaces) + "…"
   }

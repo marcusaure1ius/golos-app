@@ -402,6 +402,15 @@ final class TaskWorkflowTests: XCTestCase {
     XCTAssertEqual(Conversation.initialTitle("Кто придёт на встречу?"), "Кто придёт на встречу?")
   }
 
+  @MainActor func testShortenedChatTitlesAlwaysSignalOmittedText() {
+    let long = "Сверь задачи с договорённостями за последние три встречи и предложи план"
+    XCTAssertEqual(Conversation.initialTitle(long), "Сверь задачи с договорённостями за последние три…",
+                   "Заголовок потерял признак сокращения на границе слов")
+    XCTAssertEqual(Conversation.initialTitle("  Короткий\n вопрос?  "), "Короткий вопрос?")
+    XCTAssertEqual(Conversation.initialTitle(String(repeating: "🌍", count: 52)), String(repeating: "🌍", count: 52))
+    XCTAssertTrue(Conversation.initialTitle(String(repeating: "🌍", count: 53)).hasSuffix("…"))
+  }
+
   @MainActor func testPlanningQuestionsChangeScopeEvenAfterASpecificTask() throws {
     let m = Model.empty(name: "Закупки")
     let cal = TaskDeadline.calendar

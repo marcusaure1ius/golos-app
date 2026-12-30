@@ -876,8 +876,13 @@ import Testing
         f.releaseOnFinish(release)
         f.base.spy.afterAttempt = { attempt in try await original?(attempt); await entered.signal(); await release.wait() }
         await f.worker.start(); await f.worker.waitUntilIdle(); try await f.open(p)
-        f.model.prepare(try await f.job(doc.uuidString)); try await f.settle(); f.model.send(); await entered.wait()
+        let pending = try await f.job(doc.uuidString)
+        f.model.prepare(pending); try await f.settle()
+        #expect(!f.model.isSending(pending))
+        f.model.send(); await entered.wait()
+        #expect(f.model.isSending(pending) && !f.model.canSend)
         f.model.projectID = q; await release.signal(); try await f.settle(); await f.worker.waitUntilIdle()
+        #expect(!f.model.isSending(pending))
         #expect(f.model.projectID == q && f.model.request == nil && f.model.heads.isEmpty)
         #expect(try await f.base.history.history(projectID:p).entries.isEmpty)
         #expect(f.base.spy.calls == 1)
@@ -894,6 +899,7 @@ import Testing
         let old = try await f.job(doc.uuidString)
         await f.worker.cancel(old.sequence); await f.worker.retry(old.sequence)
         let newer = try await f.job(doc.uuidString)
+        #expect(!f.model.isSending(newer))
         f.model.close()
         for _ in 0..<10 { await Task.yield() }
         let stillNewer = try await f.job(doc.uuidString)
@@ -987,9 +993,11 @@ import Testing
         f.base.spy.afterAttempt = { i in try await original?(i); await entered.signal(); await release.wait() }
         f.base.spy.failure = URLError(.notConnectedToInternet)
         f.model.prepare(try await f.job("long")); try await f.settle(); f.model.send(); await entered.wait()
-        for _ in 0..<20 { if f.model.queue.jobs.contains(where:{ $0.state == .running }) { break }; await Task.yield() }
+        let displayed = try #require(f.model.queue.jobs.first { $0.source.externalID == "long" })
+        #expect(f.model.isSending(displayed) && !f.model.canSend)
         try capture("working")
         await release.signal(); try await f.settle(); await f.worker.waitUntilIdle(); f.model.reload(); try await f.settle()
+        #expect(!f.model.isSending(displayed))
         #expect(try await f.job("long").state == .failed && f.base.spy.calls == 2)
         try capture("network-error")
         f.base.spy.failure = nil

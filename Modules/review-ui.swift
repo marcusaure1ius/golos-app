@@ -39,6 +39,7 @@ let scenes: [Scenario] = [
     .init("boardConnect", "Подключение Constance", 960, 635),
     .init("boardConflict", "Состояние доски Constance"),
     .init("boardDecision", "Сравнение двух версий", 672, 510),
+    .init("boardConfirm", "Подтверждение отправки в Constance", 672, 510),
     .init("boardTasks", "Состояние сверки в задачах"),
     .init("suggestions", "Входящие · поручения без задач"),
     .init("notificationOptions", "Уведомления", 960, 635),
@@ -268,7 +269,7 @@ func review(_ folder: URL, reference: URL?) throws {
     // both current frames, dimensions and theme contrast for every route.
     let previous = reference.flatMap { try? String(contentsOf: $0.appendingPathComponent("revision.txt"), encoding: .utf8) }
     let legacy = previous?.trimmingCharacters(in: .whitespacesAndNewlines) == "d120359870bc8e548df64877c11dc178c5c6f1ad"
-    let added = ["agentBrief","boardConnect","boardConflict","boardDecision","boardTasks","suggestions","notificationOptions","rules","ruleHistory","ruleResult"]
+    let added = ["agentBrief","boardConnect","boardConflict","boardDecision","boardConfirm","boardTasks","suggestions","notificationOptions","rules","ruleHistory","ruleResult"]
     for scene in scenes {
         var light: Frame?
         for dark in [false, true] {
@@ -285,6 +286,10 @@ func review(_ folder: URL, reference: URL?) throws {
                 if scene.id == "tooltip" || scene.id == "attachments" {
                     let plain = try Frame(folder.appendingPathComponent("workspace/task-" + (dark ? "dark" : "light") + ".png"), scene)
                     guard picture.changes(from: plain).significant else { throw CheckError("Нет отличий от окна без всплывающего элемента") }
+                }
+                if scene.id == "boardConfirm" {
+                    let decision = try Frame(folder.appendingPathComponent("workspace/boardDecision-" + (dark ? "dark" : "light") + ".png"), scene)
+                    guard picture.changes(from: decision).significant else { throw CheckError("Нет отдельного шага подтверждения отправки") }
                 }
                 if legacy && added.contains(scene.id) {
                     status = "Новый экран с версии 1.1.0 · проверить вручную"

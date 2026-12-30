@@ -11,14 +11,14 @@ struct WorkspaceVisualTests {
     case task, narrow, board, list, newTask, deadline, inbox, search, project, transcript
     case appearance, blank, quick, conversation, tooltip, attachments
     case agentConsent, agentReview, agentSaved, agentStopped
-    case agentBrief, boardConnect, boardConflict, boardDecision, boardTasks, suggestions, notificationOptions
+    case agentBrief, boardConnect, boardConflict, boardDecision, boardConfirm, boardTasks, suggestions, notificationOptions
     case rules, ruleHistory, ruleResult
     case boardLocal, rulePaused, ruleSource
     case boardHeld, boardPending, inboxCompact, ruleCompact, ruleCompleted, ruleMissing
 
     var size: CGSize {
       switch self {
-      case .boardDecision: CGSize(width: 672, height: 510)
+      case .boardDecision, .boardConfirm: CGSize(width: 672, height: 510)
       case .boardHeld: CGSize(width: 680, height: 835)
       case .quick: CGSize(width: 366, height: 106)
       case .conversation: CGSize(width: 366, height: 650)
@@ -65,6 +65,7 @@ struct WorkspaceVisualTests {
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let board = TestBoard(environmentID: try #require(UUID(uuidString: "60411d10-ae55-40f7-8113-a66e98074a77")))
     var decision: ConstanceReplica.Review?
+    var confirmation: ConstanceReviewView.Confirmation?
     defer { withExtendedLifetime(board) {} }
     let library = Library(location: temporary.appendingPathComponent("Workspace.json"), knowledge: board.knowledge)
     defer { library.pending?.cancel() }
@@ -80,7 +81,7 @@ struct WorkspaceVisualTests {
       agent.route = ModelRoute(endpoint: try ModelEndpoint("http://127.0.0.1:8080/v1"), model: "local-model")
     }
     if [.boardLocal, .rulePaused, .ruleSource, .boardHeld, .boardPending, .inboxCompact, .ruleCompact, .ruleCompleted, .ruleMissing,
-        .rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict, .boardDecision, .boardTasks].contains(scene) {
+        .rules, .ruleHistory, .ruleResult, .suggestions, .notificationOptions, .boardConnect, .boardConflict, .boardDecision, .boardConfirm, .boardTasks].contains(scene) {
       let project = Model.empty(name: "Запуск сервиса")
       project.work = [.init(id: 1, name: "Обновить прототип", stage: .doing),
                       .init(id: 2, name: "Утвердить состав группы", stage: .done)]
@@ -142,7 +143,7 @@ struct WorkspaceVisualTests {
         model.open(.tasks)
         model.side = false
       }
-    case .boardConnect, .boardConflict, .boardDecision, .boardTasks:
+    case .boardConnect, .boardConflict, .boardDecision, .boardConfirm, .boardTasks:
       if scene != .boardConnect {
         model.work = []
         try model.connectBoard(board.config(model), board: board.snapshot, key: "test-only")
@@ -152,7 +153,11 @@ struct WorkspaceVisualTests {
         model.constance?.refreshed = Date(timeIntervalSince1970: 1_797_800_000)
         let changes = try #require(try model.constance?.reviews(for: model.work))
         try #require(changes.count == 1 && changes[0].reason == .conflict)
-        if scene == .boardDecision { decision = changes[0] }
+        if scene == .boardDecision || scene == .boardConfirm { decision = changes[0] }
+        if scene == .boardConfirm {
+          confirmation = try await ConstanceReviewView.Confirmation(changes[0], in: model)
+          try #require(board.actions.isEmpty && model.constance?.records[changes[0].id]?.intent == nil)
+        }
       }
       if scene == .boardTasks { model.open(.tasks) }
       else { model.openConstance() }
@@ -256,7 +261,7 @@ struct WorkspaceVisualTests {
     let content = Group {
       if panel { QuickPanel().background(dark ? Color.black : Color.white) }
       else if let decision {
-        ConstanceReviewView(item: decision, close: {}).buttonStyle(.plain).font(.system(size: 13.5))
+        ConstanceReviewView(item: decision, confirmation: confirmation, close: {}).buttonStyle(.plain).font(.system(size: 13.5))
           .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
           .background(Color(nsColor: .windowBackgroundColor))
       } else { Root() }

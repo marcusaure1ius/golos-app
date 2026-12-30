@@ -105,9 +105,9 @@ struct QuickPanel: View {
         }.disabled(m.responding == nil && (quick.voice.active || quick.input.clean.isEmpty || m.importing || !m.hasAnswerScope))
           .help(m.responding != nil ? "Остановить ответ" : "Отправить")
           .accessibilityLabel(m.responding != nil ? "Остановить ответ" : "Отправить")
-      }.padding(.leading, 12).padding(.trailing, 7).frame(height: 43).background(
-        UI.faint, in: Capsule()
-      ).overlay(Capsule().stroke(UI.line))
+      }.padding(.leading, 12).padding(.trailing, 7).frame(height: 43)
+        .background(UI.faint, in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(UI.line, lineWidth: 1))
     }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).background(
       .regularMaterial, in: RoundedRectangle(cornerRadius: 27)
     ).clipShape(RoundedRectangle(cornerRadius: 27)).overlay(

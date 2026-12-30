@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           make check-ui | tee "$RUNNER_TEMP/visual.log"
-          grep -Fxq 'UI_REVIEW checked=88 flagged=0 compared=false' "$RUNNER_TEMP/visual.log"
+          grep -Fxq 'UI_REVIEW checked=90 flagged=0 compared=false' "$RUNNER_TEMP/visual.log"
           grep -Fxq 'UI_COMPOSER checked=4 visibleLines=6' "$RUNNER_TEMP/visual.log"
       - name: Build macOS app and run unit tests
         # The signing Mac runs these suites with real Vision and Russian NLP

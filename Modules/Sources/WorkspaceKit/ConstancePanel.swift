@@ -358,6 +358,11 @@ struct ConstancePanel: View {
 }
 
 extension ConstanceReplica.Review {
+  var previewActionTitle: String {
+    if local == nil { return "Проверить удаление" }
+    return reason == .conflict ? "Проверить отправку из «Голоса»" : "Проверить отправку"
+  }
+
   var outgoingPreview: (message: String, description: String?)? {
     guard let local else { return nil }
     let board = "На доске «\(config.environment.name)»"
@@ -380,13 +385,34 @@ extension ConstanceReplica.Review {
 }
 
 struct ConstanceReviewView: View {
+  /// A preview is tied to the precise pair of revisions the user compared.
+  /// Opening it checks access and never queues a write.
+  struct Confirmation {
+    let item: ConstanceReplica.Review
+    let grant: ConstanceGrant?
+
+    @MainActor init(_ item: ConstanceReplica.Review, in model: Model) async throws {
+      let grant = try await model.boardGrant(item.id)
+      guard !model.synchronizing, try model.constance?.review(item.id, work: model.work) == item else {
+        throw ConstanceProblem.changed
+      }
+      self.item = item
+      self.grant = grant
+    }
+  }
+
   @Environment(Model.self) var m
   let item: ConstanceReplica.Review
   let close: () -> Void
   @State private var removal: Model.BoardRemoval?
-  @State private var showOutgoing = false
-  @State private var grant: ConstanceGrant?
+  @State private var confirmation: Confirmation?
   @State private var checking = false
+
+  init(item: ConstanceReplica.Review, confirmation: Confirmation? = nil, close: @escaping () -> Void) {
+    self.item = item
+    _confirmation = State(initialValue: confirmation)
+    self.close = close
+  }
 
   var body: some View {
     let queued = item.record?.intent != nil
@@ -466,10 +492,10 @@ struct ConstanceReviewView: View {
             catch { self.removal = nil; m.syncError = error.localizedDescription }
           }.buttonStyle(Pill(danger: true)).accessibilityIdentifier("constance.delete.confirm")
         }
-      } else if showOutgoing {
+      } else if let confirmation, confirmation.item == item {
         if let preview = item.outgoingPreview {
           Text(preview.message).foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
-          if let grant {
+          if let grant = confirmation.grant {
             Text("Материалы проектов · " + grant.owners.joined(separator: ", ")).foregroundStyle(UI.muted)
           }
           if let description = preview.description { Text(description).textSelection(.enabled) }
@@ -478,10 +504,10 @@ struct ConstanceReviewView: View {
           Text("Карточка и её подзадачи будут удалены из Constance. Это действие нельзя отменить.").foregroundStyle(UI.danger)
         }
         HStack {
-          Button("Отмена") { showOutgoing = false }.buttonStyle(Pill())
+          Button("Отмена") { self.confirmation = nil }.buttonStyle(Pill())
           Button(sending ? "Подтвердить отправку" : "Удалить из Constance") {
             do {
-              try m.approveBoardChange(item, grant: grant)
+              try m.approveBoardChange(item, grant: confirmation.grant)
               close()
               Task { await m.syncNow() }
             } catch { m.syncError = error.localizedDescription }
@@ -492,17 +518,17 @@ struct ConstanceReviewView: View {
         if let status = item.local?.stage, item.config.mapping.outbound[status] == nil {
           Text("Для «\(status.rawValue)» нет колонки. Проверь настройки доски.").foregroundStyle(UI.muted)
         } else {
-          Button(checking ? "Проверяю доступ…" : (sending ? "Проверить отправку" : "Проверить удаление")) {
+          Button(checking ? "Проверяю доступ…" : item.previewActionTitle) {
             checking = true
             m.syncError = nil
             Task {
               defer { checking = false }
               do {
-                grant = try await m.boardGrant(item.id)
-                showOutgoing = true
+                confirmation = try await Confirmation(item, in: m)
               } catch { m.syncError = (error as? ConstanceProblem ?? .restricted).localizedDescription }
             }
           }.buttonStyle(Pill(primary: true)).disabled(checking)
+            .accessibilityIdentifier("constance.review.preview")
         }
         if item.peer != nil {
           Button(item.local == nil ? "Вернуть на Mac" : "Принять версию Constance") { resolve(false) }.buttonStyle(Pill())

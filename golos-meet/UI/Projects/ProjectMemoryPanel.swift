@@ -61,7 +61,7 @@ struct ProjectMemoryPanel: View {
                                 }
                             }
                         }
-                        if model.busy {
+                        if model.busy && !showingBatchProgress {
                             HStack { ProgressView("Выполняем действие…").controlSize(.small); Button("Отменить действие") { model.cancelAction() }.buttonStyle(GhostButton()) }
                         }
                     }.padding(.horizontal,24).padding(.vertical,30)
@@ -233,6 +233,10 @@ struct ProjectMemoryPanel: View {
             }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
         }
     }
+    private var showingBatchProgress: Bool {
+        tab == "Очередь" && !model.loading && model.queue.jobs.contains { model.isSending($0) }
+    }
+
     private var jobs: some View {
         VStack(alignment:.leading,spacing:14) {
             if !model.enabled {
@@ -246,9 +250,22 @@ struct ProjectMemoryPanel: View {
                 GCard {
                     VStack(alignment:.leading,spacing:9) {
                         Text(sourceTitle(job.source)).font(.system(size:14,weight:.semibold))
-                        Text(job.state.panelTitle).font(.system(size:13,weight:.semibold))
+                        let inFlight = model.isSending(job)
+                        if inFlight {
+                            HStack(spacing: 7) {
+                                ProgressView().controlSize(.small)
+                                Text("Обрабатываем выбранные фрагменты…")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }.accessibilityIdentifier("memory.queue.sending")
+                        } else {
+                            Text(job.state.panelTitle).font(.system(size:13,weight:.semibold))
+                        }
                         Text("Готово \(job.completedChunks) из " + Self.counted(job.totalChunks, "фрагмента", "фрагментов", "фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
-                        if job.state == .insufficient {
+                        if inFlight {
+                            Button("Отменить обработку") { model.cancelAction() }
+                                .buttonStyle(GhostButton()).accessibilityIdentifier("memory.queue.cancelApproval")
+                        } else if job.state == .insufficient {
                             let known = [MemoryQueueJob.mixedEvidence, MemoryQueueJob.noEvidence]
                             Text(known.contains(job.message) ? job.message : "Не все фрагменты удалось подтвердить.").font(.system(size:12))
                         } else if job.state == .denied {
@@ -260,7 +277,7 @@ struct ProjectMemoryPanel: View {
                         } else if !job.message.isEmpty {
                             Text(job.message.replacingOccurrences(of:"batch",with:"набор фрагментов")).font(.system(size:12)).foregroundStyle(p.ink.opacity(0.72))
                         }
-                        if job.state == .stale || job.state == .limited {
+                        if !inFlight && (job.state == .stale || job.state == .limited) {
                             if job.state == .stale {
                                 Text("Проверь источники, исправь или отзови устаревшие записи. Предыдущие версии останутся в истории.")
                                     .font(.system(size: 13))
@@ -272,14 +289,16 @@ struct ProjectMemoryPanel: View {
                             }.buttonStyle(GhostButton()).disabled(model.busy)
                                 .accessibilityIdentifier("memory.queue.review")
                         }
-                        VStack(alignment:.leading,spacing:8) {
-                            if job.state == .needsConsent {
-                                Button("Просмотреть контекст") { model.prepare(job) }.buttonStyle(PrimaryButton()).disabled(!model.enabled || model.busy)
-                                    .accessibilityIdentifier("memory.prepare.\(job.sequence)")
+                        if !inFlight {
+                            VStack(alignment:.leading,spacing:8) {
+                                if job.state == .needsConsent {
+                                    Button("Просмотреть контекст") { model.prepare(job) }.buttonStyle(PrimaryButton()).disabled(!model.enabled || model.busy)
+                                        .accessibilityIdentifier("memory.prepare.\(job.sequence)")
+                                }
+                                if [.failed,.limited,.cancelled,.waiting].contains(job.state) { Button("Повторить обработку") { model.retry(job) }.buttonStyle(GhostButton()).disabled(model.busy) }
+                                if [.queued,.running,.partial,.backpressured,.needsConsent,.waiting].contains(job.state) { Button("Отменить обработку") { model.cancel(job) }.buttonStyle(GhostButton()).disabled(model.busy) }
+                                if job.state == .denied { Button("Разрешения владельцев") { openPolicies(job) }.buttonStyle(GhostButton()).disabled(model.busy) }
                             }
-                            if [.failed,.limited,.cancelled,.waiting].contains(job.state) { Button("Повторить обработку") { model.retry(job) }.buttonStyle(GhostButton()).disabled(model.busy) }
-                            if [.queued,.running,.partial,.backpressured,.needsConsent,.waiting].contains(job.state) { Button("Отменить обработку") { model.cancel(job) }.buttonStyle(GhostButton()).disabled(model.busy) }
-                            if job.state == .denied { Button("Разрешения владельцев") { openPolicies(job) }.buttonStyle(GhostButton()).disabled(model.busy) }
                         }
                     }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
                 }

@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1] / "Modules"
 
 # Defect, test, and the expected XCTest diagnostic for that specific contract.
 DEFECTS = [
+    ("Assistant", 'return words + "…"', "return words",
+     "TaskWorkflowTests.testShortenedChatTitlesAlwaysSignalOmittedText",
+     "Заголовок потерял признак сокращения на границе слов"),
+    ("ConstancePanel", '"Проверить отправку из «Голоса»"', '"Проверить отправку"',
+     "ConstanceSyncTests.testChoosingMacAfterConflictComparesWithLiveBoardBeforeSending",
+     "В конфликте не указана версия для отправки"),
     ("ConstanceSync", "try await syncBoard(using: service ?? boardAPI(), sendApproved: sendApproved)",
      'try await syncBoard(using: service ?? boardAPI(), sendApproved: sendApproved)\n'
      '      let remaining = try constance?.reviews(for: work).filter { $0.reason != .new }.count ?? 0\n'
@@ -269,7 +275,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 48 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 50 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"

@@ -71,7 +71,7 @@ def verified(profile, raw):
         require(re.findall(r"(?m)^GOLOS_TEST_HOME_GUARD_OK exit=(-?\d+)$", log) == ["0"], "Нет подтверждения проверки изоляции.")
         # Independent floors also catch accidental deletions from the
         # manifest. Extra tests in another suite cannot replace a missing name.
-        require(len(passed) >= 325 and len(swift) >= 129, "Сократился набор тестов модулей.")
+        require(len(passed) >= 326 and len(swift) >= 129, "Сократился набор тестов модулей.")
         count = len(passed) + len(swift)
     else:
         require("** TEST SUCCEEDED **" in log, "Нет подтверждения завершения Xcode.")
