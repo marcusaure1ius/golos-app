@@ -24,8 +24,7 @@ import XCTest
       for absent in 0..<3 {
         for order in orders.indices {
           for scripted in [false, true] {
-            let id = "\(topic)/\(absent)/\(order)/\(scripted ? "scripted" : "local")"
-            let exact = try await check(topic, absent: absent, order: order, scripted: scripted, id: id)
+            let (id, exact) = try await check(topic, absent: absent, order: order, scripted: scripted)
             if !exact { mismatches.append(id) }
             XCTAssertTrue(cases.insert(id).inserted, id)
           }
@@ -38,7 +37,9 @@ import XCTest
     if mismatches.isEmpty { print("AGENT_EVIDENCE " + cases.sorted().joined(separator: " ")) }
   }
 
-  private func check(_ topic: Int, absent: Int, order: Int, scripted: Bool, id: String) async throws -> Bool {
+  private func check(_ topic: Int, absent: Int, order: Int, scripted: Bool) async throws -> (id: String, exact: Bool) {
+    // Record the inputs actually exercised, not the intended loop indices.
+    let id = "\(topic)/\(absent)/\(order)/\(scripted ? "scripted" : "local")"
     let fixture = AgentFixture()
     let model = fixture.m
     let item = topics[topic]
@@ -117,6 +118,6 @@ import XCTest
     XCTAssertTrue(restored.agentReviews.isEmpty, id)
     XCTAssertEqual(restored.work, snapshot, id)
     XCTAssertTrue(reply.citations.contains { $0.taskID == nextID }, id)
-    return saved.meetingID == target
+    return (id, saved.meetingID == target)
   }
 }
