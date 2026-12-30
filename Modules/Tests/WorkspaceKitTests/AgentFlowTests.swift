@@ -216,13 +216,26 @@ import XCTest
     }
     f.m.docs = [
       LocalDoc(url: URL(fileURLWithPath: "/test/Сверка.txt"), text: "Проверку передали в T-404.", status: "В индексе"),
-      LocalDoc(url: URL(fileURLWithPath: "/test/Соседняя.txt"), text: "Проверку перенесли в T-4041.", status: "В индексе")
+      LocalDoc(url: URL(fileURLWithPath: "/test/Соседняя.txt"), text: "Проверку перенесли в T-4041.", status: "В индексе"),
+      // A numeric filter rejects 4041 but still matches unrelated tickets and HTTP errors.
+      LocalDoc(url: URL(fileURLWithPath: "/test/Другой код.txt"), text: "В материалах проекта есть упоминания ML-404.", status: "В индексе"),
+      LocalDoc(url: URL(fileURLWithPath: "/test/Журнал.txt"), text: "В материалах проекта нашли упоминания ошибки 404.", status: "В индексе")
     ]
     f.stepJSON = #"{"plan":"search_sources"}"#
     try await f.send("Найди упоминания T-404 в материалах проекта")
     XCTAssertTrue(f.message.answer.contains("Проверку передали"), "Поиск упоминаний потерял точный номер")
     XCTAssertFalse(f.message.answer.contains("T-4041"))
-    XCTAssertEqual(f.message.citations.map(\.identity), [Attachment(f.m.docs[0]).identity])
+    XCTAssertFalse(f.message.answer.contains("ML-404"))
+    XCTAssertFalse(f.message.answer.contains("ошибки 404"))
+    XCTAssertEqual(f.message.citations.map(\.identity), [Attachment(f.m.docs[0]).identity],
+                   "Поиск упоминаний потерял точный номер")
+    f.m.docs.removeFirst()
+    try await f.send("Где в материалах упоминается задача T-404?")
+    XCTAssertNil(f.message.status)
+    XCTAssertEqual(f.message.agentTools, [.searchSources])
+    XCTAssertTrue(f.message.citations.isEmpty, "Поиск упоминаний потерял точный номер")
+    XCTAssertNil(f.review)
+    XCTAssertEqual(f.m.work, before)
     XCTAssertNil(LocalQuestion("Найди упоминания T-404 в материалах проекта за февраль").taskMention)
     let meeting = AgentPlanInput(question: "Что обсуждали по T-404 на последней встрече?", model: "test",
                                  allowed: tools, attached: false)
