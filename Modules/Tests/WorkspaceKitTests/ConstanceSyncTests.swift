@@ -129,7 +129,7 @@ import XCTest
     XCTAssertTrue(board.actions.isEmpty)
   }
 
-  func testConfirmationMatchesActualConstanceWritesAndKeepsMoveContentLocal() async throws {
+  func testStatusOnlyPreviewAndWriteKeepCardContentsLocal() async throws {
     let board = TestBoard()
     let m = try board.connected()
     m.work[0].stage = .doing
@@ -141,9 +141,16 @@ import XCTest
     XCTAssertTrue(board.actions.isEmpty)
     try m.approveBoardChange(move)
     await m.syncNow(using: board)
-    XCTAssertEqual(board.actions, ["move"])
+    XCTAssertEqual(board.actions, ["move"], "Вместе со статусом повторно отправлено описание")
     XCTAssertEqual(board.rows.first?.description, "Исходная")
+    XCTAssertEqual(board.rows.first?.columnId, board.columns[1].id)
+    XCTAssertNil(m.syncError)
+    XCTAssertEqual(try m.constance?.reviews(for: m.work).count, 0)
+  }
 
+  func testConfirmationMatchesActualConstanceEditsAndCreation() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
     m.work[0].note = "Уточнить время"
     m.work[0].who = "Мария"
     let edit = try review(m, 1)
@@ -153,7 +160,7 @@ import XCTest
     XCTAssertEqual(fields.description, "Уточнить время\n\nИсполнитель (Голос) · Мария")
     try m.approveBoardChange(edit)
     await m.syncNow(using: board)
-    XCTAssertEqual(board.actions, ["move", "edit"])
+    XCTAssertEqual(board.actions, ["edit"])
     XCTAssertEqual(board.rows.first?.description, fields.description)
 
     m.work[0].stage = .done
@@ -164,7 +171,9 @@ import XCTest
     XCTAssertEqual(combined.description, fields.description)
     try m.approveBoardChange(both)
     await m.syncNow(using: board)
-    XCTAssertEqual(board.actions, ["move", "edit", "edit", "move"])
+    XCTAssertEqual(board.actions, ["edit", "edit", "move"])
+    XCTAssertEqual(board.rows.first?.columnId, board.columns[2].id)
+    XCTAssertEqual(board.rows.first?.title, "Передать смету")
 
     m.work.append(Work(id: 2, name: "Отправить договор", prefix: "T"))
     m.high = 2
@@ -172,11 +181,74 @@ import XCTest
     let preview = try XCTUnwrap(create.outgoingPreview)
     XCTAssertTrue(preview.message.contains("новая карточка"))
     XCTAssertTrue(preview.message.contains("Орбита"))
+    XCTAssertTrue(preview.message.contains("без срока"), "Карточке без даты приписали срок")
     try m.approveBoardChange(create)
     await m.syncNow(using: board)
-    XCTAssertEqual(board.actions, ["move", "edit", "edit", "move", "create"])
+    XCTAssertEqual(board.actions, ["edit", "edit", "move", "create"])
     XCTAssertNotNil(board.rows.last?.metadata.marker)
+    XCTAssertNil(board.rows.last?.plannedDate)
     XCTAssertNil(m.syncError)
+  }
+
+  func testCreatePreviewShowsTheDateSentToConstance() async throws {
+    let board = TestBoard()
+    let m = try board.connected()
+    var task = Work(id: 2, name: "Получить отзыв", prefix: "T")
+    task.due = "29 февраля 2028"
+    m.work.append(task)
+    m.high = 2
+    let create = try review(m, 2)
+    let preview = try XCTUnwrap(create.outgoingPreview)
+    XCTAssertTrue(preview.message.contains(task.due), "В подтверждении пропала дата новой карточки")
+    XCTAssertFalse(preview.message.contains("без срока"))
+    try m.approveBoardChange(create)
+    await m.syncNow(using: board)
+    XCTAssertNil(m.syncError)
+    XCTAssertEqual(board.actions, ["create"])
+    XCTAssertEqual(board.rows.last?.plannedDate, "2028-02-29")
+  }
+
+  func testChoosingMacAfterConflictComparesWithLiveBoardBeforeSending() async throws {
+    let board = TestBoard()
+    let a = try board.connected(), b = try board.connected()
+    let original = try XCTUnwrap(board.rows.first)
+    b.work[0].stage = .doing
+    let oldMove = try review(b, 1)
+    try b.approveBoardChange(oldMove)
+    a.work[0].due = "18 августа 2029"
+    a.work[0].who = "Галя"
+    try a.approveBoardChange(review(a, 1))
+    await a.syncNow(using: board)
+    XCTAssertEqual(board.actions, ["edit"])
+    XCTAssertEqual(board.rows.first?.metadata.assignee, "Галя")
+    XCTAssertEqual(board.rows.first?.plannedDate, "2029-08-18")
+
+    // The earlier move was approved before the collaborator changed the card.
+    await b.syncNow(using: board)
+    let conflict = try review(b, 1)
+    XCTAssertEqual(conflict.reason, .conflict)
+    XCTAssertThrowsError(try b.approveBoardChange(oldMove))
+    XCTAssertEqual(conflict.peer?.plannedDate, "2029-08-18")
+    XCTAssertEqual(conflict.local?.plannedDate, original.plannedDate)
+    let preview = try XCTUnwrap(conflict.outgoingPreview)
+    XCTAssertTrue(preview.message.contains("срок") && preview.message.contains("статус"),
+                  "При конфликте подтверждение скрыло замену срока на доске")
+    XCTAssertEqual(preview.description, original.description)
+    XCTAssertEqual(board.actions, ["edit"])
+
+    try b.approveBoardChange(conflict)
+    await b.syncNow(using: board)
+    XCTAssertNil(b.syncError)
+    XCTAssertEqual(board.actions, ["edit", "edit", "move"])
+    XCTAssertEqual(board.rows.map(\.id), [original.id])
+    XCTAssertEqual(board.rows.first?.plannedDate, original.plannedDate)
+    XCTAssertEqual(board.rows.first?.description, original.description)
+    XCTAssertEqual(board.rows.first?.columnId, board.columns[1].id)
+    await b.syncNow(using: board)
+    await a.syncNow(using: board)
+    XCTAssertEqual(board.actions, ["edit", "edit", "move"])
+    XCTAssertEqual(try a.work.first?.constanceFields(), try b.work.first?.constanceFields())
+    XCTAssertEqual(try b.constance?.reviews(for: b.work).count, 0)
   }
 
   func testImportByIdentityPreservesLinksAndSubtasksAndNeverSends() async throws {

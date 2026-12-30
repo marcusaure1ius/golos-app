@@ -366,7 +366,8 @@ extension ConstanceReplica.Review {
     case .move:
       return ("\(board) изменится только статус карточки. Новый статус — «\(local.stage.rawValue)».", nil)
     case .create:
-      message = "\(board) появится новая карточка с названием, статусом, сроком и описанием. Голос добавит в описание метку для защиты от дублей."
+      let deadline = local.plannedDate == nil ? "без срока" : "со сроком до \(local.localDate)"
+      message = "\(board) появится новая карточка \(deadline). Голос передаст название, статус и описание с меткой для защиты от дублей."
     case .edit:
       message = "\(board) Голос обновит название, срок и описание карточки."
     case .editAndMove:

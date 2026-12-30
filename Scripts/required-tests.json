@@ -621,7 +621,10 @@
       ],
       "WorkspaceKitTests.ConstanceSyncTests": [
         "testResolvingOneOfTwoConflictsNeverLeavesAnOldBadge",
-        "testConfirmationMatchesActualConstanceWritesAndKeepsMoveContentLocal",
+        "testStatusOnlyPreviewAndWriteKeepCardContentsLocal",
+        "testConfirmationMatchesActualConstanceEditsAndCreation",
+        "testCreatePreviewShowsTheDateSentToConstance",
+        "testChoosingMacAfterConflictComparesWithLiveBoardBeforeSending",
         "testRestoringALateMarkerCannotClaimAnAlreadyImportedRemoteIDTwice",
         "testDeletingAnExcludedUnknownTaskUnblocksImportsAndKeepsItsLateReceipt",
         "testTwoLostRepliesCanExplicitlyExcludeOneUnrelatedCardAfterFreshReview",

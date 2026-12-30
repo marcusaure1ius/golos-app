@@ -24,9 +24,15 @@ DEFECTS = [
      '      syncMessage = remaining == 0 ? "Сверка завершена" : "Требуют внимания · \\(remaining)"',
      "ConstanceSyncTests.testResolvingOneOfTwoConflictsNeverLeavesAnOldBadge",
      "Сохранился старый счётчик после выбора версии Constance"),
-    ("ConstanceTypes", "return self == moved ? .move : .editAndMove", "return self != moved ? .move : .editAndMove",
-     "ConstanceSyncTests.testConfirmationMatchesActualConstanceWritesAndKeepsMoveContentLocal",
+    ("ConstancePanel", "switch local.write(to: peer) {", "switch local.write(to: nil) {",
+     "ConstanceSyncTests.testStatusOnlyPreviewAndWriteKeepCardContentsLocal",
      "Перенос показан как отправка содержимого"),
+    ("ConstanceSync", "value.write(to: currentFields) == .move", "value.write(to: currentFields) != .move",
+     "ConstanceSyncTests.testStatusOnlyPreviewAndWriteKeepCardContentsLocal",
+     "Вместе со статусом повторно отправлено описание"),
+    ("ConstancePanel", "local.write(to: peer)", "local.write(to: record?.base)",
+     "ConstanceSyncTests.testChoosingMacAfterConflictComparesWithLiveBoardBeforeSending",
+     "При конфликте подтверждение скрыло замену срока на доске"),
     ("MeetingComparison", 'else if verb.hasSuffix("т"), name(at: i - 1) {',
      'else if i > 0, original[i - 1].first?.isUppercase == true {',
      "ProactiveInboxTests.testCollectiveDecisionKeepsTheTaskUnassignedFromInboxThroughReopen",
@@ -215,7 +221,7 @@ def run(work, tests, reason=None):
 
 def main():
     verify_detector()
-    if len({(file, old) for file, old, *_ in DEFECTS}) < 30 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
+    if len({(file, old) for file, old, *_ in DEFECTS}) < 32 or len({d[4] for d in DEFECTS}) != len(DEFECTS):
         raise SystemExit("Часть контрольных дефектов потеряна или их диагностика неоднозначна.")
     with tempfile.TemporaryDirectory(prefix="golos-mutations-") as tmp:
         work = Path(tmp) / "Modules"
@@ -223,7 +229,10 @@ def main():
         for name in ["Sources", "Tests", "Evaluations"]:
             shutil.copytree(ROOT / name, work / name)
         shutil.copyfile(ROOT / "Package.swift", work / "Package.swift")
-        run(work, [test for *_, test, _ in DEFECTS])
+        # Several failures can target different assertions in the same
+        # scenario. XCTest runs each selected control case only once.
+        controls = list(dict.fromkeys(test for *_, test, _ in DEFECTS))
+        run(work, controls)
         for filename, old, new, test, reason in DEFECTS:
             path = work / "Sources" / "WorkspaceKit" / (filename + ".swift")
             original = path.read_text()
@@ -234,7 +243,7 @@ def main():
                 run(work, [test], reason)
             finally:
                 path.write_text(original)
-        run(work, [test for *_, test, _ in DEFECTS])
+        run(work, controls)
     message = f"Тесты обнаружили {len(DEFECTS)} из {len(DEFECTS)} внесённых дефектов. До и после изменений все проверки прошли."
     print(message)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
