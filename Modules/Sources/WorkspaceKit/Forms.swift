@@ -31,7 +31,10 @@ struct Pill: ButtonStyle {
 }
 extension View {
   func entry(_ focus: Bool = false) -> some View {
-    self.textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(.primary).padding(.horizontal, 11).padding(.vertical, 10).background(
+    // AppKit can report 17 or 18 pt for the same single line during layout.
+    // Keep the conversation anchored as the draft settles. Multiline fields grow.
+    self.textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(.primary)
+      .padding(.horizontal, 11).padding(.vertical, 10).frame(minHeight: 38).background(
       UI.paper, in: RoundedRectangle(cornerRadius: 11)
     ).overlay(RoundedRectangle(cornerRadius: 11).stroke(focus ? UI.blue : UI.line, lineWidth: 1))
   }

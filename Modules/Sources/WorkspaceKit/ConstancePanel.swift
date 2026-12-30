@@ -498,7 +498,12 @@ struct ConstanceReviewView: View {
           if let grant = confirmation.grant {
             Text("Материалы проектов · " + grant.owners.joined(separator: ", ")).foregroundStyle(UI.muted)
           }
-          if let description = preview.description { Text(description).textSelection(.enabled) }
+          if let description = preview.description {
+            VStack(alignment: .leading, spacing: 4) {
+              Text("Описание для Constance").font(.system(size: 12, weight: .medium)).foregroundStyle(UI.muted)
+              Text(description).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+          }
           if item.reason == .conflict { Text("Правка заменит версию на доске.").foregroundStyle(UI.danger) }
         } else {
           Text("Карточка и её подзадачи будут удалены из Constance. Это действие нельзя отменить.").foregroundStyle(UI.danger)

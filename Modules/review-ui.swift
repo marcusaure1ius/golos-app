@@ -194,6 +194,41 @@ func verifyComposer(_ folder: URL) throws {
     print("UI_COMPOSER checked=4 visibleLines=6")
 }
 
+// Both 420pt fixtures show the same partially processed job, first awaiting
+// consent, then paused inside the approved request. The toolbar and the
+// spinner also change, so comparing whole images would miss a stale prompt.
+// Use the enabled cancel caption in the first frame as a contrast reference.
+func verifySending(_ frame: Frame, pending: Frame, dark: Bool) throws {
+    func ink(_ image: Frame, rows: Range<Int>) -> Int {
+        var count = 0
+        for y in rows {
+            for x in 38..<382 {
+                let green = image.pixels[4 * (y * image.width + x) + 1]
+                if dark ? green > 166 : green < 126 { count += 1 }
+            }
+        }
+        return count
+    }
+    // The status line sits between the meeting title and the chunk counter.
+    // Ignore the spinner area. A disabled toolbar must not count as progress.
+    var changed = 0
+    for y in 188..<214 {
+        for x in 60..<382 {
+            let i = 4 * (y * frame.width + x) + 1
+            if abs(Int(frame.pixels[i]) - Int(pending.pixels[i])) >= 32 { changed += 1 }
+        }
+    }
+    guard changed >= 96 else { throw CheckError("При отправке остался запрос согласия") }
+    // Without the request text or review action, cancel moves directly
+    // below the counter. No second row of actions should remain below it.
+    let enabled = ink(pending, rows: 314..<353)
+    let cancel = ink(frame, rows: 237..<280)
+    guard enabled > 100, cancel * 4 >= enabled * 3, cancel * 4 <= enabled * 5,
+          ink(frame, rows: 285..<440) < 20 else {
+        throw CheckError("Во время отправки нужна одна видимая активная отмена")
+    }
+}
+
 // A host run produces these in addition to the package gallery. Keep this
 // list independent of the capture code. Check paired states within one run:
 // the dates in real memory entries make a moving cross-day baseline unsafe.
@@ -234,6 +269,10 @@ func verifyMemory(_ root: URL) throws {
                 if let light {
                     guard frame.changes(from: light).significant else { throw CheckError("Темы совпали в \(name)") }
                 } else { light = frame }
+                if id == "working" {
+                    let pending = try Frame(root.appendingPathComponent("partial-consent-\(theme).png"), scene)
+                    try verifySending(frame, pending: pending, dark: theme == "dark")
+                }
                 if id == "manual-return" || id == "manual-unchanged" {
                     let editor = try Frame(root.appendingPathComponent("manual-editor-\(theme).png"), scene)
                     let changed = frame.changes(from: editor).significant

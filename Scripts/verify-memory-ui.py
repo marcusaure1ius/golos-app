@@ -27,12 +27,14 @@ def main(executable, root):
         copy = Path(tmp)
         for path in [*root.glob("*.png"), *root.glob("*manifest.json")]:
             shutil.copyfile(path, copy / path.name)
-        manifest = copy / "render-manifest.json"
-        saved = manifest.read_text()
         for src, dst, reason in [
             ("owner-denied-light.png", "owner-denied-dark.png", "Темы совпали"),
-            ("manual-unchanged-dark.png", "manual-return-dark.png", "Возврат изменил видимый черновик")
+            ("manual-unchanged-dark.png", "manual-return-dark.png", "Возврат изменил видимый черновик"),
+            ("partial-consent-light.png", "working-light.png", "При отправке остался запрос согласия"),
+            ("network-error-dark.png", "working-dark.png", "Во время отправки нужна одна видимая активная отмена")
         ]:
+            manifest = copy / ("queue-render-manifest.json" if dst.startswith("working-") else "render-manifest.json")
+            saved = manifest.read_text()
             # A valid manifest alone is not proof that the right screen rendered.
             data = (copy / src).read_bytes()
             (copy / dst).write_bytes(data)
@@ -42,9 +44,10 @@ def main(executable, root):
             check(executable, copy, reason)
             shutil.copyfile(root / dst, copy / dst)
             manifest.write_text(saved)
-        manifest.write_text(json.dumps(json.loads(saved)[1:]))
+        manifest = copy / "render-manifest.json"
+        manifest.write_text(json.dumps(json.loads(manifest.read_text())[1:]))
         check(executable, copy, "Неполный список снимков")
-    print("Проверены три ошибочных комплекта снимков памяти.")
+    print("Проверены пять ошибочных комплектов снимков памяти.")
 
 
 if __name__ == "__main__":
